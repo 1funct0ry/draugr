@@ -1,0 +1,740 @@
+# Stages for tutorial 25. Each test starts in an empty directory.
+name = "POP3 server"
+
+[[stage]]
+id = "greet"
+title = "Parse CLI, validate spool and users, listen, greet and quit"
+
+[[stage.test]]
+name = "R1: --help lists serve"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["maildrop"] } },
+]
+
+[[stage.test]]
+name = "R2: missing spool exits with status 1"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "missing", "--users", "users.txt"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: spool that is a file exits with status 1"
+steps = [
+  { do = "write_file", path = "spool", content = "not a dir" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "users.txt"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: missing users file exits with status 1"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "missing.txt"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: port in use exits with status 1"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "users.txt"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: listening address is logged"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R3: greeting contains timestamp and QUIT closes"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK mail.example.com POP3 server ready <", suffix = ">", contains = ["@mail.example.com"] },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R3: default hostname is localhost"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK localhost POP3 server ready <", suffix = ">", contains = ["@localhost"] },
+  { do = "send", conn = "a", data = "quit\r\n" },
+  { do = "expect", conn = "a", data = "+OK localhost POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R3: two connections get different timestamps"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK ", save = "first" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "+OK ", differs_from = "first" },
+]
+
+[[stage]]
+id = "lines"
+title = "Frame bounded CRLF command lines"
+
+[[stage.test]]
+name = "R5: split command across three sends including CR and LF"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "QU" },
+  { do = "pause", ms = 30 },
+  { do = "send", conn = "a", data = "IT\r" },
+  { do = "pause", ms = 30 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R5: bare LF, bare CR, and non-printable bytes are rejected without executing embedded commands"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER a\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "-ERR invalid command\r\n" },
+  { do = "send", conn = "a", data = "USER a\rQUIT\r\n" },
+  { do = "expect", conn = "a", data = "-ERR invalid command\r\n" },
+  { do = "send", conn = "a", hex = "55 53 45 52 20 00 0d 0a" },
+  { do = "expect", conn = "a", data = "-ERR invalid command\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R5: command over 255 bytes is drained and rejected"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER " },
+  { do = "send", conn = "a", data = "a", repeat = 260 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "-ERR line too long\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R6: unknown verbs, empty lines, and bad QUIT arguments"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "CAPA\r\n" },
+  { do = "expect", conn = "a", data = "-ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "-ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "QUIT extra\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R5: multiple commands in one read are answered in order"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "CAPA\r\nSTLS\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "-ERR unknown command\r\n-ERR unknown command\r\n+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "auth"
+title = "Validate users file and authenticate with USER/PASS"
+
+[[stage.test]]
+name = "R7: duplicate mailboxes and path traversal in users file fail at startup"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "dup.txt", content = "alice@example.com:one\nAlice@Example.COM:two\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "dup.txt"], check = { exit = 1 } },
+  { do = "write_file", path = "trav.txt", content = "../etc:secret\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "trav.txt"], check = { exit = 1 } },
+  { do = "write_file", path = "badline.txt", content = "no-colon\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--spool", "spool", "--users", "badline.txt"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R7/R8: passwords with colons and spaces, comments, and blank lines"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "# comment\n\n  # indented\nalice@example.com:  p:w  \n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "PASS p:w\r\n" },
+  { do = "expect", conn = "a", data = "-ERR invalid credentials\r\n" },
+  { do = "send", conn = "a", data = "PASS   p:w  \r\n" },
+  { do = "expect", conn = "a", data = "-ERR USER required before PASS\r\n" },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "PASS   p:w  \r\n" },
+  { do = "expect", conn = "a", data = "+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R8: unknown user gets +OK on USER and generic error on PASS, password never logged"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:TopSecretPw99\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "PASS TopSecretPw99\r\n" },
+  { do = "expect", conn = "a", data = "-ERR USER required before PASS\r\n" },
+  { do = "send", conn = "a", data = "USER nobody@example.com\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "PASS TopSecretPw99\r\n" },
+  { do = "expect", conn = "a", data = "-ERR invalid credentials\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_lacks = ["TopSecretPw99"] } },
+]
+
+[[stage.test]]
+name = "R9/R10: case-insensitive lookup and --domain normalization"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER Alice\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "PASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R4: slow client does not block a second client"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "slow" },
+  { do = "expect_line", conn = "slow", prefix = "+OK " },
+  { do = "send", conn = "slow", data = "US" },
+  { do = "connect", conn = "fast" },
+  { do = "expect_line", conn = "fast", prefix = "+OK " },
+  { do = "send", conn = "fast", data = "QUIT\r\n" },
+  { do = "expect", conn = "fast", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "fast" },
+]
+
+[[stage]]
+id = "apop"
+title = "Authenticate with APOP"
+
+[[stage.test]]
+name = "R11: APOP validates syntax and rejects wrong or uppercase digests"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK mail.example.com POP3 server ready <", suffix = ">", contains = ["@mail.example.com"] },
+  { do = "send", conn = "a", data = "APOP alice@example.com\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "APOP alice@example.com 0000000000000000000000000000000A\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "APOP alice@example.com short\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "APOP alice@example.com 00000000000000000000000000000000\r\n" },
+  { do = "expect", conn = "a", data = "-ERR invalid credentials\r\n" },
+  { do = "send", conn = "a", data = "PASS secret\r\n" },
+  { do = "expect", conn = "a", data = "-ERR USER required before PASS\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R11: APOP with the digest of this connection's timestamp logs in"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK ", save = "ts" },
+  { do = "send_md5", conn = "a", saved = "ts", append = "secret", before = "APOP alice@example.com ", after = "\r\n" },
+  { do = "expect", conn = "a", data = "+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R11: a digest for another connection's timestamp is refused"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK ", save = "old" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "+OK " },
+  { do = "send_md5", conn = "b", saved = "old", append = "secret", before = "APOP alice@example.com ", after = "\r\n" },
+  { do = "expect", conn = "b", data = "-ERR invalid credentials\r\n" },
+]
+
+[[stage]]
+id = "lock"
+title = "Lock maildrops exclusively across threads and processes"
+
+[[stage.test]]
+name = "R12: second concurrent login gets [IN-USE] only after valid auth"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\nbob@example.com:other\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "connect", conn = "bad" },
+  { do = "expect_line", conn = "bad", prefix = "+OK " },
+  { do = "send", conn = "bad", data = "USER alice@example.com\r\nPASS wrong\r\n" },
+  { do = "expect", conn = "bad", data = "+OK\r\n-ERR invalid credentials\r\n" },
+  { do = "send", conn = "bad", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "bad", data = "+OK\r\n-ERR [IN-USE] maildrop already locked\r\n" },
+  { do = "connect", conn = "bob" },
+  { do = "expect_line", conn = "bob", prefix = "+OK " },
+  { do = "send", conn = "bob", data = "USER bob@example.com\r\nPASS other\r\n" },
+  { do = "expect", conn = "bob", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "send", conn = "bad", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "bad", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+]
+
+[[stage.test]]
+name = "R12: maildrop lock works across two server processes"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "s1", args = ["serve", "--port", "{port}", "--hostname", "m1.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "spawn", id = "s2", args = ["serve", "--port", "{port2}", "--hostname", "m2.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a", port = "{port}" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect_line", conn = "b", prefix = "+OK " },
+  { do = "send", conn = "b", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "b", data = "+OK\r\n-ERR [IN-USE] maildrop already locked\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "b", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "b", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+]
+
+[[stage]]
+id = "spool"
+title = "Snapshot SMTP spool and answer STAT and LIST"
+
+[[stage.test]]
+name = "R13/R14: numeric sort, ignored files and symlinks, STAT and LIST"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "outside.eml", content = "secret\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/10.eml", content = "Subject: dots\r\n\r\n.one dot\r\n.\r\nplain\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/01.eml", content = "ignored\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/notes.txt", content = "ignored\r\n" },
+  { do = "symlink", path = "spool/alice@example.com/3.eml", target = "../../outside.eml" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 2 messages (66 octets)\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "+OK 2 66\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "+OK 2 messages (66 octets)\r\n1 29\r\n2 37\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST 2\r\n" },
+  { do = "expect", conn = "a", data = "+OK 2 37\r\n" },
+  { do = "send", conn = "a", data = "LIST 3\r\n" },
+  { do = "expect", conn = "a", data = "-ERR no such message\r\n" },
+  { do = "send", conn = "a", data = "LIST 0\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST 01\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST 1 2\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R13/R14: empty maildrop LIST and missing trailing CRLF size"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\nbob@example.com:other\n" },
+  { do = "write_file", path = "spool/bob@example.com/1.eml", content = "Subject: no-crlf\r\n\r\nlast" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nLIST\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n+OK 0 messages (0 octets)\r\n.\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "+OK " },
+  { do = "send", conn = "b", data = "USER bob@example.com\r\nPASS other\r\nSTAT\r\n" },
+  { do = "expect", conn = "b", data = "+OK\r\n+OK maildrop has 1 messages (26 octets)\r\n+OK 1 26\r\n" },
+]
+
+[[stage]]
+id = "uidl"
+title = "Return persistent unique IDs with UIDL"
+
+[[stage.test]]
+name = "R15: UIDL format, identical copies distinct, missing message error"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/5.eml", content = "Subject: no-crlf\r\n\r\nlast" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nUIDL\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 3 messages (84 octets)\r\n+OK\r\n1 1.43f10b4e7d1e043682aa5befb4774e29\r\n2 2.43f10b4e7d1e043682aa5befb4774e29\r\n3 5.1c2fc89aa72b013ffc30504f0cc72e38\r\n.\r\n" },
+  { do = "send", conn = "a", data = "UIDL 2\r\n" },
+  { do = "expect", conn = "a", data = "+OK 2 2.43f10b4e7d1e043682aa5befb4774e29\r\n" },
+  { do = "send", conn = "a", data = "UIDL 9\r\n" },
+  { do = "expect", conn = "a", data = "-ERR no such message\r\n" },
+]
+
+[[stage]]
+id = "retr"
+title = "Stream messages with dot-stuffing in RETR"
+
+[[stage.test]]
+name = "R16: dot-stuffing at start of CRLF lines only, not after bare LF"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: dots\r\n\r\n.one dot\r\n.\r\nplain\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "a\n.b\r\n.c\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 2 messages (47 octets)\r\n" },
+  { do = "send", conn = "a", data = "RETR 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK 37 octets\r\nSubject: dots\r\n\r\n..one dot\r\n..\r\nplain\r\n.\r\n" },
+  { do = "send", conn = "a", data = "RETR 2\r\n" },
+  { do = "expect", conn = "a", data = "+OK 10 octets\r\na\n.b\r\n..c\r\n.\r\n" },
+  { do = "send", conn = "a", data = "RETR 9\r\n" },
+  { do = "expect", conn = "a", data = "-ERR no such message\r\n" },
+]
+
+[[stage.test]]
+name = "R17: empty message and missing trailing CRLF are framed cleanly"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: no-crlf\r\n\r\nlast" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 2 messages (26 octets)\r\n" },
+  { do = "send", conn = "a", data = "RETR 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK 0 octets\r\n.\r\n" },
+  { do = "send", conn = "a", data = "RETR 2\r\n" },
+  { do = "expect", conn = "a", data = "+OK 26 octets\r\nSubject: no-crlf\r\n\r\nlast\r\n.\r\n" },
+]
+
+[[stage]]
+id = "top"
+title = "Return headers and leading body lines with TOP"
+
+[[stage.test]]
+name = "R18: TOP with k=0, k=1, k past end, header-only, and empty message"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: dots\r\n\r\n.one dot\r\n.\r\nplain\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: only-header\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/3.eml", content = "" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 3 messages (59 octets)\r\n" },
+  { do = "send", conn = "a", data = "TOP 1 0\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\nSubject: dots\r\n\r\n.\r\n" },
+  { do = "send", conn = "a", data = "TOP 1 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\nSubject: dots\r\n\r\n..one dot\r\n.\r\n" },
+  { do = "send", conn = "a", data = "TOP 1 99\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\nSubject: dots\r\n\r\n..one dot\r\n..\r\nplain\r\n.\r\n" },
+  { do = "send", conn = "a", data = "TOP 2 5\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\nSubject: only-header\r\n.\r\n" },
+  { do = "send", conn = "a", data = "TOP 3 5\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n.\r\n" },
+  { do = "send", conn = "a", data = "TOP 1 -1\r\n" },
+  { do = "expect", conn = "a", data = "-ERR syntax error\r\n" },
+]
+
+[[stage]]
+id = "delete"
+title = "Implement DELE, NOOP, RSET, and UPDATE on QUIT"
+
+[[stage.test]]
+name = "R19/R20: DELE hides messages, RSET restores, EOF discards marks"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: dots\r\n\r\n.one dot\r\n.\r\nplain\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 2 messages (66 octets)\r\n" },
+  { do = "send", conn = "a", data = "DELE 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "DELE 1\r\n" },
+  { do = "expect", conn = "a", data = "-ERR message 1 already deleted\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "+OK 1 37\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "+OK 1 messages (37 octets)\r\n2 37\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST 1\r\n" },
+  { do = "expect", conn = "a", data = "-ERR message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "UIDL 1\r\n" },
+  { do = "expect", conn = "a", data = "-ERR message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "RETR 1\r\n" },
+  { do = "expect", conn = "a", data = "-ERR message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "TOP 1 0\r\n" },
+  { do = "expect", conn = "a", data = "-ERR message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "+OK maildrop has 2 messages (66 octets)\r\n" },
+  { do = "send", conn = "a", data = "DELE 2\r\n" },
+  { do = "expect", conn = "a", data = "+OK message 2 deleted\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml", "2.eml"] },
+]
+
+[[stage.test]]
+name = "R13/R21: QUIT deletes only marked snapshot files, leaves new mail untouched"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "Subject: dots\r\n\r\n.one dot\r\n.\r\nplain\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 2 messages (66 octets)\r\n" },
+  { do = "write_file", path = "spool/alice@example.com/3.eml", content = "Subject: new\r\n\r\nArrived later.\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "+OK 2 66\r\n" },
+  { do = "send", conn = "a", data = "DELE 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["2.eml", "3.eml"] },
+]
+
+[[stage.test]]
+name = "R21: a failed removal is reported and the lock is released"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nDELE 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 1 messages (29 octets)\r\n+OK message 1 deleted\r\n" },
+  { do = "set_mode", path = "spool/alice@example.com", mode = "500" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "-ERR some deleted messages not removed\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "set_mode", path = "spool/alice@example.com", mode = "700" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml"] },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "+OK " },
+  { do = "send", conn = "b", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "b", data = "+OK\r\n+OK maildrop has 1 messages (29 octets)\r\n" },
+]
+
+[[stage]]
+id = "state"
+title = "Enforce AUTHORIZATION and TRANSACTION state rules"
+
+[[stage.test]]
+name = "R22: commands sent in wrong state fail with -ERR and keep state"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "STAT\r\nLIST\r\nUIDL\r\nRETR 1\r\nTOP 1 0\r\nDELE 1\r\nNOOP\r\nRSET\r\n" },
+  { do = "expect", conn = "a", data = "-ERR command not valid in this state\r\n", repeat = 8 },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n" },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nAPOP alice@example.com 00000000000000000000000000000000\r\n" },
+  { do = "expect", conn = "a", data = "-ERR command not valid in this state\r\n", repeat = 3 },
+  { do = "send", conn = "a", data = "NOOP\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK mail.example.com POP3 server signing off\r\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Enforce max-clients and idle command timeout"
+
+[[stage.test]]
+name = "R23: extra connections receive -ERR too many connections and slot is freed"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt", "--max-clients", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "-ERR too many connections\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK mail.example.com POP3 server signing off\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "pause", ms = 50 },
+  { do = "connect", conn = "c" },
+  { do = "expect_line", conn = "c", prefix = "+OK " },
+]
+
+[[stage.test]]
+name = "R24: timeout closes silently without UPDATE and releases lock"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nDELE 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 1 messages (29 octets)\r\n+OK message 1 deleted\r\n" },
+  { do = "send", conn = "a", data = "NO" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml"] },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "+OK " },
+  { do = "send", conn = "b", data = "USER alice@example.com\r\nPASS secret\r\n" },
+  { do = "expect", conn = "b", data = "+OK\r\n+OK maildrop has 1 messages (29 octets)\r\n" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Shut down cleanly on Ctrl-C without deleting marked messages"
+
+[[stage.test]]
+name = "R25: SIGINT closes active session without UPDATE and exits 0"
+steps = [
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "Subject: hello\r\n\r\nHi Alice.\r\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--spool", "spool", "--users", "users.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK " },
+  { do = "send", conn = "a", data = "USER alice@example.com\r\nPASS secret\r\nDELE 1\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 1 messages (29 octets)\r\n+OK message 1 deleted\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml"] },
+]
+
+[[stage]]
+id = "config"
+title = "Load TOML configuration with precedence and validation"
+
+[[stage.test]]
+name = "R26: flags and environment variables override the config file"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "maildrop.toml", content = "hostname = \"from-file.example\"\nport = {port2}\nspool = \"spool\"\nusers = \"users.txt\"\ndomain = \"example.com\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "maildrop.toml", "--port", "{port}"], env = { MAILDROP_HOSTNAME = "from-env.example" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK from-env.example POP3 server ready <", suffix = ">", contains = ["@from-env.example"] },
+  { do = "send", conn = "a", data = "USER alice\r\nPASS secret\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "+OK\r\n+OK maildrop has 0 messages (0 octets)\r\n+OK from-env.example POP3 server signing off\r\n" },
+]
+
+[[stage.test]]
+name = "R26: a flag beats the environment variable for the same setting"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "from-flag.example", "--spool", "spool", "--users", "users.txt"], env = { MAILDROP_HOSTNAME = "from-env.example", MAILDROP_PORT = "{port2}" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "+OK from-flag.example POP3 server ready <" },
+]
+
+[[stage.test]]
+name = "R26: unknown key and invalid values in config exit with status 2"
+steps = [
+  { do = "make_dir", path = "spool" },
+  { do = "write_file", path = "users.txt", content = "alice@example.com:secret\n" },
+  { do = "write_file", path = "bad1.toml", content = "unknown_key = 1\n" },
+  { do = "run", args = ["serve", "--config", "bad1.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad2.toml", content = "max_clients = 0\n" },
+  { do = "run", args = ["serve", "--config", "bad2.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad3.toml", content = "timeout = 9999\n" },
+  { do = "run", args = ["serve", "--config", "bad3.toml"], check = { exit = 2 } },
+]

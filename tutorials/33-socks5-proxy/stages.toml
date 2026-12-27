@@ -1,0 +1,1765 @@
+# Stages for tutorial 33. Each test starts in an empty directory.
+name = "SOCKS5 proxy"
+
+[[stage]]
+id = "check"
+title = "Read the settings and print them"
+
+[[stage.test]]
+name = "R1: --help lists both commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "check"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["socksd"] } },
+]
+
+[[stage.test]]
+name = "R2: the defaults"
+steps = [
+  { do = "run", args = ["check"], check = { stdout = "listen 127.0.0.1:1080\nmax_connections 128\nhandshake_timeout 10\nconnect_timeout 10\nidle_timeout 300\ngrace 10\ndeny_private false\nopen false\nallow_ports any\nusers none\n" } },
+]
+
+[[stage.test]]
+name = "R2: every flag shows, ports are sorted and passwords stay secret"
+steps = [
+  { do = "run", args = ["check", "--listen", "[::1]:9000", "--max-connections", "5", "--handshake-timeout", "3", "--connect-timeout", "4", "--idle-timeout", "0", "--grace", "0", "--deny-private", "--open", "--allow-port", "443", "--allow-port", "80", "--allow-port", "443", "--user", "bob:hunter2", "--user", "alice:pass:with,odd chars"], check = { stdout = "listen [::1]:9000\nmax_connections 5\nhandshake_timeout 3\nconnect_timeout 4\nidle_timeout 0\ngrace 0\ndeny_private true\nopen true\nallow_ports 80 443\nusers alice bob\n", stderr_lacks = ["hunter2", "odd chars"] } },
+]
+
+[[stage.test]]
+name = "R2: a comma separates allowed ports, and =false turns a switch off"
+steps = [
+  { do = "run", args = ["check", "--allow-port", "22,80", "--deny-private=false", "--open=false"], check = { stdout = "listen 127.0.0.1:1080\nmax_connections 128\nhandshake_timeout 10\nconnect_timeout 10\nidle_timeout 300\ngrace 10\ndeny_private false\nopen false\nallow_ports 22 80\nusers none\n" } },
+]
+
+[[stage.test]]
+name = "R3: listen addresses and numbers have limits"
+steps = [
+  { do = "run", args = ["check", "--listen", "localhost:1080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--listen", "127.0.0.1"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--listen", "127.0.0.1:65536"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--max-connections", "0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--max-connections", "4097"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--handshake-timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--connect-timeout", "601"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--idle-timeout", "86401"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--grace", "601"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--allow-port", "0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--allow-port", "70000"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--deny-private=maybe"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a user needs a name and a password"
+steps = [
+  { do = "run", args = ["check", "--user", "alice"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", "alice:"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", ":pw"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", "a b:pw"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", "a:1", "--user", "a:2"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:pw"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--user", "a:pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: the longest name and password are accepted"
+steps = [
+  { do = "run", args = ["check", "--user", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"], check = { stdout_contains = ["users aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] } },
+]
+
+[[stage.test]]
+name = "R3: an open proxy is refused unless asked for"
+steps = [
+  { do = "run", args = ["check", "--listen", "0.0.0.0:1080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--listen", "[::]:1080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--listen", "0.0.0.0:1080", "--open"], check = { stdout_contains = ["open true"] } },
+  { do = "run", args = ["check", "--listen", "0.0.0.0:1080", "--user", "a:b"], check = { stdout_contains = ["users a\n"] } },
+  { do = "run", args = ["check", "--listen", "127.9.9.9:1080"], check = { stdout_contains = ["listen 127.9.9.9:1080"] } },
+]
+
+[[stage]]
+id = "listen"
+title = "Listen for clients"
+
+[[stage.test]]
+name = "R4: the listening address is logged, and clients can connect"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+]
+
+[[stage.test]]
+name = "R4: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "busy", port = "{port}" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R3: serve refuses to be an open proxy"
+steps = [
+  { do = "run", args = ["serve", "--listen", "0.0.0.0:{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "greeting"
+title = "Answer the greeting"
+
+[[stage.test]]
+name = "R5: no authentication is chosen"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R5: it is found anywhere in the list"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 03 02 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+]
+
+[[stage.test]]
+name = "R5: a greeting of 255 methods"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 ff 00*255" },
+  { do = "expect", conn = "c", hex = "05 00" },
+]
+
+[[stage.test]]
+name = "R5: a greeting split into bytes"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "02" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "01" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", hex = "00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+]
+
+[[stage.test]]
+name = "R5, R8: no acceptable method gets FF and then a clean close"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 02 01 02" },
+  { do = "expect", conn = "c", hex = "05 ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5: no methods at all gets FF"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 00" },
+  { do = "expect", conn = "c", hex = "05 ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: extra bytes do not destroy the refusal"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02 00*3000" },
+  { do = "expect", conn = "c", hex = "05 ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5: another version is closed without a reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "04 01" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+]
+
+[[stage.test]]
+name = "R19: a client that says nothing does not delay another"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "quiet" },
+  { do = "send", conn = "quiet", hex = "05" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+]
+
+[[stage]]
+id = "request"
+title = "Read the request and refuse what you do not serve"
+
+[[stage.test]]
+name = "R7, R8: BIND is not supported"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 02 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 07 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: UDP ASSOCIATE is not supported"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 03 00 01 00*6" },
+  { do = "expect", conn = "c", hex = "05 07 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: an unknown command with a domain name"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 09 00 03 01 61 00 50" },
+  { do = "expect", conn = "c", hex = "05 07 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: an unknown address type"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 05 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 08 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: the reserved byte must be zero"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 01 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 01 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: port 0 is refused"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 00 00" },
+  { do = "expect", conn = "c", hex = "05 01 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: an empty name is refused"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 00 00 50" },
+  { do = "expect", conn = "c", hex = "05 01 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: a name with forbidden bytes is refused"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 03 61 20 62 00 50" },
+  { do = "expect", conn = "c", hex = "05 01 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: another version in the request is closed without a reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "04 01 00 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: bytes after a refused request do not destroy the reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 02 00 01 7f 00 00 01 {port2_hex} 00*3000" },
+  { do = "expect", conn = "c", hex = "05 07 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: a request that stops halfway is closed without a reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 09 6c 6f" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "connect"
+title = "Connect to an IPv4 destination"
+
+[[stage.test]]
+name = "R9: the reply names the proxy's side of the connection"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R9: nothing is replied before the request is whole"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "00 01" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", hex = "{port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R9, R19: two sessions at once"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "05 01 00" },
+  { do = "expect", conn = "a", hex = "05 00" },
+  { do = "send", conn = "a", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sa", on = "d" },
+  { do = "recv", conn = "a", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sb", on = "d" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage]]
+id = "relay"
+title = "Pass the bytes through"
+
+[[stage.test]]
+name = "R10: both directions, and the client speaks first"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "s", data = "ping\n" },
+  { do = "send", conn = "s", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R10: the destination may speak first"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "s", data = "220 ready\r\n" },
+  { do = "expect", conn = "c", data = "220 ready\r\n" },
+]
+
+[[stage.test]]
+name = "R10: every byte value passes unchanged"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", hex = "00 ff 0d 0a 05 01 80 7f" },
+  { do = "expect", conn = "s", hex = "00 ff 0d 0a 05 01 80 7f" },
+  { do = "send", conn = "s", hex = "ff 00 c3 28" },
+  { do = "expect", conn = "c", hex = "ff 00 c3 28" },
+]
+
+[[stage.test]]
+name = "R10: greeting, request and data sent all at once"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00 05 01 00 01 7f 00 00 01 {port2_hex} 68 65 6c 6c 6f" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect", conn = "s", data = "hello" },
+]
+
+[[stage.test]]
+name = "R11: the client finishes first and still gets the reply"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "request" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "s", data = "request" },
+  { do = "expect_eof", conn = "s" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "s", data = "reply" },
+  { do = "expect", conn = "c", data = "reply" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: the destination finishes first and still hears the client"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "s", data = "bye\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect", conn = "c", data = "bye\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_silence", conn = "s", ms = 300 },
+  { do = "send", conn = "c", data = "thanks\n" },
+  { do = "expect", conn = "s", data = "thanks\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R11: a half-close sent before the reply is passed on"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "send", conn = "c", data = "early" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect", conn = "s", data = "early" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "late" },
+  { do = "expect", conn = "c", data = "late" },
+]
+
+[[stage.test]]
+name = "R19: a session in handshake does not delay one that is relaying"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "quiet" },
+  { do = "send", conn = "quiet", hex = "05 01" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "x" },
+  { do = "expect", conn = "s", data = "x" },
+]
+
+[[stage]]
+id = "addresses"
+title = "Domain names and IPv6"
+
+[[stage.test]]
+name = "R12: a name is looked up and every address is tried"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 09 6c 6f 63 61 6c 68 6f 73 74 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "via name\n" },
+  { do = "expect", conn = "s", data = "via name\n" },
+]
+
+[[stage.test]]
+name = "R12: an IPv4 address written as a name"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 09 31 32 37 2e 30 2e 30 2e 31 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R12: a name split across reads"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "09 6c 6f 63" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "61 6c 68 6f 73 74" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "{port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R12, R13: an IPv6 destination with nothing listening is refused"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 00*15 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 05 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "failures"
+title = "Say why a connection failed"
+
+[[stage.test]]
+name = "R13: connection refused is 05, and the proxy goes on"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 05 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R13: a name that does not exist is 04"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 14 6e 6f 2d 73 75 63 68 2d 68 6f 73 74 2e 69 6e 76 61 6c 69 64 00 50" },
+  { do = "expect", conn = "c", hex = "05 04 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R13: a silent destination is 04 after connect_timeout"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--connect-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect_silence", conn = "c", ms = 500 },
+  { do = "expect", conn = "c", hex = "05 04 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R19: connecting does not delay another session"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "listen", id = "e", port = "{port3}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--connect-timeout", "30"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "05 01 00" },
+  { do = "expect", conn = "a", hex = "05 00" },
+  { do = "send", conn = "a", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port3_hex}" },
+  { do = "accept", conn = "s", on = "e" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage]]
+id = "auth"
+title = "Ask for a username and password"
+
+[[stage.test]]
+name = "R6: the right password opens the way"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 06 73 33 63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R6: a password may hold colons and spaces"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 03 62 6f 62 0a 70 61 3a 73 73 20 77 6f 72 64" },
+  { do = "expect", conn = "c", hex = "01 00" },
+]
+
+[[stage.test]]
+name = "R5: with users, no authentication is not accepted"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5: without users, a password is not asked for"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5: username/password is picked from the list"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 03 00 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+]
+
+[[stage.test]]
+name = "R6, R8: a wrong password fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 05 77 72 6f 6e 67" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R8: an unknown name fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 63 61 72 6f 6c 06 73 33 63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R8: a prefix of the password fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 05 73 33 63 72 65" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R8: a longer password fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 07 73 33 63 72 65 74 78" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R8: a name in other case fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 41 6c 69 63 65 06 73 33 63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R8: another user's password fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 0a 70 61 3a 73 73 20 77 6f 72 64" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: an empty name or password fails"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 00 01 78" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 02" },
+  { do = "expect", conn = "b", hex = "05 02" },
+  { do = "send", conn = "b", hex = "01 01 61 00" },
+  { do = "expect", conn = "b", hex = "01 01" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R6: a wrong sub-protocol version is closed without a reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "05 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: split credentials"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "69 63 65 06 73 33" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", hex = "63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 00" },
+]
+
+[[stage.test]]
+name = "R10: everything sent at once"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02 01 05 61 6c 69 63 65 06 73 33 63 72 65 74 05 01 00 01 7f 00 00 01 {port2_hex} 68 69" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "expect", conn = "c", hex = "05 02 01 00" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect", conn = "s", data = "hi" },
+]
+
+[[stage.test]]
+name = "R6: the failure is logged without the password"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 07 67 75 65 73 73 6d 65" },
+  { do = "expect", conn = "c", hex = "01 01" },
+  { do = "await_stderr", id = "px", text = "authentication failed for 127.0.0.1:" },
+  { do = "interrupt", id = "px" },
+  { do = "wait", id = "px", check = { stderr_lacks = ["guessme", "s3cret"] } },
+]
+
+[[stage]]
+id = "rules"
+title = "Allow only some destinations"
+
+[[stage.test]]
+name = "R14: a port that is not allowed is 02"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--allow-port", "{port3}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: an allowed port works"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--allow-port", "1,{port2}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R14: the port is checked before the name is looked up"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--allow-port", "443"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 14 6e 6f 2d 73 75 63 68 2d 68 6f 73 74 2e 69 6e 76 61 6c 69 64 00 50" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses loopback"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses a name that resolves to loopback"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 09 6c 6f 63 61 6c 68 6f 73 74 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses IPv6 loopback"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 00*15 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses a mapped loopback address"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 00*10 ff ff 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses the unspecified address"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 00 00 00 00 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses 10.0.0.0/8"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 0a 01 02 03 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses 172.16.0.0/12"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 ac 1f ff fe {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses 192.168.0.0/16"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 c0 a8 01 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses 100.64.0.0/10"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 64 7f 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses link-local"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 a9 fe a9 fe {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses multicast"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 e0 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses broadcast"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 ff ff ff ff {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses unique local IPv6"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 fd 00*14 01 00 50" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: deny_private refuses link-local IPv6"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private", "--connect-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 fe 80 00*13 01 00 50" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Give up on slow clients and quiet sessions"
+
+[[stage.test]]
+name = "R15: a silent client is closed, with no reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--handshake-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: a half-sent greeting is closed"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--handshake-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: one deadline, however the bytes trickle in"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--handshake-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 03" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "c", hex = "00" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "c", hex = "00" },
+  { do = "expect_eof", conn = "c", within_ms = 1200 },
+]
+
+[[stage.test]]
+name = "R15: the deadline covers the request"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--handshake-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: a finished handshake is not cut off"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--handshake-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "c", data = "still open" },
+  { do = "expect", conn = "s", data = "still open" },
+]
+
+[[stage.test]]
+name = "R16: a silent session is closed on both sides"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R16: traffic in one direction keeps the session open"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--idle-timeout", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick" },
+  { do = "expect", conn = "c", data = "tick" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick" },
+  { do = "expect", conn = "c", data = "tick" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick" },
+  { do = "expect", conn = "c", data = "tick" },
+  { do = "send", conn = "c", data = "alive" },
+  { do = "expect", conn = "s", data = "alive" },
+]
+
+[[stage.test]]
+name = "R16: 0 turns the timeout off"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--idle-timeout", "0"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect_silence", conn = "c", ms = 1500 },
+  { do = "send", conn = "c", data = "alive" },
+  { do = "expect", conn = "s", data = "alive" },
+]
+
+[[stage]]
+id = "limits"
+title = "Stay within bounds"
+
+[[stage.test]]
+name = "R17: a client over the limit is closed at once, and a place is freed"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "2"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "05 01 00" },
+  { do = "expect", conn = "a", hex = "05 00" },
+  { do = "send", conn = "a", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sa", on = "d" },
+  { do = "recv", conn = "a", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sb", on = "d" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "connect", conn = "x" },
+  { do = "expect_eof", conn = "x" },
+  { do = "await_stderr", id = "px", text = "refused" },
+  { do = "close", conn = "a" },
+  { do = "close", conn = "sa" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", hex = "05 01 00" },
+  { do = "expect", conn = "d", hex = "05 00" },
+  { do = "send", conn = "d", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sd", on = "d" },
+  { do = "recv", conn = "d", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R17: a client still in its handshake counts"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "await_stderr", id = "px", text = "refused" },
+]
+
+[[stage.test]]
+name = "R17: a refused request gives its place back"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "05 01 00" },
+  { do = "expect", conn = "a", hex = "05 00" },
+  { do = "send", conn = "a", hex = "05 02 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "a", hex = "05 07 00 01 00*6" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+]
+
+[[stage.test]]
+name = "R18: a large upload arrives whole, and then ends"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcde\n", repeat = 500000 },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R18: a large download arrives whole"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "transfer", from = "s", to = "c", data = "0123456789abcde\n", repeat = 500000 },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: nothing is lost while the reader is slow"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcde\n", repeat = 500000, delay_ms = 1000 },
+]
+
+[[stage.test]]
+name = "R18, R19: a blocked session does not delay another"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "05 01 00" },
+  { do = "expect", conn = "a", hex = "05 00" },
+  { do = "send", conn = "a", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sa", on = "d" },
+  { do = "recv", conn = "a", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "sa", data = "0123456789abcde\n", repeat = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "05 01 00" },
+  { do = "expect", conn = "b", hex = "05 00" },
+  { do = "send", conn = "b", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "sb", on = "d" },
+  { do = "recv", conn = "b", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "b", data = "ok" },
+  { do = "expect", conn = "sb", data = "ok" },
+  { do = "expect", conn = "a", data = "0123456789abcde\n", repeat = 2000 },
+]
+
+[[stage]]
+id = "report"
+title = "Log how each session went"
+
+[[stage.test]]
+name = "R20: bytes each way, without authentication"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "hello" },
+  { do = "expect", conn = "s", data = "hello" },
+  { do = "send", conn = "s", data = "hi!" },
+  { do = "expect", conn = "c", data = "hi!" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "px", text = "closed 127.0.0.1:" },
+  { do = "await_stderr", id = "px", text = "-> 127.0.0.1:{port2} user -: 5 bytes up, 3 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R20: the user and the name asked for"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--user", "alice:s3cret", "--user", "bob:pa:ss word"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 06 73 33 63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 00" },
+  { do = "send", conn = "c", hex = "05 01 00 03 09 6c 6f 63 61 6c 68 6f 73 74 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "px", text = "-> localhost:{port2} user alice: 0 bytes up, 0 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R20: data sent with the request is counted, the handshake is not"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00 05 01 00 01 7f 00 00 01 {port2_hex} 68 65 6c 6c 6f" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "expect", conn = "s", data = "hello" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "px", text = "5 bytes up, 0 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R20: a failed request says which reply"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "expect", conn = "c", hex = "05 05 00 01 00*6" },
+  { do = "await_stderr", id = "px", text = "-> 127.0.0.1:{port2}: reply 05" },
+]
+
+[[stage.test]]
+name = "R20: an IPv6 destination is bracketed"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--deny-private"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 04 00*15 01 00 50" },
+  { do = "expect", conn = "c", hex = "05 02 00 01 00*6" },
+  { do = "await_stderr", id = "px", text = "-> [::1]:80: reply 02" },
+]
+
+[[stage.test]]
+name = "R20: an unknown address type has no destination"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 05 00 00" },
+  { do = "expect", conn = "c", hex = "05 08 00 01 00*6" },
+  { do = "await_stderr", id = "px", text = "-> ?: reply 08" },
+]
+
+[[stage.test]]
+name = "R20: a reset is an error"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "s", data = "hello" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "c" },
+  { do = "await_stderr", id = "px", text = "0 bytes up, 5 bytes down, error" },
+]
+
+[[stage.test]]
+name = "R20: an idle session says so"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "abc" },
+  { do = "expect", conn = "s", data = "abc" },
+  { do = "expect_eof", conn = "s" },
+  { do = "await_stderr", id = "px", text = "3 bytes up, 0 bytes down, idle" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R21: with no session open, it exits at once and stdout is empty"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "px" },
+  { do = "wait", id = "px", check = { stdout = "", stderr_contains = ["shutting down"] } },
+]
+
+[[stage.test]]
+name = "R21: relaying sessions go on, and the program exits when they finish"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--grace", "30"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "interrupt", id = "px" },
+  { do = "await_stderr", id = "px", text = "shutting down" },
+  { do = "send", conn = "c", data = "after" },
+  { do = "expect", conn = "s", data = "after" },
+  { do = "send", conn = "s", data = "too" },
+  { do = "expect", conn = "c", data = "too" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "px", check = { stdout = "", stderr_contains = ["5 bytes up, 3 bytes down, done"] } },
+]
+
+[[stage.test]]
+name = "R21: it stops listening during the grace period"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--grace", "30"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "interrupt", id = "px" },
+  { do = "await_stderr", id = "px", text = "shutting down" },
+  { do = "pause", ms = 500 },
+  { do = "listen", id = "again", port = "{port}" },
+  { do = "send", conn = "c", data = "lives" },
+  { do = "expect", conn = "s", data = "lives" },
+]
+
+[[stage.test]]
+name = "R21: sessions left after the grace period are closed"
+steps = [
+  { do = "listen", id = "d", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--grace", "1"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "accept", conn = "s", on = "d" },
+  { do = "recv", conn = "c", save = "r", len = 10, at = [{ offset = 0, hex = "05 00 00 01 7f 00 00 01" }] },
+  { do = "send", conn = "c", data = "x" },
+  { do = "expect", conn = "s", data = "x" },
+  { do = "interrupt", id = "px" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "px", check = { stderr_contains = ["1 bytes up, 0 bytes down, shutdown"] } },
+]
+
+[[stage.test]]
+name = "R21: a client in its handshake does not hold up the exit"
+steps = [
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--grace", "1", "--handshake-timeout", "30"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "px" },
+  { do = "wait", id = "px" },
+]
+
+[[stage.test]]
+name = "R21: a connection still being made does not hold up the exit"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "px", args = ["serve", "--listen", "127.0.0.1:{port}", "--grace", "1", "--connect-timeout", "30"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 00" },
+  { do = "expect", conn = "c", hex = "05 00" },
+  { do = "send", conn = "c", hex = "05 01 00 01 7f 00 00 01 {port2_hex}" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "px" },
+  { do = "wait", id = "px" },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R22: the file sets every value, and passwords stay secret"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "listen = \"127.0.0.1:2000\"\nmax_connections = 8\nidle_timeout = 30\ngrace = 20\ndeny_private = true\nallow_ports = [443, 80]\n\n[users]\nzed = \"zz-secret\"\namy = \"aa-secret\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml"], check = { stdout = "listen 127.0.0.1:2000\nmax_connections 8\nhandshake_timeout 10\nconnect_timeout 10\nidle_timeout 30\ngrace 20\ndeny_private true\nopen false\nallow_ports 80 443\nusers amy zed\n", stderr_lacks = ["secret"] } },
+  { do = "run", args = ["check"], env = { SOCKSD_CONFIG = "socksd.toml" }, check = { stdout = "listen 127.0.0.1:2000\nmax_connections 8\nhandshake_timeout 10\nconnect_timeout 10\nidle_timeout 30\ngrace 20\ndeny_private true\nopen false\nallow_ports 80 443\nusers amy zed\n" } },
+]
+
+[[stage.test]]
+name = "R22: the environment beats the file, and a flag beats both"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "listen = \"127.0.0.1:2000\"\nmax_connections = 8\nidle_timeout = 30\ngrace = 20\ndeny_private = true\nallow_ports = [443, 80]\n\n[users]\nzed = \"zz-secret\"\namy = \"aa-secret\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml"], env = { SOCKSD_MAX_CONNECTIONS = "9", SOCKSD_GRACE = "1", SOCKSD_DENY_PRIVATE = "false", SOCKSD_LISTEN = "127.0.0.1:3000" }, check = { stdout = "listen 127.0.0.1:3000\nmax_connections 9\nhandshake_timeout 10\nconnect_timeout 10\nidle_timeout 30\ngrace 1\ndeny_private false\nopen false\nallow_ports 80 443\nusers amy zed\n" } },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "10", "--deny-private"], env = { SOCKSD_MAX_CONNECTIONS = "9", SOCKSD_DENY_PRIVATE = "false" }, check = { stdout_contains = ["max_connections 10\n", "deny_private true\n"] } },
+]
+
+[[stage.test]]
+name = "R22: users and ports from the variable or a flag replace the file's"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "listen = \"127.0.0.1:2000\"\nmax_connections = 8\nidle_timeout = 30\ngrace = 20\ndeny_private = true\nallow_ports = [443, 80]\n\n[users]\nzed = \"zz-secret\"\namy = \"aa-secret\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml"], env = { SOCKSD_USER = "env:pw", SOCKSD_ALLOW_PORT = "22,25" }, check = { stdout_contains = ["allow_ports 22 25\n", "users env\n"] } },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--user", "flag:pw", "--allow-port", "8"], env = { SOCKSD_USER = "env:pw", SOCKSD_ALLOW_PORT = "22" }, check = { stdout_contains = ["allow_ports 8\n", "users flag\n"] } },
+]
+
+[[stage.test]]
+name = "R22: unknown keys, wrong types and bad values are errors"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "max_conections = 3\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "grace = \"10\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "max_connections = 0\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "allow_ports = [0]\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "listen = \"nonsense\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "[users]\n\"a b\" = \"pw\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "[users]\na = \"\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "[users]\na = 5\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "[limits]\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "this is not TOML" },
+  { do = "run", args = ["check", "--config", "socksd.toml", "--max-connections", "3", "--grace", "1", "--user", "u:p", "--listen", "127.0.0.1:1", "--allow-port", "1"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--config", "missing.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3, R22: the open proxy rule applies to the file"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "listen = \"0.0.0.0:1080\"\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "socksd.toml", content = "listen = \"0.0.0.0:1080\"\nopen = true\n" },
+  { do = "run", args = ["check", "--config", "socksd.toml"], check = { stdout_contains = ["open true"] } },
+]
+
+[[stage.test]]
+name = "R22: serve uses the file"
+steps = [
+  { do = "write_file", path = "socksd.toml", content = "listen = \"127.0.0.1:{port}\"\n[users]\nalice = \"s3cret\"\n" },
+  { do = "spawn", id = "px", args = ["serve", "--config", "socksd.toml"] },
+  { do = "await_stderr", id = "px", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "05 01 02" },
+  { do = "expect", conn = "c", hex = "05 02" },
+  { do = "send", conn = "c", hex = "01 05 61 6c 69 63 65 06 73 33 63 72 65 74" },
+  { do = "expect", conn = "c", hex = "01 00" },
+]

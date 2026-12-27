@@ -1,0 +1,755 @@
+name = "SNTP client and server"
+
+[[stage]]
+id = "request"
+title = "Ask a server"
+
+[[stage.test]]
+name = "R26: --help lists the query command"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "query" ] } },
+]
+
+[[stage.test]]
+name = "R26: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "skew" ] } },
+]
+
+[[stage.test]]
+name = "R24: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: the request is 48 bytes, version 4, client mode, otherwise empty"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q", len = 48, at = [ { offset = 0, hex = "23" }, { offset = 1, hex = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" } ] },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "server: 127.0.0.1:{port}\n", "stratum: 1\n", "refid: GPS\n" ] } },
+]
+
+[[stage.test]]
+name = "R2, R3: above stratum 1 the reference ID is an IPv4 address"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 02 00 ec 00 00 00 00 00 00 00 00 c0 00 02 07 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 2\n", "refid: 192.0.2.7\n" ] } },
+]
+
+[[stage.test]]
+name = "R3: unprintable reference ID bytes become question marks"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 1b 43 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "refid: L?C\n" ] } },
+]
+
+[[stage.test]]
+name = "R4: bytes after the header are ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "refid: GPS\n" ] } },
+]
+
+[[stage.test]]
+name = "R14: a host name that does not resolve is reported"
+steps = [
+  { do = "run", args = [ "query", "--host", "no-such-host.invalid" ], check = { exit = 1, stderr_contains = [ "no-such-host.invalid" ] } },
+]
+
+[[stage]]
+id = "validate"
+title = "Believe nothing"
+
+[[stage.test]]
+name = "R4: a reply to somebody else's request is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 01 02 03 04 05 06 07 08 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R4: a datagram one byte short is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R4: a reply in broadcast mode is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "25 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R4: a reply in client mode is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "23 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R4: a reply with version 5 is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "2c 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R5: a Kiss-o'-Death is an error that names its code"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "e4 00 00 ec 00 00 00 00 00 00 00 00 44 45 4e 59 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "kiss-o'-death DENY" ] } },
+]
+
+[[stage.test]]
+name = "R5: unprintable bytes in a kiss code are replaced"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 00 00 ec 00 00 00 00 00 00 00 00 41 07 43 ff ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "kiss-o'-death A?C?" ] } },
+]
+
+[[stage.test]]
+name = "R6: a leap indicator of 3 means unsynchronized"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "e4 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "unsynchronized" ] } },
+]
+
+[[stage.test]]
+name = "R6: stratum 16 means unsynchronized"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 10 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "unsynchronized" ] } },
+]
+
+[[stage.test]]
+name = "R6: a zero transmit timestamp is refused"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "invalid timestamp" ] } },
+]
+
+[[stage.test]]
+name = "R6: a zero receive timestamp is refused"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "invalid timestamp" ] } },
+]
+
+[[stage.test]]
+name = "R10, R14: silence ends with a timeout naming the server"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--timeout", "1" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "timed out", "127.0.0.1:{port}" ] } },
+]
+
+[[stage]]
+id = "offset"
+title = "Measure the offset"
+
+[[stage.test]]
+name = "R1, R7, R8: a server 100 seconds ahead"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 100 }, { offset = 40, value = 100 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: +", min = 99.5, max = 100.1 }, { prefix = "delay: ", min = 0, max = 0.5 } ] } },
+]
+
+[[stage.test]]
+name = "R7: a server 100 seconds behind"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = -100 }, { offset = 40, value = -100 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: ", min = -100.5, max = -99.9 } ] } },
+]
+
+[[stage.test]]
+name = "R7, R8: the server's own processing time is not part of the delay"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "pause", ms = 1200 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 100 }, { offset = 40, value = 101 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: +", min = 99.5, max = 100.3 }, { prefix = "delay: ", min = 0.15, max = 0.9 } ] } },
+]
+
+[[stage.test]]
+name = "R8: a negative delay is shown as zero"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 0 }, { offset = 40, value = 1 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "delay: ", min = 0, max = 0 } ], stdout_contains = [ "delay: 0.000000 s\n" ] } },
+]
+
+[[stage.test]]
+name = "R7, R9: an offset that crosses the 2036 wrap"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 300000000 }, { offset = 40, value = 300000000 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: +", min = 299999999, max = 300000001 } ], stdout_contains = [ "time: 2036-" ] } },
+]
+
+[[stage.test]]
+name = "R9: the time is in UTC with six decimals"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 }, { saved = "q", from = 40, len = 8, to = 32 }, { saved = "q", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 0 }, { offset = 40, value = 0 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "time: 20", "Z\n", "offset: ", "delay: " ] } },
+]
+
+[[stage]]
+id = "retries"
+title = "Cope with loss"
+
+[[stage.test]]
+name = "R11: a lost request is sent again"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--timeout", "1" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_recv", sock = "s", save = "b", within_ms = 2500 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ] } },
+]
+
+[[stage.test]]
+name = "R11: each attempt has its own timestamp, so a late reply is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--timeout", "1" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_recv", sock = "s", save = "b", within_ms = 2500 },
+  { do = "udp_send", sock = "s", hex = "24 09 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "a", from = 40, len = 8, to = 24 } ] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ], stdout_lacks = [ "stratum: 9" ] } },
+]
+
+[[stage.test]]
+name = "R11: with no retries there is one request"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--timeout", "1", "--retries", "0" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "timed out" ] } },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+]
+
+[[stage.test]]
+name = "R10: an ignored datagram does not extend the wait"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--timeout", "2", "--retries", "1" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 01 02 03 04 05 06 07 08 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "udp_recv", sock = "s", save = "b", within_ms = 1500 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n" ] } },
+]
+
+[[stage.test]]
+name = "R13: a Kiss-o'-Death is not retried"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}" ] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "24 00 00 ec 00 00 00 00 00 00 00 00 52 41 54 45 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "q", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "kiss-o'-death RATE" ] } },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+]
+
+[[stage]]
+id = "samples"
+title = "Take several samples"
+
+[[stage.test]]
+name = "R12: the sample with the shortest delay wins (it comes second)"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "2", "--interval", "0" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "pause", ms = 400 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "a", from = 40, len = 8, to = 24 }, { saved = "a", from = 40, len = 8, to = 32 }, { saved = "a", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 100 }, { offset = 40, value = 100 } ] },
+  { do = "udp_recv", sock = "s", save = "b" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 }, { saved = "b", from = 40, len = 8, to = 32 }, { saved = "b", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 200 }, { offset = 40, value = 200 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: +", min = 199.5, max = 200.1 } ], stdout_contains = [ "samples: 2 of 2\n" ] } },
+]
+
+[[stage.test]]
+name = "R12: the sample with the shortest delay wins (it comes first)"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "2", "--interval", "0" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "a", from = 40, len = 8, to = 24 }, { saved = "a", from = 40, len = 8, to = 32 }, { saved = "a", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 100 }, { offset = 40, value = 100 } ] },
+  { do = "udp_recv", sock = "s", save = "b" },
+  { do = "pause", ms = 400 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 }, { saved = "b", from = 40, len = 8, to = 32 }, { saved = "b", from = 40, len = 8, to = 40 } ], add = [ { offset = 32, value = 200 }, { offset = 40, value = 200 } ] },
+  { do = "wait", id = "cli", check = { stdout_between = [ { prefix = "offset: +", min = 99.5, max = 100.1 } ] } },
+]
+
+[[stage.test]]
+name = "R12: samples are spaced by --interval"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "2", "--interval", "1500" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "a", from = 40, len = 8, to = 24 } ] },
+  { do = "udp_expect_silence", sock = "s", ms = 900 },
+  { do = "udp_recv", sock = "s", save = "b" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "samples: 2 of 2\n" ] } },
+]
+
+[[stage.test]]
+name = "R12: a lost sample does not fail the query"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "2", "--interval", "0", "--timeout", "1", "--retries", "0" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_recv", sock = "s", save = "b", within_ms = 2500 },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "samples: 1 of 2\n" ] } },
+]
+
+[[stage.test]]
+name = "R12: the query fails when no sample succeeds"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "2", "--interval", "0", "--timeout", "1", "--retries", "0" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_recv", sock = "s", save = "b", within_ms = 2500 },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "timed out" ] } },
+]
+
+[[stage.test]]
+name = "R13: a Kiss-o'-Death ends sampling and keeps the earlier result"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "query", "--port", "{port}", "--samples", "3", "--interval", "0" ] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_send", sock = "s", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "a", from = 40, len = 8, to = 24 } ] },
+  { do = "udp_recv", sock = "s", save = "b" },
+  { do = "udp_send", sock = "s", hex = "24 00 00 ec 00 00 00 00 00 00 00 00 52 41 54 45 ee d8 af 10 00 00 00 00 00 00 00 00 00 00 00 00 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00", copy = [ { saved = "b", from = 40, len = 8, to = 24 } ] },
+  { do = "wait", id = "cli", check = { stdout_contains = [ "stratum: 1\n", "samples: 1 of 3\n" ] } },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+]
+
+[[stage.test]]
+name = "R24: more than 8 samples is a usage error"
+steps = [
+  { do = "run", args = [ "query", "--samples", "9" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "serve"
+title = "Answer requests"
+
+[[stage.test]]
+name = "R15, R16: the reply has exactly these 48 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 06 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R16: two clients are answered, one after the other"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "udp_send", sock = "d", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "d", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R17: --offset skews the served clock"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--offset", "100" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = { stdout_between = [ { prefix = "offset: +", min = 99.9, max = 100.1 } ] } },
+]
+
+[[stage.test]]
+name = "R17: a negative offset"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--offset=-50" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = { stdout_between = [ { prefix = "offset: ", min = -50.1, max = -49.9 } ] } },
+]
+
+[[stage.test]]
+name = "R9, R17: a fixed clock in 1970 is measured correctly"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock=0" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = { stdout_contains = [ "time: 1970-01-01T00:00:0" ] } },
+]
+
+[[stage.test]]
+name = "R15: port 0 reports the port the system chose"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "0" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:" },
+]
+
+[[stage.test]]
+name = "R15: a port in use is an error that names it"
+steps = [
+  { do = "udp_bind", sock = "busy" },
+  { do = "run", args = [ "serve", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "{port}" ] } },
+]
+
+[[stage.test]]
+name = "R17: a fixed clock and an offset together are a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "0", "--clock", "0", "--offset", "5" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "server-rules"
+title = "Handle every request"
+
+[[stage.test]]
+name = "R19: a request one byte short gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R19: version 0 gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R19: version 5 gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "2b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: a server reply sent to the server gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "24 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: broadcast mode gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: symmetric active is answered with symmetric passive"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "21 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "22 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R16: the reply carries the request's version"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "1b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "1c 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R19: a request with extra bytes is answered with 48 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R16: --refid is sent padded with zeros"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--refid", "GPS" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 47 50 53 00 ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R24: a reference ID of five characters is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "0", "--refid", "ABCDE" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R20: an unsynchronized server says so"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--unsynchronized" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "e4 00 00 ec 00 00 00 00 00 00 00 00 49 4e 49 54 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R5, R20: your client refuses your unsynchronized server"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--unsynchronized" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "kiss-o'-death INIT" ] } },
+]
+
+[[stage]]
+id = "rate-limit"
+title = "Push back"
+
+[[stage.test]]
+name = "R21: a second request from the same address is refused, whatever its port"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--min-interval", "60" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "d", hex = "e4 00 00 ec 00 00 00 00 00 00 00 00 52 41 54 45 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "e4 00 00 ec 00 00 00 00 00 00 00 00 52 41 54 45 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R21: the interval is measured from the last reply with the time"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--min-interval", "1" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "pause", ms = 600 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "e4 00 00 ec 00 00 00 00 00 00 00 00 52 41 54 45 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "pause", ms = 600 },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R21: without --min-interval there is no limit"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R13, R21: your client is told to slow down"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200", "--min-interval", "60" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = {  } },
+  { do = "run", args = [ "query", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "kiss-o'-death RATE" ] } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file"
+
+[[stage.test]]
+name = "R24: the client reads its settings from the file"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[client]\nport = {port}\nsamples = 2\ninterval_ms = 0\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--config", "skew.toml" ], check = { stdout_contains = [ "server: 127.0.0.1:{port}\n", "samples: 2 of 2\n" ] } },
+]
+
+[[stage.test]]
+name = "R24: the server reads its settings from the file"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[server]\nport = {port}\nclock = 1798189200\nrefid = \"PPS\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "skew.toml" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 50 50 53 00 ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R24: the environment beats the file"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[client]\nport = 1\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--config", "skew.toml" ], env = { SKEW_PORT = "{port}" }, check = { stdout_contains = [ "stratum: 1\n" ] } },
+]
+
+[[stage.test]]
+name = "R24: a flag beats the environment"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query", "--port", "{port}" ], env = { SKEW_PORT = "1" }, check = { stdout_contains = [ "stratum: 1\n" ] } },
+]
+
+[[stage.test]]
+name = "R24: the file can be named in the environment"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[client]\nport = {port}\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "query" ], env = { SKEW_CONFIG = "skew.toml" }, check = { stdout_contains = [ "stratum: 1\n" ] } },
+]
+
+[[stage.test]]
+name = "R24: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[client]\nprot = 5\n" },
+  { do = "run", args = [ "query", "--config", "skew.toml" ], check = { exit = 2, stderr_contains = [ "prot" ] } },
+]
+
+[[stage.test]]
+name = "R24: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "skew.toml", content = "[client]\nsamples = 9\n" },
+  { do = "run", args = [ "query", "--config", "skew.toml" ], check = { exit = 2, stderr_contains = [ "samples" ] } },
+]
+
+[[stage.test]]
+name = "R24: a missing file is an error"
+steps = [
+  { do = "run", args = [ "query", "--config", "nope.toml" ], check = { exit = 2, stderr_contains = [ "nope.toml" ] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R25: Ctrl-C stops the server with status 0"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--clock", "1798189200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "23 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88" },
+  { do = "udp_expect", sock = "c", hex = "24 01 00 ec 00 00 00 00 00 00 00 00 4c 4f 43 4c ee d8 af 10 00 00 00 00 11 22 33 44 55 66 77 88 ee d8 af 10 00 00 00 00 ee d8 af 10 00 00 00 00" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]

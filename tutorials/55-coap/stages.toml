@@ -1,0 +1,1229 @@
+name = "CoAP server and client"
+
+[[stage]]
+id = "header"
+title = "Read the header"
+
+[[stage.test]]
+name = "R1: a GET with a token"
+steps = [
+  { do = "run", args = ["decode"], stdin = "44 01 7d 34 a1 b2 c3 d4\n", check = { exit = 0, stdout = "CON 0.01 GET mid=32052 token=a1b2c3d4\n" } },
+]
+
+[[stage.test]]
+name = "R1: the four types, no token"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 00 30 39\n", check = { exit = 0, stdout = "CON 0.00 Empty mid=12345 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "50 02 00 01\n", check = { exit = 0, stdout = "NON 0.02 POST mid=1 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "60 45 ff ff\n", check = { exit = 0, stdout = "ACK 2.05 Content mid=65535 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "70 00 00 00\n", check = { exit = 0, stdout = "RST 0.00 Empty mid=0 token=-\n" } },
+]
+
+[[stage.test]]
+name = "R1: response names and unknown codes"
+steps = [
+  { do = "run", args = ["decode"], stdin = "60 41 00 01\n", check = { exit = 0, stdout = "ACK 2.01 Created mid=1 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "60 8d 00 01\n", check = { exit = 0, stdout = "ACK 4.13 Request Entity Too Large mid=1 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "60 a5 00 01\n", check = { exit = 0, stdout = "ACK 5.05 Proxying Not Supported mid=1 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "60 9e 00 01\n", check = { exit = 0, stdout = "ACK 4.30 Unknown mid=1 token=-\n" } },
+  { do = "run", args = ["decode"], stdin = "40 09 00 01\n", check = { exit = 0, stdout = "CON 0.09 Unknown mid=1 token=-\n" } },
+]
+
+[[stage.test]]
+name = "R1: an eight byte token and free whitespace"
+steps = [
+  { do = "run", args = ["decode"], stdin = "4804 0102\n 00112233\t44556677\n", check = { exit = 0, stdout = "CON 0.04 DELETE mid=258 token=0011223344556677\n" } },
+]
+
+[[stage.test]]
+name = "R3: too short and wrong version"
+steps = [
+  { do = "run", args = ["decode"], stdin = "", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 00 00", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "00 01 00 01", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "84 01 00 01", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "c4 01 00 01 01 02 03 04", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R3: bad token lengths"
+steps = [
+  { do = "run", args = ["decode"], stdin = "49 01 00 01 01 02 03 04 05 06 07 08 09", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "44 01 00 01 01 02", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R3: an Empty message with anything more"
+steps = [
+  { do = "run", args = ["decode"], stdin = "41 00 00 01 aa", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 00 00 01 ff 61", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 00 00 01 b0", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R3: not hex"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 00 00 zz", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 00 00 0", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "options"
+title = "Options and payload"
+
+[[stage.test]]
+name = "R2: the request from the specification"
+steps = [
+  { do = "run", args = ["decode"], stdin = "44 01 7d 34 a1 b2 c3 d4 b7 73 65 6e 73 6f 72 73 04 74 65 6d 70\n", check = { exit = 0, stdout = "CON 0.01 GET mid=32052 token=a1b2c3d4\noption 11 Uri-Path \"sensors\"\noption 11 Uri-Path \"temp\"\n" } },
+]
+
+[[stage.test]]
+name = "R2: uint and opaque values, then a payload"
+steps = [
+  { do = "run", args = ["decode"], stdin = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 32 32 2e 35\n", check = { exit = 0, stdout = "ACK 2.05 Content mid=2 token=01020304\noption 4 ETag 00000001\noption 12 Content-Format 0\npayload 32322e35\n" } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 03 10 40 94 00 00 00 3c 31 32\n", check = { exit = 0, stdout = "CON 0.01 GET mid=3 token=-\noption 1 If-Match -\noption 5 If-None-Match -\noption 14 Max-Age 60\noption 17 Accept 50\n" } },
+]
+
+[[stage.test]]
+name = "R2: extended delta and length"
+steps = [
+  { do = "run", args = ["decode"], stdin = "64 8d 00 07 01 02 03 04 d2 2f 04 00\n", check = { exit = 0, stdout = "ACK 4.13 Request Entity Too Large mid=7 token=01020304\noption 60 Size1 1024\n" } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 dd 02 05 6b 3d 30 31 32 33 34 35 36 37 38 39 61 62 63 64 65 66\n", check = { exit = 0, stdout = "CON 0.01 GET mid=1 token=-\noption 15 Uri-Query \"k=0123456789abcdef\"\n" } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 be 00 1f 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 e1 06 b8 01\n", check = { exit = 0, stdout = "CON 0.01 GET mid=1 token=-\noption 11 Uri-Path \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\noption 2000 Unknown 01\n" } },
+]
+
+[[stage.test]]
+name = "R2: strings are escaped and 0xff inside a value is data"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 b7 61 22 62 5c 63 0a ff\n", check = { exit = 0, stdout = "CON 0.01 GET mid=1 token=-\noption 11 Uri-Path \"a\\\"b\\\\c\\x0a\\xff\"\n" } },
+]
+
+[[stage.test]]
+name = "R3: options that run past the end"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 b4 61", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 d0", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 e0 00", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 0d", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 be 00", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R3: reserved nibble 15 and an empty payload"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 f1 00", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 1f", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 ff", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 b1 61 ff", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R3: an option number over 65535"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 01 00 01 e0 fe f2 e0 fe f2", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "ping"
+title = "A server that answers pings"
+
+[[stage.test]]
+name = "R4, R5: CON Empty gets RST with the same Message ID"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "40 00 30 39" },
+  { do = "udp_expect", sock = "c", hex = "70 00 30 39" },
+  { do = "udp_send", sock = "c", hex = "40 00 ff ff" },
+  { do = "udp_expect", sock = "c", hex = "70 00 ff ff" },
+]
+
+[[stage.test]]
+name = "R5: other Empty messages get nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "50 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "60 00 00 02" },
+  { do = "udp_send", sock = "c", hex = "70 00 00 03" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage.test]]
+name = "R6: short and wrong version datagrams are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00" },
+  { do = "udp_send", sock = "c", hex = "84 01 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "78" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage.test]]
+name = "R6: a malformed CON is reset, a malformed NON is not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "49 01 00 02 01 02 03 04 05 06 07 08 09" },
+  { do = "udp_expect", sock = "c", hex = "70 00 00 02" },
+  { do = "udp_send", sock = "c", hex = "44 00 00 05 01 02 03 04" },
+  { do = "udp_expect", sock = "c", hex = "70 00 00 05" },
+  { do = "udp_send", sock = "c", hex = "59 01 00 04 01 02 03 04 05 06 07 08 09" },
+  { do = "udp_send", sock = "c", hex = "69 01 00 04 01 02 03 04 05 06 07 08 09" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage.test]]
+name = "R6: responses and reserved classes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 45 00 05 01 02 03 04" },
+  { do = "udp_expect", sock = "c", hex = "70 00 00 05" },
+  { do = "udp_send", sock = "c", hex = "44 20 00 06 01 02 03 04" },
+  { do = "udp_expect", sock = "c", hex = "70 00 00 06" },
+  { do = "udp_send", sock = "c", hex = "54 45 00 07 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "64 01 00 08 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "64 45 00 09 01 02 03 04" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage]]
+id = "get"
+title = "GET a resource"
+
+[[stage.test]]
+name = "R7: piggybacked 2.05 with ETag and Content-Format"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 7d 34 a1 b2 c3 d4 b7 73 65 6e 73 6f 72 73 04 74 65 6d 70" },
+  { do = "udp_expect", sock = "c", hex = "64 45 7d 34 a1 b2 c3 d4 44 00 00 00 01 80 ff 32 32 2e 35" },
+]
+
+[[stage.test]]
+name = "R7: any token length is echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "40 01 00 02 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "60 45 00 02 44 00 00 00 02 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "48 01 00 03 00 01 02 03 04 05 06 07 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "68 45 00 03 00 01 02 03 04 05 06 07 44 00 00 00 02 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R7: not found, the root, and a trailing slash"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b4 6e 6f 70 65" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 04 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 05 01 02 03 04 b7 73 65 6e 73 6f 72 73" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 05 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 06 01 02 03 04 b1 61 00" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 06 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 07 01 02 03 04" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 07 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R7: Uri-Host, Uri-Port and Uri-Query have no effect"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 08 01 02 03 04 3d 01 73 65 6e 73 6f 72 2e 65 78 61 6d 70 6c 65 42 16 33 41 61 43 78 3d 31 01 79" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 08 01 02 03 04 44 00 00 00 02 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R8: unknown methods and dot segments"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 09 00 09 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 09 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 0a 01 02 03 04 b2 2e 2e" },
+  { do = "udp_expect", sock = "c", hex = "64 80 00 0a 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 0b 01 02 03 04 b1 61 01 2e" },
+  { do = "udp_expect", sock = "c", hex = "64 80 00 0b 01 02 03 04" },
+]
+
+[[stage]]
+id = "methods"
+title = "PUT, POST and DELETE"
+
+[[stage.test]]
+name = "R9: PUT creates, then replaces"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 b1 62 01 63 10 ff 68 65 6c 6c 6f" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 62 01 63" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 02 80 ff 68 65 6c 6c 6f" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 03 01 02 03 04 b1 62 01 63 11 32 ff 62 79 65" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 03 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b1 62 01 63" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 04 01 02 03 04 44 00 00 00 03 81 32 ff 62 79 65" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 05 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 05 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 06 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 06 01 02 03 04 44 00 00 00 04" },
+]
+
+[[stage.test]]
+name = "R9: a full store refuses new resources only"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1", "--resource", "b=2", "--max-resources", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 b1 63 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 a3 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 b1 61 ff 79" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 03 01 02 03 04 b3 6c 6f 67 ff 7a" },
+  { do = "udp_expect", sock = "c", hex = "64 a3 00 03 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R10: POST creates numbered children"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 01 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 01 01 02 03 04 83 6c 6f 67 01 31" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 02 01 02 03 04 b3 6c 6f 67 10 ff 61 67 61 69 6e" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 02 01 02 03 04 83 6c 6f 67 01 32" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b3 6c 6f 67 01 31" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 44 00 00 00 01 ff 62 6f 6f 74" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 04 01 02 03 04 b1 61 01 62 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 04 01 02 03 04 81 61 01 62 01 33" },
+]
+
+[[stage.test]]
+name = "R10: a taken number is skipped, and numbers are not reused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "log/1=old"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 01 01 02 03 04 b3 6c 6f 67 ff 6e 65 77" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 01 01 02 03 04 83 6c 6f 67 01 32" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 02 01 02 03 04 b3 6c 6f 67 01 32" },
+  { do = "udp_expect", sock = "c", hex = "64 42 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 03 01 02 03 04 b3 6c 6f 67 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 03 01 02 03 04 83 6c 6f 67 01 33" },
+]
+
+[[stage.test]]
+name = "R11: DELETE, whether or not it exists"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 01 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 42 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 03 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 42 00 03 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R9, R11: the root takes none of them"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 02 01 02 03 04 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 03 01 02 03 04" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 03 01 02 03 04" },
+]
+
+[[stage]]
+id = "checks"
+title = "Options you cannot honour"
+
+[[stage.test]]
+name = "R12: an unrecognized critical option is 4.02"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 91 21 21 61" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "64 82 00 01 01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "44 04 00 02 01 02 03 04 b1 61 e0 06 b9" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "64 82 00 02 01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 44 00 00 00 01 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R12: a bad length or a repeat is unrecognized"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 30 81 61" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "64 82 00 01 01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61 60 00" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "64 82 00 02 01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b1 61 63 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "64 82 00 03 01 02 03 04" }] },
+]
+
+[[stage.test]]
+name = "R12: elective options are ignored, also when malformed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 21 7a 91 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61 d5 24 00 00 00 00 00 e1 06 b7 71" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b1 61 10 01 32" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 44 00 00 00 01 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R12: in a NON the message is ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "54 04 00 01 01 02 03 04 90 21 61" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R13: Accept must match"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b1 61 61 32" },
+  { do = "udp_expect", sock = "c", hex = "64 86 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61 60" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 03 01 02 03 04 b1 6e ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 03 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b1 6e 60" },
+  { do = "udp_expect", sock = "c", hex = "64 86 00 04 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 05 01 02 03 04 b4 6e 6f 70 65 60" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 05 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R13: proxy options are 5.05"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 dd 16 01 63 6f 61 70 3a 2f 2f 6f 74 68 65 72 2f 78" },
+  { do = "udp_expect", sock = "c", hex = "64 a5 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 d4 1a 63 6f 61 70" },
+  { do = "udp_expect", sock = "c", hex = "64 a5 00 02 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R13: 1024 bytes fit, 1025 do not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 b3 62 69 67 ff 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b" },
+  { do = "udp_expect", sock = "c", hex = "64 8d 00 01 01 02 03 04 d2 2f 04 00" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b3 62 69 67" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 03 01 02 03 04 b3 62 69 67 ff 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b 6b" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 03 01 02 03 04" },
+]
+
+[[stage]]
+id = "non"
+title = "Non-confirmable requests"
+
+[[stage.test]]
+name = "R14: NON in, NON out with a Message ID of the server's own"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "54 01 00 64 01 02 03 04 b1 61" },
+  { do = "udp_recv", sock = "c", save = "r1", len = 16, at = [{ offset = 0, hex = "54 45" }, { offset = 4, hex = "01 02 03 04 44 00 00 00 01 80 ff 31" }] },
+  { do = "udp_send", sock = "c", hex = "54 01 00 65 01 02 03 04 b1 61" },
+  { do = "udp_recv", sock = "c", save = "r2", at = [{ offset = 0, hex = "54 45" }], differs = { saved = "r1", offset = 2, len = 2 } },
+]
+
+[[stage.test]]
+name = "R14: errors and changes work the same way"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "54 01 00 01 01 02 03 04 b1 78" },
+  { do = "udp_recv", sock = "c", save = "r1", len = 8, at = [{ offset = 0, hex = "54 84" }, { offset = 4, hex = "01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "54 03 00 02 01 02 03 04 b1 78 ff 76" },
+  { do = "udp_recv", sock = "c", save = "r2", len = 8, at = [{ offset = 0, hex = "54 41" }, { offset = 4, hex = "01 02 03 04" }] },
+  { do = "udp_send", sock = "c", hex = "54 02 00 03 01 02 03 04 b1 78 ff 76" },
+  { do = "udp_recv", sock = "c", save = "r3", len = 12, at = [{ offset = 0, hex = "54 41" }, { offset = 4, hex = "01 02 03 04 81 78 01 31" }] },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage]]
+id = "dedup"
+title = "Duplicates"
+
+[[stage.test]]
+name = "R15: a repeated POST gets the same answer and creates nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 31" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 31" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 31" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 33 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 33 01 02 03 04 83 6c 6f 67 01 32" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 31" },
+]
+
+[[stage.test]]
+name = "R15: the answer is the first one, even after things changed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 b1 61 10 ff 32" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 44 00 00 00 02 80 ff 32" },
+]
+
+[[stage.test]]
+name = "R15: another sender may use the same Message ID"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 31" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "44 02 00 32 01 02 03 04 b3 6c 6f 67 ff 62 6f 6f 74" },
+  { do = "udp_expect", sock = "d", hex = "64 41 00 32 01 02 03 04 83 6c 6f 67 01 32" },
+]
+
+[[stage.test]]
+name = "R15: a duplicate NON is ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "54 02 00 09 01 02 03 04 b3 6c 6f 67 ff 78" },
+  { do = "udp_recv", sock = "c", save = "r1", len = 14, at = [{ offset = 0, hex = "54 41" }, { offset = 4, hex = "01 02 03 04 83 6c 6f 67 01 31" }] },
+  { do = "udp_send", sock = "c", hex = "54 02 00 09 01 02 03 04 b3 6c 6f 67 ff 78" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "54 02 00 0a 01 02 03 04 b3 6c 6f 67 ff 78" },
+  { do = "udp_recv", sock = "c", save = "r2", len = 14, at = [{ offset = 0, hex = "54 41" }, { offset = 4, hex = "01 02 03 04 83 6c 6f 67 01 32" }] },
+]
+
+[[stage]]
+id = "conditional"
+title = "ETags and preconditions"
+
+[[stage.test]]
+name = "R16: a current ETag is answered with 2.03"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 44 00 00 00 01 71 61" },
+  { do = "udp_expect", sock = "c", hex = "64 43 00 01 01 02 03 04 44 00 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 44 00 00 00 09 04 00 00 00 01 71 61" },
+  { do = "udp_expect", sock = "c", hex = "64 43 00 02 01 02 03 04 44 00 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 44 00 00 00 09 71 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 44 00 00 00 01 80 ff 31" },
+]
+
+[[stage.test]]
+name = "R16: If-Match guards against lost updates"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 14 00 00 00 09 a1 61 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 14 00 00 00 01 a1 61 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 03 01 02 03 04 14 00 00 00 01 a1 61 ff 79" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 03 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 04 01 02 03 04 44 00 00 00 02 ff 78" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 05 01 02 03 04 14 00 00 00 01 a1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 05 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 06 01 02 03 04 14 00 00 00 09 04 00 00 00 02 a1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 42 00 06 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R16: an empty If-Match means it exists"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 10 a1 62 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 10 a1 61 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 44 00 02 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R16: If-None-Match means it does not exist"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 50 61 61 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 50 61 62 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 50 61 62" },
+  { do = "udp_expect", sock = "c", hex = "64 8c 00 03 01 02 03 04" },
+]
+
+[[stage]]
+id = "discovery"
+title = "Resource discovery"
+
+[[stage.test]]
+name = "R17: links are sorted and carry ct"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "sensors/temp=22.5", "--resource", "a=1", "--resource", "sensors/light=9"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 c1 28 ff 3c 2f 61 3e 3b 63 74 3d 30 2c 3c 2f 73 65 6e 73 6f 72 73 2f 6c 69 67 68 74 3e 3b 63 74 3d 30 2c 3c 2f 73 65 6e 73 6f 72 73 2f 74 65 6d 70 3e 3b 63 74 3d 30" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65 44 72 74 3d 78" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 c1 28 ff 3c 2f 61 3e 3b 63 74 3d 30 2c 3c 2f 73 65 6e 73 6f 72 73 2f 6c 69 67 68 74 3e 3b 63 74 3d 30 2c 3c 2f 73 65 6e 73 6f 72 73 2f 74 65 6d 70 3e 3b 63 74 3d 30" },
+]
+
+[[stage.test]]
+name = "R17: the order is that of the joined paths, not of the segments"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a/b=1", "--resource", "a-=2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 c1 28 ff 3c 2f 61 2d 3e 3b 63 74 3d 30 2c 3c 2f 61 2f 62 3e 3b 63 74 3d 30" },
+]
+
+[[stage.test]]
+name = "R17: empty store, odd bytes, and no ct"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 c1 28" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 02 01 02 03 04 b5 61 20 62 3e 2c 05 78 7e 5f 2e 2d ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 03 01 02 03 04 c1 28 ff 3c 2f 61 25 32 30 62 25 33 45 25 32 43 2f 78 7e 5f 2e 2d 3e" },
+]
+
+[[stage.test]]
+name = "R17: only GET, and the list must fit"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 01 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65 ff 78" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 02 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 0a 01 02 03 04 bd ed 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 0a 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 0b 01 02 03 04 bd ed 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 0b 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 0c 01 02 03 04 bd ed 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 0c 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 0d 01 02 03 04 bd ed 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 0d 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 0e 01 02 03 04 bd ed 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 ff 76" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 0e 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 1e 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 a0 00 1e 01 02 03 04" },
+]
+
+[[stage]]
+id = "separate"
+title = "Separate responses"
+
+[[stage.test]]
+name = "R18: a short delay is piggybacked"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b5 64 65 6c 61 79 01 30" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 c0 ff 64 6f 6e 65" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b5 64 65 6c 61 79 03 32 30 30" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 c0 ff 64 6f 6e 65" },
+]
+
+[[stage.test]]
+name = "R18: a long one gets an empty ACK, then a CON"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 0a 01 02 03 04 b5 64 65 6c 61 79 04 31 32 30 30" },
+  { do = "udp_recv", sock = "c", save = "a", len = 4, at = [{ offset = 0, hex = "60 00 00 0a" }], within_ms = 900 },
+  { do = "udp_expect_silence", sock = "c", ms = 150 },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "c", ms = 400 },
+]
+
+[[stage.test]]
+name = "R18: NON gets a NON when the time is up"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "54 01 00 0b 01 02 03 04 b5 64 65 6c 61 79 03 37 30 30" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "54 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_expect_silence", sock = "c", ms = 400 },
+]
+
+[[stage.test]]
+name = "R18, R7: bad delays and methods"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b5 64 65 6c 61 79" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 01 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b5 64 65 6c 61 79 03 61 62 63" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 02 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b5 64 65 6c 61 79 05 31 30 30 30 31" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 03 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b5 64 65 6c 61 79 02 2b 35" },
+  { do = "udp_expect", sock = "c", hex = "64 84 00 04 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 04 00 05 01 02 03 04 b5 64 65 6c 61 79 01 30" },
+  { do = "udp_expect", sock = "c", hex = "64 85 00 05 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R18, R15: a repeat while waiting gets the empty ACK again"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 0c 01 02 03 04 b5 64 65 6c 61 79 04 31 35 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 0c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 0c 01 02 03 04 b5 64 65 6c 61 79 04 31 35 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 0c" },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "c", ms = 600 },
+]
+
+[[stage]]
+id = "reliable"
+title = "Retransmit, limit and shut down"
+
+[[stage.test]]
+name = "R19: the same bytes again, waiting twice as long each time, then silence"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--ack-timeout", "400", "--max-retransmit", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b5 64 65 6c 61 79 03 36 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 01" },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_recv", sock = "c", save = "r2", same = { saved = "r", offset = 0, len = 14 }, len = 14, within_ms = 700 },
+  { do = "udp_expect_silence", sock = "c", ms = 600 },
+  { do = "udp_recv", sock = "c", save = "r3", same = { saved = "r", offset = 0, len = 14 }, len = 14, within_ms = 900 },
+  { do = "udp_expect_silence", sock = "c", ms = 2800 },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage.test]]
+name = "R19: an RST or an ACK stops it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--ack-timeout", "400", "--max-retransmit", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b5 64 65 6c 61 79 03 36 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 02" },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "70 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "c", ms = 900 },
+  { do = "udp_send", sock = "c", hex = "44 01 00 03 01 02 03 04 b5 64 65 6c 61 79 03 36 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 03" },
+  { do = "udp_recv", sock = "c", save = "s", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "s", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "c", ms = 900 },
+]
+
+[[stage.test]]
+name = "R19: an ACK with another Message ID, or from another port, does not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--ack-timeout", "400", "--max-retransmit", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 04 01 02 03 04 b5 64 65 6c 61 79 03 36 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 04" },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }], add = [{ offset = 0, value = 1 }] },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "udp_recv", sock = "c", save = "r2", same = { saved = "r", offset = 0, len = 14 }, len = 14, within_ms = 900 },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r2", from = 2, len = 2, to = 2 }] },
+]
+
+[[stage.test]]
+name = "R20: others are served while one waits, and pending ones are limited"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1", "--max-pending", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b5 64 65 6c 61 79 04 31 35 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 31" },
+  { do = "udp_send", sock = "c", hex = "41 01 00 03 09 b5 64 65 6c 61 79 03 38 30 30" },
+  { do = "udp_expect", sock = "c", hex = "61 a3 00 03 09" },
+  { do = "udp_send", sock = "c", hex = "54 01 00 04 01 02 03 04 b5 64 65 6c 61 79 01 30" },
+  { do = "udp_recv", sock = "c", save = "n", at = [{ offset = 0, hex = "54 a3" }] },
+  { do = "udp_send", sock = "c", hex = "44 01 00 05 01 02 03 04 b5 64 65 6c 61 79 01 30" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 05 01 02 03 04 c0 ff 64 6f 6e 65" },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "c", hex = "44 01 00 06 01 02 03 04 b5 64 65 6c 61 79 03 36 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 06" },
+  { do = "udp_recv", sock = "c", save = "s", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "s", from = 2, len = 2, to = 2 }] },
+]
+
+[[stage.test]]
+name = "R21: Ctrl-C delivers what is pending, then exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b5 64 65 6c 61 79 04 31 32 30 30" },
+  { do = "udp_expect", sock = "c", hex = "60 00 00 01" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 200 },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b1 61" },
+  { do = "udp_expect_silence", sock = "c", ms = 200 },
+  { do = "udp_recv", sock = "c", save = "r", len = 14, at = [{ offset = 0, hex = "44 45" }, { offset = 4, hex = "01 02 03 04 c0 ff 64 6f 6e 65" }] },
+  { do = "udp_send", sock = "c", hex = "60 00 00 00", copy = [{ saved = "r", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R21: with nothing pending it exits at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage]]
+id = "client-get"
+title = "The client: GET"
+
+[[stage.test]]
+name = "R22: the request, and the payload on stdout"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/sensors/temp"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 21, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b7 73 65 6e 73 6f 72 73 04 74 65 6d 70" }] },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 44 00 00 00 01 80 ff 32 32 2e 35", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "22.5", stderr_contains = ["2.05 Content", "etag 00000001"] } },
+]
+
+[[stage.test]]
+name = "R22: paths, queries and percent-encoding"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a%20b/%2F/?x=1&y=%26"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 23, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b3 61 20 62 01 2f 00 43 78 3d 31 03 79 3d 26" }] },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 44 00 00 00 01 80 ff 76", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stdout = "v" } },
+]
+
+[[stage.test]]
+name = "R22: the root, a host name, and new random values each time"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/"] },
+  { do = "udp_recv", sock = "s", save = "q1", len = 8, at = [{ offset = 0, hex = "44 01" }] },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 44 00 00 00 01 80 ff 72", copy = [{ saved = "q1", from = 2, len = 2, to = 2 }, { saved = "q1", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stdout = "r" } },
+  { do = "spawn", id = "c2", args = ["get", "coap://localhost:{port}"] },
+  { do = "udp_recv", sock = "s", save = "q2", len = 18, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "39 6c 6f 63 61 6c 68 6f 73 74" }], differs = { saved = "q1", offset = 4, len = 4 } },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 44 00 00 00 01 80 ff 68", copy = [{ saved = "q2", from = 2, len = 2, to = 2 }, { saved = "q2", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "c2", check = { stdout = "h" } },
+]
+
+[[stage.test]]
+name = "R22: an error response is exit 4"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/x"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 78" }] },
+  { do = "udp_send", sock = "s", hex = "64 84 00 00 00 00 00 00 ff 6e 6f 20 73 75 63 68 20 74 68 69 6e 67", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { exit = 4, stdout = "", stderr_contains = ["4.04 Not Found: no such thing"] } },
+]
+
+[[stage.test]]
+name = "R22, R29: URIs that are refused"
+steps = [
+  { do = "run", args = ["get", "http://127.0.0.1/x"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coaps://127.0.0.1/x"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/x#frag"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/a/../b"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/%2E%2E"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], check = { exit = 2 } },
+  { do = "run", args = ["get"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "client-retry"
+title = "Retransmission"
+
+[[stage.test]]
+name = "R23: identical bytes until an answer comes"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--ack-timeout", "300", "--max-retransmit", "2"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_expect_silence", sock = "s", ms = 220 },
+  { do = "udp_recv", sock = "s", save = "q2", same = { saved = "q", offset = 0, len = 10 }, len = 10, within_ms = 600 },
+  { do = "udp_expect_silence", sock = "s", ms = 450 },
+  { do = "udp_recv", sock = "s", save = "q3", same = { saved = "q", offset = 0, len = 10 }, len = 10, within_ms = 900 },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 44 00 00 00 01 80 ff 6c 61 74 65", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stdout = "late" } },
+]
+
+[[stage.test]]
+name = "R23: give up after the last wait"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--ack-timeout", "300", "--max-retransmit", "2"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_recv", sock = "s", save = "q2", same = { saved = "q", offset = 0, len = 10 }, len = 10, within_ms = 600 },
+  { do = "udp_recv", sock = "s", save = "q3", same = { saved = "q", offset = 0, len = 10 }, len = 10, within_ms = 900 },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "" } },
+  { do = "udp_expect_silence", sock = "s", ms = 100 },
+]
+
+[[stage.test]]
+name = "R23: RST is exit 3 at once"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "70 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["reset"] } },
+]
+
+[[stage.test]]
+name = "R23: nothing listening is exit 3"
+steps = [
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/a", "--ack-timeout", "50", "--max-retransmit", "1"], check = { exit = 3, stdout = "" } },
+]
+
+[[stage]]
+id = "client-separate"
+title = "Separate, NON and stray datagrams"
+
+[[stage.test]]
+name = "R24: empty ACK stops retransmission; the CON is acknowledged"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--ack-timeout", "300", "--max-retransmit", "2"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "60 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "s", ms = 1200 },
+  { do = "udp_send", sock = "s", hex = "44 45 42 42 00 00 00 00 ff 73 6c 6f 77", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "udp_expect", sock = "s", hex = "60 00 42 42" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "slow" } },
+]
+
+[[stage.test]]
+name = "R24: the response may come with no ACK before it, or as NON"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "44 45 11 11 00 00 00 00 ff 63", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "udp_expect", sock = "s", hex = "60 00 11 11" },
+  { do = "wait", id = "cli", check = { stdout = "c" } },
+  { do = "spawn", id = "c2", args = ["get", "coap://127.0.0.1:{port}/a"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "54 45 22 22 00 00 00 00 ff 6e", copy = [{ saved = "p", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "c2", check = { stdout = "n" } },
+]
+
+[[stage.test]]
+name = "R24: --non sends once and waits"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--non", "--ack-timeout", "300", "--max-retransmit", "2"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "54 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_expect_silence", sock = "s", ms = 900 },
+  { do = "udp_send", sock = "s", hex = "54 45 33 33 00 00 00 00 ff 6f 6b", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R24: --timeout bounds the wait"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--non", "--timeout", "400"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "54 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R25: strangers' tokens are reset or ignored, and the wait goes on"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a", "--ack-timeout", "5000"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "44 45 01 01 7a 7a 7a 7a ff 65 76 69 6c" },
+  { do = "udp_expect", sock = "s", hex = "70 00 01 01" },
+  { do = "udp_send", sock = "s", hex = "54 45 01 02 7a 7a 7a 7a ff 65 76 69 6c" },
+  { do = "udp_send", sock = "s", hex = "40 00 01 03" },
+  { do = "udp_expect", sock = "s", hex = "70 00 01 03" },
+  { do = "udp_send", sock = "s", hex = "49 45 01 04" },
+  { do = "udp_expect", sock = "s", hex = "70 00 01 04" },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 7a 7a 7a 7a ff 65 76 69 6c", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 ff 67 6f 6f 64", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "good" } },
+]
+
+[[stage.test]]
+name = "R25: a response with an unknown critical option is refused"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["get", "coap://127.0.0.1:{port}/a"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 10, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "b1 61" }] },
+  { do = "udp_send", sock = "s", hex = "44 45 05 05 00 00 00 00 91 78 ff 62 61 64", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "udp_expect", sock = "s", hex = "70 00 05 05" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "client-methods"
+title = "The rest of the client"
+
+[[stage.test]]
+name = "R26: put with a payload, format and precondition"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["put", "coap://127.0.0.1:{port}/a", "--payload", "on", "--content-format", "0", "--if-match", "00000001"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 19, at = [{ offset = 0, hex = "44 03" }, { offset = 8, hex = "14 00 00 00 01 a1 61 10 ff 6f 6e" }] },
+  { do = "udp_send", sock = "s", hex = "64 44 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stderr_contains = ["2.04 Changed"] } },
+]
+
+[[stage.test]]
+name = "R26: post shows the location; stdin payload"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["post", "coap://127.0.0.1:{port}/log", "--payload", "-"], stdin = "from stdin" },
+  { do = "udp_recv", sock = "s", save = "q", len = 23, at = [{ offset = 0, hex = "44 02" }, { offset = 8, hex = "b3 6c 6f 67 ff 66 72 6f 6d 20 73 74 64 69 6e" }] },
+  { do = "udp_send", sock = "s", hex = "64 41 00 00 00 00 00 00 83 6c 6f 67 01 37", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stderr_contains = ["2.01 Created", "location /log/7"] } },
+]
+
+[[stage.test]]
+name = "R26: delete, if-none-match, accept and etag"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["delete", "coap://127.0.0.1:{port}/a", "--if-match", ""] },
+  { do = "udp_recv", sock = "s", save = "q", len = 11, at = [{ offset = 0, hex = "44 04" }, { offset = 8, hex = "10 a1 61" }] },
+  { do = "udp_send", sock = "s", hex = "64 42 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { stderr_contains = ["2.02 Deleted"] } },
+  { do = "spawn", id = "c2", args = ["put", "coap://127.0.0.1:{port}/a", "--if-none-match"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 11, at = [{ offset = 0, hex = "44 03" }, { offset = 8, hex = "50 61 61" }] },
+  { do = "udp_send", sock = "s", hex = "64 8c 00 00 00 00 00 00", copy = [{ saved = "p", from = 2, len = 2, to = 2 }, { saved = "p", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "c2", check = { exit = 4 } },
+  { do = "spawn", id = "c3", args = ["get", "coap://127.0.0.1:{port}/a", "--accept", "50", "--etag", "0a0b", "--etag", "0c"] },
+  { do = "udp_recv", sock = "s", save = "r", len = 17, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "42 0a 0b 01 0c 71 61 61 32" }] },
+  { do = "udp_send", sock = "s", hex = "64 43 00 00 00 00 00 00 41 0c", copy = [{ saved = "r", from = 2, len = 2, to = 2 }, { saved = "r", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "c3", check = { stdout = "", stderr_contains = ["2.03 Valid", "etag 0c"] } },
+]
+
+[[stage.test]]
+name = "R27: discover prints one link per line"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["discover", "coap://127.0.0.1:{port}/ignored"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 25, at = [{ offset = 0, hex = "44 01" }, { offset = 8, hex = "bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" }] },
+  { do = "udp_send", sock = "s", hex = "64 45 00 00 00 00 00 00 c1 28 ff 3c 2f 61 3e 3b 63 74 3d 30 2c 3c 2f 62 2c 63 3e 3b 74 69 74 6c 65 3d 22 78 2c 20 79 22 2c 3c 2f 64 3e", copy = [{ saved = "q", from = 2, len = 2, to = 2 }, { saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "</a>;ct=0\n</b,c>;title=\"x, y\"\n</d>\n" } },
+]
+
+[[stage.test]]
+name = "R27: ping"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "coap://127.0.0.1:{port}"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 4, at = [{ offset = 0, hex = "40 00" }] },
+  { do = "udp_send", sock = "s", hex = "70 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "pong\n" } },
+]
+
+[[stage.test]]
+name = "R27: ping with no answer"
+steps = [
+  { do = "run", args = ["ping", "coap://127.0.0.1:{port}", "--ack-timeout", "50", "--max-retransmit", "1"], check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R22-R27: client and server together"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "run", args = ["put", "coap://127.0.0.1:{port}/b/c", "--payload", "hi", "--content-format", "0"], check = { stderr_contains = ["2.01 Created"] } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/b/c"], check = { stdout = "hi" } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/delay/700"], check = { stdout = "done" } },
+  { do = "run", args = ["discover", "coap://127.0.0.1:{port}"], check = { stdout = "</a>;ct=0\n</b/c>;ct=0\n" } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration"
+
+[[stage.test]]
+name = "R28: resources and limits from the file"
+steps = [
+  { do = "write_file", path = "mote.toml", content = "listen = \"127.0.0.1:{port}\"\nmax_resources = 3\n\n[[resource]]\npath = \"sensors/temp\"\ncontent = \"22.5\"\nrt = \"temperature-c\"\n\n[[resource]]\npath = \"/raw\"\ncontent = \"r\"\ncontent_format = 42\n" },
+  { do = "spawn", id = "srv", args = ["--config", "mote.toml", "serve"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 bb 2e 77 65 6c 6c 2d 6b 6e 6f 77 6e 04 63 6f 72 65" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 c1 28 ff 3c 2f 72 61 77 3e 3b 63 74 3d 34 32 2c 3c 2f 73 65 6e 73 6f 72 73 2f 74 65 6d 70 3e 3b 63 74 3d 30 3b 72 74 3d 22 74 65 6d 70 65 72 61 74 75 72 65 2d 63 22" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 02 01 02 03 04 b7 73 65 6e 73 6f 72 73 04 74 65 6d 70" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 02 01 02 03 04 44 00 00 00 01 80 ff 32 32 2e 35" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 03 01 02 03 04 b1 78 ff 79" },
+  { do = "udp_expect", sock = "c", hex = "64 41 00 03 01 02 03 04" },
+  { do = "udp_send", sock = "c", hex = "44 03 00 04 01 02 03 04 b1 7a ff 79" },
+  { do = "udp_expect", sock = "c", hex = "64 a3 00 04 01 02 03 04" },
+]
+
+[[stage.test]]
+name = "R28: flags beat the file, and MOTE_CONFIG names it"
+steps = [
+  { do = "write_file", path = "mote.toml", content = "listen = \"127.0.0.1:{port}\"\nmax_resources = 3\n\n[[resource]]\npath = \"sensors/temp\"\ncontent = \"22.5\"\nrt = \"temperature-c\"\n\n[[resource]]\npath = \"/raw\"\ncontent = \"r\"\ncontent_format = 42\n" },
+  { do = "write_file", path = "other.toml", content = "listen = \"127.0.0.1:{port2}\"\n[[resource]]\npath = \"a\"\ncontent = \"file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--resource", "a=flag"], env = { MOTE_CONFIG = "other.toml" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "44 01 00 01 01 02 03 04 b1 61" },
+  { do = "udp_expect", sock = "c", hex = "64 45 00 01 01 02 03 04 44 00 00 00 02 80 ff 66 6c 61 67" },
+]
+
+[[stage.test]]
+name = "R28: the environment beats the file"
+steps = [
+  { do = "write_file", path = "other.toml", content = "listen = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "other.toml"], env = { MOTE_LISTEN = "127.0.0.1:{port}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "40 00 77 77" },
+  { do = "udp_expect", sock = "c", hex = "70 00 77 77" },
+]
+
+[[stage.test]]
+name = "R28: the client reads the file too"
+steps = [
+  { do = "write_file", path = "c.toml", content = "ack_timeout_ms = 50\nmax_retransmit = 0\n" },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/a", "--config", "c.toml"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R29: invalid files stop the program"
+steps = [
+  { do = "write_file", path = "a.toml", content = "colour = 1\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "a.toml"], check = { exit = 2, stderr_contains = ["mote:"] } },
+  { do = "write_file", path = "b.toml", content = "max_retransmit = 9\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "b.toml"], check = { exit = 2, stderr_contains = ["mote:"] } },
+  { do = "write_file", path = "c.toml", content = "ack_timeout_ms = 1\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "c.toml"], check = { exit = 2, stderr_contains = ["mote:"] } },
+  { do = "write_file", path = "d.toml", content = "[[resource]]\npath = \"delay/1\"\ncontent = \"x\"\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "d.toml"], check = { exit = 2, stderr_contains = ["mote:"] } },
+  { do = "write_file", path = "e.toml", content = "[[resource]]\npath = \"a//b\"\ncontent = \"x\"\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "e.toml"], check = { exit = 2, stderr_contains = ["mote:"] } },
+  { do = "run", args = ["serve", "--config", "missing.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R29: invalid flags and values"
+steps = [
+  { do = "run", args = ["serve", "--max-pending", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--resource", "nopath"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--resource", ".well-known/core=x"], check = { exit = 2 } },
+  { do = "run", args = ["get", "coap://127.0.0.1:{port}/a", "--timeout", "1"], check = { exit = 2 } },
+  { do = "run", args = ["put", "coap://127.0.0.1:{port}/a", "--if-match", "zz"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R4: an address in use is exit 1"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}"], check = { exit = 1, stderr_contains = ["mote:"] } },
+]

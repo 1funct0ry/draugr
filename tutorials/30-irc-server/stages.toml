@@ -1,0 +1,2607 @@
+# Stages for tutorial 30. Each test starts in an empty directory.
+name = "IRC server"
+
+[[stage]]
+id = "listen"
+title = "Parse the command line, listen, answer PING and QUIT"
+
+[[stage.test]]
+name = "R1: --help lists the serve command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["parley"] } },
+]
+
+[[stage.test]]
+name = "R2: the listening address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R6: PING is answered with the token"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING abc123\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :abc123\r\n" },
+]
+
+[[stage.test]]
+name = "R6: the server says nothing first"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R6: QUIT gets an ERROR line and a close"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Client Quit)\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R6: a quit message is in the ERROR line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "QUIT :gone to lunch\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Quit: gone to lunch)\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R35: several clients are served at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING b\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :b\r\n" },
+  { do = "send", conn = "a", data = "PING a\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :a\r\n" },
+]
+
+[[stage]]
+id = "lines"
+title = "Frame and parse lines of any shape"
+
+[[stage.test]]
+name = "R3: a line split across reads"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PI" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "NG ab" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "c\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :abc\r\n" },
+]
+
+[[stage.test]]
+name = "R3: several lines in one read"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING 1\r\nPING 2\r\nPING 3\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :2\r\n:irc.localhost PONG irc.localhost :3\r\n" },
+]
+
+[[stage.test]]
+name = "R3: a bare LF or a bare CR ends a line, and empty lines are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "\r\n\r\nPING 1\nPING 2\rPING 3\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :2\r\n:irc.localhost PONG irc.localhost :3\r\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R3: 510 bytes before the ending are accepted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :x\r\n" },
+]
+
+[[stage.test]]
+name = "R3: 511 bytes get 417, and the next line is processed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\nPING ok\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 417 * :Input line was too long\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :ok\r\n" },
+]
+
+[[stage.test]]
+name = "R3: a very long line gets exactly one 417"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", repeat = 200 },
+  { do = "send", conn = "a", data = "\r\nPING ok\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 417 * :Input line was too long\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :ok\r\n" },
+]
+
+[[stage.test]]
+name = "R4: command words are case-insensitive"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ping 1\r\nPing 2\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :2\r\n" },
+]
+
+[[stage.test]]
+name = "R4: several spaces separate parameters, and the trailing one keeps its spaces"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING    x\r\nPING  :two  words \r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :x\r\n:irc.localhost PONG irc.localhost :two  words \r\n" },
+]
+
+[[stage.test]]
+name = "R4: a line with a prefix from nobody is ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = ":ghost PING no\r\nPING yes\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :yes\r\n" },
+]
+
+[[stage.test]]
+name = "R4: a line with a NUL byte is ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING a\u0000b\r\nPING yes\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :yes\r\n" },
+]
+
+[[stage.test]]
+name = "R5: commands before registration get 451"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "FROB\r\nJOIN #x\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 451 * :You have not registered\r\n:irc.localhost 451 * :You have not registered\r\n" },
+]
+
+[[stage.test]]
+name = "R5: CAP is an unknown command"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CAP LS 302\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 421 * CAP :Unknown command\r\n" },
+]
+
+[[stage.test]]
+name = "R6: PING with no token gets 409, and PONG is silent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PONG x\r\nPING\r\nPING ok\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 409 * :No origin specified\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :ok\r\n" },
+]
+
+[[stage.test]]
+name = "R35: a client that vanishes does not stop the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING half" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING b\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :b\r\n" },
+]
+
+[[stage]]
+id = "register"
+title = "Register with NICK and USER"
+
+[[stage.test]]
+name = "R7: NICK then USER gets numerics 001 to 004"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 0 * :Alice Liddell\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!al@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R7: USER may come first"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "USER al 0 * :Alice\r\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = "NICK alice\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!al@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R7: the user name is cut at @ and to 10 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER abcdefghijklm@x 0 * :A\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!abcdefghij@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R7: errors in USER"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "USER al 0 *\r\nUSER @ 0 * :x\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 461 * USER :Not enough parameters\r\n:irc.localhost 461 * USER :Not enough parameters\r\n" },
+]
+
+[[stage.test]]
+name = "R7: USER and PASS after registration get 462"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!al@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+  { do = "send", conn = "a", data = "USER x 0 * :x\r\nPASS x\r\n" },
+  { do = "expect_until", conn = "a", until = ":irc.localhost 462 alice :Unauthorized command (already registered)\r\n:irc.localhost 462 alice :Unauthorized command (already registered)\r\n" },
+]
+
+[[stage.test]]
+name = "R8: NICK without a name gets 431"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK\r\nNICK :\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 431 * :No nickname given\r\n:irc.localhost 431 * :No nickname given\r\n" },
+]
+
+[[stage.test]]
+name = "R8: bad nicknames get 432"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK 9lives\r\nNICK abcdefghij\r\nNICK -x\r\nNICK a.b\r\nNICK :a b\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 432 * 9lives :Erroneous nickname\r\n:irc.localhost 432 * abcdefghij :Erroneous nickname\r\n:irc.localhost 432 * -x :Erroneous nickname\r\n:irc.localhost 432 * a.b :Erroneous nickname\r\n:irc.localhost 432 * * :Erroneous nickname\r\n" },
+]
+
+[[stage.test]]
+name = "R8: specials are allowed in a nickname"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK [a]^_-{}|\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 [a]^_-{}| :Welcome to the Internet Relay Network ", suffix = "[a]^_-{}|!u@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 [a]^_-{}| :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 [a]^_-{}| :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 [a]^_-{}| irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a nickname is taken whatever its case, even before registration"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK Nick[1]\r\nPING 1\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK nick{1}\r\nNICK NICK[1]\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 433 * nick{1} :Nickname is already in use\r\n:irc.localhost 433 * NICK[1] :Nickname is already in use\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a nickname is free again after its owner leaves"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Client Quit)\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK alice\r\nUSER b 0 * :b\r\n" },
+  { do = "expect_line", conn = "b", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!b@127.0.0.1" },
+  { do = "expect", conn = "b", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "b", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "b", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R9: the right password registers"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { PARLEY_PASSWORD = "sesame" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS wrong\r\nPASS sesame\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!al@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a wrong password closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { PARLEY_PASSWORD = "sesame" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS sesam\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 464 alice :Password incorrect\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Bad password)\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R9: a missing password closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { PARLEY_PASSWORD = "sesame" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 464 alice :Password incorrect\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Bad password)\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R9: PASS without a parameter gets 461"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 461 * PASS :Not enough parameters\r\n" },
+]
+
+[[stage]]
+id = "welcome"
+title = "Finish the welcome burst: 005, LUSERS and MOTD"
+
+[[stage.test]]
+name = "R7: the whole burst, without a message of the day"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 0 * :Alice\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 001 alice :Welcome to the Internet Relay Network ", suffix = "alice!al@127.0.0.1" },
+  { do = "expect", conn = "a", data = ":irc.localhost 002 alice :Your host is irc.localhost, running version parley-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = ":irc.localhost 003 alice :This server was created " },
+  { do = "expect", conn = "a", data = ":irc.localhost 004 alice irc.localhost parley-1 i biklmnotv\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 005 alice CASEMAPPING=rfc1459 CHANTYPES=#& CHANMODES=b,k,l,imnt PREFIX=(ov)@+ NICKLEN=9 CHANNELLEN=50 TOPICLEN=300 MODES=3 CHANLIMIT=#&:20 :are supported by this server\r\n:irc.localhost 251 alice :There are 1 users and 0 services on 1 servers\r\n:irc.localhost 255 alice :I have 1 clients and 0 servers\r\n:irc.localhost 422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R10: LUSERS counts users and unregistered connections"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", data = "PING x\r\n" },
+  { do = "expect", conn = "x", data = ":irc.localhost PONG irc.localhost :x\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "LUSERS\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 251 bob :There are 2 users and 0 services on 1 servers\r\n:irc.localhost 253 bob 1 :unknown connection(s)\r\n:irc.localhost 255 bob :I have 2 clients and 0 servers\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R10: the message of the day, at registration and on request"
+steps = [
+  { do = "write_file", path = "motd.txt", content = "Welcome.\n\nmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--motd-file", "motd.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 0 * :Alice\r\n" },
+  { do = "expect_until", conn = "a", until = "255 alice :I have 1 clients and 0 servers\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 375 alice :- irc.localhost Message of the day - \r\n:irc.localhost 372 alice :- Welcome.\r\n:irc.localhost 372 alice :- \r\n:irc.localhost 372 alice :- mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\r\n:irc.localhost 376 alice :End of MOTD command\r\n" },
+  { do = "send", conn = "a", data = "motd\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 375 alice :- irc.localhost Message of the day - \r\n:irc.localhost 372 alice :- Welcome.\r\n:irc.localhost 372 alice :- \r\n:irc.localhost 372 alice :- mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\r\n:irc.localhost 376 alice :End of MOTD command\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a message of the day file that cannot be read is exit status 1"
+steps = [
+  { do = "run", args = ["serve", "--port", "{port}", "--motd-file", "nope.txt"], check = { exit = 1, stderr_contains = ["nope.txt"] } },
+]
+
+[[stage.test]]
+name = "R7: --name is used in every reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--name", "chat.example.org"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING 1\r\n" },
+  { do = "expect", conn = "a", data = ":chat.example.org PONG chat.example.org :1\r\n" },
+]
+
+[[stage]]
+id = "privmsg"
+title = "Send messages from user to user"
+
+[[stage.test]]
+name = "R11: PRIVMSG reaches its target only, with the sender's prefix"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob :lunch at one?\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG bob :lunch at one?\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "c", data = "PING sync\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R11: the target is matched without case and shown as its owner spells it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK Bob[1]\r\nUSER bob[1] 0 * :Real Bob[1]\r\n" },
+  { do = "expect_until", conn = "b", until = "422 Bob[1] :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob{1} hi\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG Bob[1] :hi\r\n" },
+]
+
+[[stage.test]]
+name = "R11: you may message yourself"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG alice :note\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 PRIVMSG alice :note\r\n" },
+]
+
+[[stage.test]]
+name = "R11: errors in PRIVMSG"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG\r\nPRIVMSG alice\r\nPRIVMSG alice :\r\nPRIVMSG nobody :hi\r\nPRIVMSG a,b,c,d,e :hi\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 411 alice :No recipient given (PRIVMSG)\r\n:irc.localhost 412 alice :No text to send\r\n:irc.localhost 412 alice :No text to send\r\n:irc.localhost 401 alice nobody :No such nick/channel\r\n:irc.localhost 407 alice a,b,c,d,e :Too many recipients.\r\n" },
+]
+
+[[stage.test]]
+name = "R11: several targets, each answered for itself"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob,nobody,carol :hi\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 401 alice nobody :No such nick/channel\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG bob :hi\r\n" },
+  { do = "expect", conn = "c", data = ":alice!alice@127.0.0.1 PRIVMSG carol :hi\r\n" },
+]
+
+[[stage.test]]
+name = "R11: NOTICE is delivered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "NOTICE bob :psst\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 NOTICE bob :psst\r\n" },
+]
+
+[[stage.test]]
+name = "R11: NOTICE never gets a reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "NOTICE\r\nNOTICE bob\r\nNOTICE nobody :hi\r\nNOTICE a,b,c,d,e :x\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R11: NOTICE before registration is ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NOTICE x :y\r\nPING 1\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a nickname that has not registered cannot be messaged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nPING 1\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :1\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob :hi\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 401 alice bob :No such nick/channel\r\n" },
+]
+
+[[stage.test]]
+name = "R11: text is passed on byte for byte"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", hex = "50 52 49 56 4d 53 47 20 62 6f 62 20 3a 6f 6c c3 a9 20 ff 01 0d 0a" },
+  { do = "expect", conn = "b", hex = "3a 61 6c 69 63 65 21 61 6c 69 63 65 40 31 32 37 2e 30 2e 30 2e 31 20 50 52 49 56 4d 53 47 20 62 6f 62 20 3a 6f 6c c3 a9 20 ff 01 0d 0a" },
+]
+
+[[stage.test]]
+name = "R34: a relayed line is cut to 512 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob :xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG bob :xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R12: AWAY is reported to those who message you"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "AWAY :at lunch\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 306 bob :You have been marked as being away\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob :hi\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 301 alice bob :at lunch\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG bob :hi\r\n" },
+  { do = "send", conn = "a", data = "NOTICE bob :hi\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 NOTICE bob :hi\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "b", data = "AWAY\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 305 bob :You are no longer marked as being away\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG bob :yo\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG bob :yo\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage]]
+id = "join"
+title = "Join channels and talk in them"
+
+[[stage.test]]
+name = "R13: the first to join is the operator"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a later joiner is seen by everyone and sees the names"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R13: the channel keeps the spelling of its creator"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #Rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #Rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #Rust :@alice\r\n:irc.localhost 366 alice #Rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #RUST\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #Rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #Rust :@alice bob\r\n:irc.localhost 366 bob #Rust :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R13: joining again does nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R13: several channels at once, each answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #a,nochan,&b\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #a\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #a :@alice\r\n:irc.localhost 366 alice #a :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 403 alice nochan :No such channel\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN &b\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = &b :@alice\r\n:irc.localhost 366 alice &b :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R13: bad channel names"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN\r\nJOIN #\r\nJOIN #a:b\r\nJOIN #cccccccccccccccccccccccccccccccccccccccccccccccccc\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 461 alice JOIN :Not enough parameters\r\n:irc.localhost 403 alice # :No such channel\r\n:irc.localhost 403 alice #a:b :No such channel\r\n:irc.localhost 403 alice #cccccccccccccccccccccccccccccccccccccccccccccccccc :No such channel\r\n" },
+]
+
+[[stage.test]]
+name = "R13: names are sorted without case"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK zed\r\nUSER zed 0 * :Real zed\r\n" },
+  { do = "expect_until", conn = "a", until = "422 zed :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #s\r\n" },
+  { do = "expect", conn = "a", data = ":zed!zed@127.0.0.1 JOIN #s\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 zed = #s :@zed\r\n:irc.localhost 366 zed #s :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK Bob\r\nUSER bob 0 * :Real Bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 Bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #s\r\n" },
+  { do = "expect", conn = "b", data = ":Bob!bob@127.0.0.1 JOIN #s\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 Bob = #s :Bob @zed\r\n:irc.localhost 366 Bob #s :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":Bob!bob@127.0.0.1 JOIN #s\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK amy\r\nUSER amy 0 * :Real amy\r\n" },
+  { do = "expect_until", conn = "c", until = "422 amy :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #s\r\n" },
+  { do = "expect", conn = "c", data = ":amy!amy@127.0.0.1 JOIN #s\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 amy = #s :amy Bob @zed\r\n:irc.localhost 366 amy #s :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":amy!amy@127.0.0.1 JOIN #s\r\n" },
+  { do = "expect", conn = "b", data = ":amy!amy@127.0.0.1 JOIN #s\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a channel message reaches every other member"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #RUST :hi all\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PRIVMSG #rust :hi all\r\n" },
+  { do = "expect", conn = "c", data = ":bob!bob@127.0.0.1 PRIVMSG #rust :hi all\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R14: only members are reached"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG #rust :secret\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PRIVMSG #rust :secret\r\n" },
+  { do = "send", conn = "c", data = "PING sync\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R14: outsiders are refused by +n"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "PRIVMSG #rust :x\r\nNOTICE #rust :x\r\nPRIVMSG #none :x\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 404 carol #rust :Cannot send to channel\r\n:irc.localhost 401 carol #none :No such nick/channel\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage]]
+id = "leave"
+title = "Leave channels, change nickname and quit"
+
+[[stage.test]]
+name = "R15: PART is told to everyone in the channel"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "PART #rust :bye all\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PART #rust :bye all\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 PART #rust :bye all\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG #rust :gone?\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R15: PART errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "PART\r\nPART #none\r\nPART #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 461 bob PART :Not enough parameters\r\n:irc.localhost 403 bob #none :No such channel\r\n:irc.localhost 442 bob #rust :You're not on that channel\r\n" },
+]
+
+[[stage.test]]
+name = "R15: an empty channel is destroyed, so the next one to join is operator"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "PART #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 PART #rust\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 PART #rust\r\n" },
+  { do = "send", conn = "b", data = "PART #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 PART #rust\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R15: JOIN 0 leaves every channel, in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #b\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #b\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #b :@alice\r\n:irc.localhost 366 alice #b :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN #a\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #a\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #a :@alice\r\n:irc.localhost 366 alice #a :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN 0\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 PART #a\r\n:alice!alice@127.0.0.1 PART #b\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R16: a new nickname is announced once to those who share a channel"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "JOIN #two\r\n" },
+  { do = "expect_until", conn = "a", until = "366 alice #two :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #two\r\n" },
+  { do = "expect_until", conn = "b", until = "366 bob #two :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #two\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "NICK al\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 NICK al\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 NICK al\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "c", data = "PING sync\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "c", data = "PRIVMSG al :hi\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 PRIVMSG al :hi\r\n" },
+  { do = "send", conn = "c", data = "PRIVMSG alice :hi\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 401 carol alice :No such nick/channel\r\n" },
+]
+
+[[stage.test]]
+name = "R16: changing only the case is announced, changing nothing is not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "NICK Alice\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 NICK Alice\r\n" },
+  { do = "send", conn = "a", data = "NICK Alice\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R16: after a change the prefix and the old name are updated"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "NICK bob\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 433 alice bob :Nickname is already in use\r\n" },
+  { do = "send", conn = "a", data = "NICK al\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 NICK al\r\n" },
+  { do = "send", conn = "b", data = "NICK alice\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 NICK alice\r\n" },
+  { do = "send", conn = "a", data = ":al PING 1\r\n:alice PING 2\r\nPING 3\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :3\r\n" },
+]
+
+[[stage.test]]
+name = "R17: QUIT is announced once, and the sender gets ERROR"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "QUIT :night\r\n" },
+  { do = "expect", conn = "b", data = "ERROR :Closing Link: 127.0.0.1 (Quit: night)\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 QUIT :Quit: night\r\n" },
+  { do = "expect", conn = "c", data = ":bob!bob@127.0.0.1 QUIT :Quit: night\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "c", data = "PING sync\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R17: a lost connection is announced"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 QUIT :Connection closed\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R17: half a line before a close is never delivered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #rust :one\r\nPRIVMSG #rust :tw" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PRIVMSG #rust :one\r\n:bob!bob@127.0.0.1 QUIT :Connection closed\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R17: whoever quits frees the channel"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 QUIT :Client Quit\r\n" },
+  { do = "send", conn = "b", data = "PART #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 PART #rust\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+]
+
+[[stage]]
+id = "topic"
+title = "Set topics, and list names and channels"
+
+[[stage.test]]
+name = "R18: ask, set and ask again"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 331 alice #rust :No topic is set\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust :All about Rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 TOPIC #rust :All about Rust\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 TOPIC #rust :All about Rust\r\n" },
+  { do = "send", conn = "b", data = "TOPIC #RUST\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 332 bob #rust :All about Rust\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a joiner is told the topic"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust :hello\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 TOPIC #rust :hello\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 332 bob #rust :hello\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R18: an empty topic removes it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust :x\r\nTOPIC #rust :\r\nTOPIC #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 TOPIC #rust :x\r\n:alice!alice@127.0.0.1 TOPIC #rust :\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 331 alice #rust :No topic is set\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a long topic is cut to 300 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust :tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 TOPIC #rust :tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\r\n" },
+]
+
+[[stage.test]]
+name = "R18: errors, and +t"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "TOPIC\r\nTOPIC #none\r\nTOPIC #rust :x\r\nTOPIC #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 461 carol TOPIC :Not enough parameters\r\n:irc.localhost 403 carol #none :No such channel\r\n:irc.localhost 442 carol #rust :You're not on that channel\r\n:irc.localhost 331 carol #rust :No topic is set\r\n" },
+  { do = "send", conn = "b", data = "TOPIC #rust :x\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 482 bob #rust :You're not channel operator\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R19: NAMES"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "NAMES #rust,#none\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 366 carol #none :End of NAMES list\r\n" },
+  { do = "send", conn = "c", data = "NAMES\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 366 carol * :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R19: LIST gives every channel, sorted, or those named"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN #Chess\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #Chess\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #Chess :@alice\r\n:irc.localhost 366 alice #Chess :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "TOPIC #rust :crabs\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 TOPIC #rust :crabs\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 332 bob #rust :crabs\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "LIST\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 322 bob #Chess 1 :\r\n:irc.localhost 322 bob #rust 2 :crabs\r\n:irc.localhost 323 bob :End of LIST\r\n" },
+  { do = "send", conn = "b", data = "LIST #rust,#none\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 322 bob #rust 2 :crabs\r\n:irc.localhost 323 bob :End of LIST\r\n" },
+]
+
+[[stage.test]]
+name = "R19: LIST with no channels"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 323 alice :End of LIST\r\n" },
+]
+
+[[stage.test]]
+name = "R19, R34: a long list of names is split into several lines"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--name", "ssssssssssssssssssssssssssssssssssssssssssssssssss.example.org"] },
+  { do = "connect", conn = "c0" },
+  { do = "send", conn = "c0", data = "NICK u00000000\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c0", until = "422 u00000000 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c0", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c0", until = "366 u00000000 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c1" },
+  { do = "send", conn = "c1", data = "NICK u00000001\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c1", until = "422 u00000001 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c1", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c1", until = "366 u00000001 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c2" },
+  { do = "send", conn = "c2", data = "NICK u00000002\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c2", until = "422 u00000002 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c2", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c2", until = "366 u00000002 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c3" },
+  { do = "send", conn = "c3", data = "NICK u00000003\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c3", until = "422 u00000003 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c3", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c3", until = "366 u00000003 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c4" },
+  { do = "send", conn = "c4", data = "NICK u00000004\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c4", until = "422 u00000004 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c4", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c4", until = "366 u00000004 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c5" },
+  { do = "send", conn = "c5", data = "NICK u00000005\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c5", until = "422 u00000005 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c5", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c5", until = "366 u00000005 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c6" },
+  { do = "send", conn = "c6", data = "NICK u00000006\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c6", until = "422 u00000006 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c6", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c6", until = "366 u00000006 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c7" },
+  { do = "send", conn = "c7", data = "NICK u00000007\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c7", until = "422 u00000007 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c7", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c7", until = "366 u00000007 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c8" },
+  { do = "send", conn = "c8", data = "NICK u00000008\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c8", until = "422 u00000008 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c8", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c8", until = "366 u00000008 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c9" },
+  { do = "send", conn = "c9", data = "NICK u00000009\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c9", until = "422 u00000009 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c9", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c9", until = "366 u00000009 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c10" },
+  { do = "send", conn = "c10", data = "NICK u00000010\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c10", until = "422 u00000010 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c10", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c10", until = "366 u00000010 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c11" },
+  { do = "send", conn = "c11", data = "NICK u00000011\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c11", until = "422 u00000011 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c11", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c11", until = "366 u00000011 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c12" },
+  { do = "send", conn = "c12", data = "NICK u00000012\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c12", until = "422 u00000012 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c12", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c12", until = "366 u00000012 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c13" },
+  { do = "send", conn = "c13", data = "NICK u00000013\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c13", until = "422 u00000013 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c13", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c13", until = "366 u00000013 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c14" },
+  { do = "send", conn = "c14", data = "NICK u00000014\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c14", until = "422 u00000014 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c14", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c14", until = "366 u00000014 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c15" },
+  { do = "send", conn = "c15", data = "NICK u00000015\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c15", until = "422 u00000015 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c15", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c15", until = "366 u00000015 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c16" },
+  { do = "send", conn = "c16", data = "NICK u00000016\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c16", until = "422 u00000016 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c16", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c16", until = "366 u00000016 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c17" },
+  { do = "send", conn = "c17", data = "NICK u00000017\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c17", until = "422 u00000017 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c17", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c17", until = "366 u00000017 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c18" },
+  { do = "send", conn = "c18", data = "NICK u00000018\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c18", until = "422 u00000018 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c18", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c18", until = "366 u00000018 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c19" },
+  { do = "send", conn = "c19", data = "NICK u00000019\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c19", until = "422 u00000019 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c19", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c19", until = "366 u00000019 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c20" },
+  { do = "send", conn = "c20", data = "NICK u00000020\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c20", until = "422 u00000020 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c20", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c20", until = "366 u00000020 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c21" },
+  { do = "send", conn = "c21", data = "NICK u00000021\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c21", until = "422 u00000021 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c21", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c21", until = "366 u00000021 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c22" },
+  { do = "send", conn = "c22", data = "NICK u00000022\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c22", until = "422 u00000022 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c22", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c22", until = "366 u00000022 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c23" },
+  { do = "send", conn = "c23", data = "NICK u00000023\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c23", until = "422 u00000023 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c23", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c23", until = "366 u00000023 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c24" },
+  { do = "send", conn = "c24", data = "NICK u00000024\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c24", until = "422 u00000024 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c24", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c24", until = "366 u00000024 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c25" },
+  { do = "send", conn = "c25", data = "NICK u00000025\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c25", until = "422 u00000025 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c25", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c25", until = "366 u00000025 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c26" },
+  { do = "send", conn = "c26", data = "NICK u00000026\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c26", until = "422 u00000026 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c26", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c26", until = "366 u00000026 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c27" },
+  { do = "send", conn = "c27", data = "NICK u00000027\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c27", until = "422 u00000027 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c27", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c27", until = "366 u00000027 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c28" },
+  { do = "send", conn = "c28", data = "NICK u00000028\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c28", until = "422 u00000028 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c28", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c28", until = "366 u00000028 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c29" },
+  { do = "send", conn = "c29", data = "NICK u00000029\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c29", until = "422 u00000029 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c29", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c29", until = "366 u00000029 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c30" },
+  { do = "send", conn = "c30", data = "NICK u00000030\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c30", until = "422 u00000030 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c30", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c30", until = "366 u00000030 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c31" },
+  { do = "send", conn = "c31", data = "NICK u00000031\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c31", until = "422 u00000031 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c31", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c31", until = "366 u00000031 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c32" },
+  { do = "send", conn = "c32", data = "NICK u00000032\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c32", until = "422 u00000032 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c32", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c32", until = "366 u00000032 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c33" },
+  { do = "send", conn = "c33", data = "NICK u00000033\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c33", until = "422 u00000033 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c33", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c33", until = "366 u00000033 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c34" },
+  { do = "send", conn = "c34", data = "NICK u00000034\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c34", until = "422 u00000034 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c34", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c34", until = "366 u00000034 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c35" },
+  { do = "send", conn = "c35", data = "NICK u00000035\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c35", until = "422 u00000035 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c35", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c35", until = "366 u00000035 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c36" },
+  { do = "send", conn = "c36", data = "NICK u00000036\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c36", until = "422 u00000036 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c36", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c36", until = "366 u00000036 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c37" },
+  { do = "send", conn = "c37", data = "NICK u00000037\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c37", until = "422 u00000037 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c37", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c37", until = "366 u00000037 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c38" },
+  { do = "send", conn = "c38", data = "NICK u00000038\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c38", until = "422 u00000038 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c38", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c38", until = "366 u00000038 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c39" },
+  { do = "send", conn = "c39", data = "NICK u00000039\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c39", until = "422 u00000039 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c39", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c39", until = "366 u00000039 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c40" },
+  { do = "send", conn = "c40", data = "NICK u00000040\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c40", until = "422 u00000040 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c40", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c40", until = "366 u00000040 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c41" },
+  { do = "send", conn = "c41", data = "NICK u00000041\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c41", until = "422 u00000041 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c41", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c41", until = "366 u00000041 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c42" },
+  { do = "send", conn = "c42", data = "NICK u00000042\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c42", until = "422 u00000042 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c42", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c42", until = "366 u00000042 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "c43" },
+  { do = "send", conn = "c43", data = "NICK u00000043\r\nUSER u 0 * :u\r\n" },
+  { do = "expect_until", conn = "c43", until = "422 u00000043 :MOTD File is missing\r\n" },
+  { do = "send", conn = "c43", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_until", conn = "c43", until = "366 u00000043 #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+  { do = "connect", conn = "z" },
+  { do = "send", conn = "z", data = "NICK zoe\r\nUSER z 0 * :z\r\n" },
+  { do = "expect_until", conn = "z", until = "422 zoe :MOTD File is missing\r\n" },
+  { do = "send", conn = "z", data = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\r\n" },
+  { do = "expect_line", conn = "z", suffix = "JOIN #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" },
+  { do = "expect_line", conn = "z", prefix = ":ssssssssssssssssssssssssssssssssssssssssssssssssss.example.org 353 zoe = #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :@u00000000 u00000001 " },
+  { do = "expect_line", conn = "z", prefix = ":ssssssssssssssssssssssssssssssssssssssssssssssssss.example.org 353 zoe = #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :", suffix = " zoe" },
+  { do = "expect", conn = "z", data = ":ssssssssssssssssssssssssssssssssssssssssssssssssss.example.org 366 zoe #nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn :End of NAMES list\r\n" },
+]
+
+[[stage]]
+id = "ops"
+title = "Operators, voice, moderation and KICK"
+
+[[stage.test]]
+name = "R20: a new channel is +nt"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 324 alice #rust +nt\r\n" },
+]
+
+[[stage.test]]
+name = "R20: op and deop are announced to all"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +o BOB\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +o bob\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +o bob\r\n" },
+  { do = "send", conn = "b", data = "MODE #rust -o alice\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 MODE #rust -o alice\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 MODE #rust -o alice\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +o alice\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 482 alice #rust :You're not channel operator\r\n" },
+  { do = "send", conn = "a", data = "NAMES #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :alice @bob\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R20: voice, and +m"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +m\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +m\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +m\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #rust :x\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 404 bob #rust :Cannot send to channel\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +v bob\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +v bob\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +v bob\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #rust :y\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PRIVMSG #rust :y\r\n" },
+  { do = "send", conn = "a", data = "NAMES #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice +bob\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+]
+
+[[stage.test]]
+name = "R20: -n lets outsiders speak, -t lets members set the topic"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust -nt\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust -nt\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust -nt\r\n" },
+  { do = "send", conn = "b", data = "TOPIC #rust :mine\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 TOPIC #rust :mine\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 TOPIC #rust :mine\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "PRIVMSG #rust :knock\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 PRIVMSG #rust :knock\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 324 alice #rust +\r\n" },
+]
+
+[[stage.test]]
+name = "R20: several changes at once, announcing only what changed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +ov-t+n bob carol\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +ov-t bob carol\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +ov-t bob carol\r\n" },
+  { do = "expect", conn = "c", data = ":alice!alice@127.0.0.1 MODE #rust +ov-t bob carol\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +o bob\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R20: at most three changes with a parameter"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "NICK dave\r\nUSER dave 0 * :Real dave\r\n" },
+  { do = "expect_until", conn = "d", until = "422 dave :MOTD File is missing\r\n" },
+  { do = "send", conn = "d", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "d", data = ":dave!dave@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "d", data = ":irc.localhost 353 dave = #rust :@alice bob carol dave\r\n:irc.localhost 366 dave #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":dave!dave@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":dave!dave@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":dave!dave@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +vvvv alice bob carol dave\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +vvv alice bob carol\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +vvv alice bob carol\r\n" },
+  { do = "expect", conn = "c", data = ":alice!alice@127.0.0.1 MODE #rust +vvv alice bob carol\r\n" },
+  { do = "expect", conn = "d", data = ":alice!alice@127.0.0.1 MODE #rust +vvv alice bob carol\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R20: MODE errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #none\r\nMODE #rust +z\r\nMODE #rust +o\r\nMODE #rust +o nobody\r\nMODE #rust +o carol\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 403 alice #none :No such channel\r\n:irc.localhost 472 alice z :is unknown mode char to me for #rust\r\n:irc.localhost 461 alice MODE :Not enough parameters\r\n:irc.localhost 401 alice nobody :No such nick/channel\r\n:irc.localhost 441 alice carol #rust :They aren't on that channel\r\n" },
+  { do = "send", conn = "b", data = "MODE #rust +m\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 482 bob #rust :You're not channel operator\r\n" },
+  { do = "send", conn = "c", data = "MODE #rust +m\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 482 carol #rust :You're not channel operator\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R21: KICK removes a member and tells everyone"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "KICK #rust bob :enough\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 KICK #rust bob :enough\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 KICK #rust bob :enough\r\n" },
+  { do = "expect", conn = "c", data = ":alice!alice@127.0.0.1 KICK #rust bob :enough\r\n" },
+  { do = "send", conn = "c", data = "PRIVMSG #rust :gone\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 PRIVMSG #rust :gone\r\n" },
+  { do = "send", conn = "b", data = "PING sync\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R21: several at once, and the default comment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 353 carol = #rust :@alice bob carol\r\n:irc.localhost 366 carol #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":carol!carol@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "KICK #rust bob,carol\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 KICK #rust bob :alice\r\n:alice!alice@127.0.0.1 KICK #rust carol :alice\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 KICK #rust bob :alice\r\n" },
+]
+
+[[stage.test]]
+name = "R21: KICK errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "KICK #rust\r\nKICK #rust,#x a,b,c\r\nKICK #none bob\r\nKICK #rust nobody\r\nKICK #rust carol\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 461 alice KICK :Not enough parameters\r\n:irc.localhost 461 alice KICK :Not enough parameters\r\n:irc.localhost 403 alice #none :No such channel\r\n:irc.localhost 401 alice nobody :No such nick/channel\r\n:irc.localhost 441 alice carol #rust :They aren't on that channel\r\n" },
+  { do = "send", conn = "b", data = "KICK #rust alice\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 482 bob #rust :You're not channel operator\r\n" },
+  { do = "send", conn = "c", data = "KICK #rust alice\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 442 carol #rust :You're not on that channel\r\n" },
+]
+
+[[stage]]
+id = "access"
+title = "Keys, limits, invitations and bans"
+
+[[stage.test]]
+name = "R22: +k needs the key, and shows it to members only"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +k sesame\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +k sesame\r\n" },
+  { do = "send", conn = "b", data = "MODE #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 324 bob #rust +knt *\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\nJOIN #rust wrong\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 475 bob #rust :Cannot join channel (+k)\r\n:irc.localhost 475 bob #rust :Cannot join channel (+k)\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust sesame\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "MODE #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 324 bob #rust +knt sesame\r\n" },
+]
+
+[[stage.test]]
+name = "R22: a set key cannot be replaced, and -k removes it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +k one\r\nMODE #rust +k two\r\nMODE #rust -k one\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +k one\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 467 alice #rust :Channel key already set\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust -k *\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage.test]]
+name = "R22: keys match channels by position"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #two\r\nMODE #two +k kk\r\n" },
+  { do = "expect_until", conn = "a", until = "+k kk\r\n" },
+  { do = "send", conn = "b", data = "JOIN #two,#rust kk\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #two\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #two :@alice bob\r\n:irc.localhost 366 bob #two :End of NAMES list\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage.test]]
+name = "R22: +l limits the members"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +l 1\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +l 1\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 324 alice #rust +lnt 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 471 bob #rust :Cannot join channel (+l)\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +l 0\r\nMODE #rust +l x\r\nMODE #rust -l\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust -l\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage.test]]
+name = "R22: +i needs an invitation, which works once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +i\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +i\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 473 bob #rust :Cannot join channel (+i)\r\n" },
+  { do = "send", conn = "a", data = "INVITE bob #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 341 alice bob #rust\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 INVITE bob #rust\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "PART #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 PART #rust\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PART #rust\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 473 bob #rust :Cannot join channel (+i)\r\n" },
+]
+
+[[stage.test]]
+name = "R22: an invitation follows a change of nickname"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +i\r\nINVITE bob #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +i\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 341 alice bob #rust\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 INVITE bob #rust\r\n" },
+  { do = "send", conn = "b", data = "NICK rob\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 NICK rob\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":rob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage.test]]
+name = "R22: INVITE errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "INVITE bob\r\nINVITE nobody #rust\r\nINVITE bob nochan\r\nINVITE bob #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 461 alice INVITE :Not enough parameters\r\n:irc.localhost 401 alice nobody :No such nick/channel\r\n:irc.localhost 403 alice nochan :No such channel\r\n:irc.localhost 443 alice bob #rust :is already on channel\r\n" },
+  { do = "send", conn = "c", data = "INVITE alice #rust\r\nINVITE alice #later\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 442 carol #rust :You're not on that channel\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 341 carol alice #later\r\n" },
+  { do = "expect", conn = "a", data = ":carol!carol@127.0.0.1 INVITE alice #later\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +i\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +i\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +i\r\n" },
+  { do = "send", conn = "b", data = "INVITE carol #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 482 bob #rust :You're not channel operator\r\n" },
+]
+
+[[stage.test]]
+name = "R23: a ban is completed, listed and enforced"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +b BO?\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +b BO?!*@*\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 474 bob #rust :Cannot join channel (+b)\r\n" },
+  { do = "send", conn = "b", data = "MODE #rust b\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 367 bob #rust BO?!*@*\r\n:irc.localhost 368 bob #rust :End of channel ban list\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust -b bo?!*@*\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust -b BO?!*@*\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage.test]]
+name = "R23: masks are completed by their shape"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +bb *@10.0.0.1 x!y\r\nMODE #rust b\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +bb *!*@10.0.0.1 x!y@*\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 367 alice #rust *!*@10.0.0.1\r\n:irc.localhost 367 alice #rust x!y@*\r\n:irc.localhost 368 alice #rust :End of channel ban list\r\n" },
+]
+
+[[stage.test]]
+name = "R23: a ban on the user and host parts matches"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +b *!b*b@127.*\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +b *!b*b@127.*\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 474 bob #rust :Cannot join channel (+b)\r\n" },
+]
+
+[[stage.test]]
+name = "R23: a banned member cannot speak unless voiced"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +b bob\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +b bob!*@*\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +b bob!*@*\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #rust :x\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 404 bob #rust :Cannot send to channel\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +v bob\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE #rust +v bob\r\n" },
+  { do = "expect", conn = "b", data = ":alice!alice@127.0.0.1 MODE #rust +v bob\r\n" },
+  { do = "send", conn = "b", data = "PRIVMSG #rust :y\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 PRIVMSG #rust :y\r\n" },
+]
+
+[[stage.test]]
+name = "R23: a mask with many stars is matched without delay"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE #rust +b *a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*c!*@*\r\n" },
+  { do = "expect_until", conn = "a", until = "*c!*@*\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+]
+
+[[stage]]
+id = "query"
+title = "WHO, WHOIS and user modes"
+
+[[stage.test]]
+name = "R24: WHO of a channel"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "AWAY :brb\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 306 bob :You have been marked as being away\r\n" },
+  { do = "send", conn = "a", data = "WHO #RUST\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 352 alice #rust alice 127.0.0.1 irc.localhost alice H@ :0 Real alice\r\n:irc.localhost 352 alice #rust bob 127.0.0.1 irc.localhost bob G :0 Real bob\r\n:irc.localhost 315 alice #RUST :End of WHO list\r\n" },
+]
+
+[[stage.test]]
+name = "R24: WHO of a nickname, of nothing and of nobody"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "WHO alice\r\nWHO\r\nWHO nobody\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 352 bob * alice 127.0.0.1 irc.localhost alice H :0 Real alice\r\n:irc.localhost 315 bob alice :End of WHO list\r\n:irc.localhost 315 bob * :End of WHO list\r\n:irc.localhost 315 bob nobody :End of WHO list\r\n" },
+]
+
+[[stage.test]]
+name = "R24, R26: invisible users are hidden from outsiders"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "b", data = "MODE bob +i\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 MODE bob :+i\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "NICK carol\r\nUSER carol 0 * :Real carol\r\n" },
+  { do = "expect_until", conn = "c", until = "422 carol :MOTD File is missing\r\n" },
+  { do = "send", conn = "c", data = "WHO #rust\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost 352 carol #rust alice 127.0.0.1 irc.localhost alice H@ :0 Real alice\r\n:irc.localhost 315 carol #rust :End of WHO list\r\n" },
+  { do = "send", conn = "a", data = "WHO #rust\r\n" },
+  { do = "expect_until", conn = "a", until = "315 alice #rust :End of WHO list\r\n", contains = ["bob H :0 Real bob"] },
+]
+
+[[stage.test]]
+name = "R25: WHOIS"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #chess\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #chess\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #chess :@alice\r\n:irc.localhost 366 alice #chess :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "AWAY :at lunch\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 306 alice :You have been marked as being away\r\n" },
+  { do = "send", conn = "b", data = "WHOIS ALICE\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 311 bob alice alice 127.0.0.1 * :Real alice\r\n:irc.localhost 319 bob alice :@#chess @#rust\r\n:irc.localhost 312 bob alice irc.localhost :parley\r\n:irc.localhost 301 bob alice :at lunch\r\n:irc.localhost 318 bob ALICE :End of WHOIS list\r\n" },
+]
+
+[[stage.test]]
+name = "R25: WHOIS with a server, several names and errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "WHOIS\r\nWHOIS x nobody,bob\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 431 bob :No nickname given\r\n:irc.localhost 401 bob nobody :No such nick/channel\r\n:irc.localhost 318 bob nobody :End of WHOIS list\r\n:irc.localhost 311 bob bob bob 127.0.0.1 * :Real bob\r\n:irc.localhost 312 bob bob irc.localhost :parley\r\n:irc.localhost 318 bob bob :End of WHOIS list\r\n" },
+]
+
+[[stage.test]]
+name = "R26: user modes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE alice\r\nMODE ALICE +i\r\nMODE alice\r\nMODE alice +i\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 221 alice +\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE alice :+i\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 221 alice +i\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+  { do = "send", conn = "a", data = "MODE alice -i+o\r\nMODE alice +xy\r\nMODE bob +i\r\nMODE nobody\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 MODE alice :-i\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 501 alice :Unknown MODE flag\r\n:irc.localhost 502 alice :Cannot change mode for other users\r\n:irc.localhost 502 alice :Cannot change mode for other users\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R26: USER mode 8 starts invisible"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER al 8 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "MODE alice\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 221 alice +i\r\n" },
+]
+
+[[stage]]
+id = "keepalive"
+title = "Ping quiet clients and drop dead ones"
+
+[[stage.test]]
+name = "R27: a quiet client is sent PING, and any answer keeps it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--ping-interval", "1", "--ping-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+  { do = "send", conn = "a", data = "PONG :irc.localhost\r\n" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+  { do = "send", conn = "a", data = "PING mine\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :mine\r\n" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+]
+
+[[stage.test]]
+name = "R27: a silent client is removed and announced"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--ping-interval", "1", "--ping-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+  { do = "send", conn = "a", data = "PONG x\r\n" },
+  { do = "expect", conn = "b", data = "PING :irc.localhost\r\n" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+  { do = "send", conn = "a", data = "PONG x\r\n" },
+  { do = "expect", conn = "b", data = "ERROR :Closing Link: 127.0.0.1 (Ping timeout: 2 seconds)\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect_until", conn = "a", until = ":bob!bob@127.0.0.1 QUIT :Ping timeout: 2 seconds\r\n" },
+]
+
+[[stage.test]]
+name = "R27: half a line does not keep a client"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--ping-interval", "1", "--ping-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "pause", ms = 500 },
+  { do = "send", conn = "a", data = "PO" },
+  { do = "expect", conn = "a", data = "PING :irc.localhost\r\n" },
+  { do = "send", conn = "a", data = "NG" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Ping timeout: 2 seconds)\r\n" },
+]
+
+[[stage.test]]
+name = "R28: a connection that does not register is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--registration-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "PING 1\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Registration timeout)\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "b", until = "422 alice :MOTD File is missing\r\n" },
+]
+
+[[stage.test]]
+name = "R28: a registered client is not affected"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--registration-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "pause", ms = 1300 },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Survive floods, slow readers and too many clients"
+
+[[stage.test]]
+name = "R29: beyond the burst, lines are delayed and none is lost"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--flood-burst", "5", "--flood-rate", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING 1\r\nPING 2\r\nPING 3\r\nPING 4\r\nPING 5\r\nPING 6\r\nPING 7\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :2\r\n:irc.localhost PONG irc.localhost :3\r\n:irc.localhost PONG irc.localhost :4\r\n:irc.localhost PONG irc.localhost :5\r\n" },
+  { do = "expect_silence", conn = "a", ms = 250 },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :6\r\n:irc.localhost PONG irc.localhost :7\r\n" },
+]
+
+[[stage.test]]
+name = "R29: a flooding client does not slow the others"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--flood-burst", "5", "--flood-rate", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING 1\r\nPING 2\r\nPING 3\r\nPING 4\r\nPING 5\r\nPING 6\r\nPING 7\r\nPING 8\r\nPING 9\r\nPING 10\r\nPING 11\r\nPING 12\r\nPING 13\r\nPING 14\r\nPING 15\r\nPING 16\r\nPING 17\r\nPING 18\r\nPING 19\r\nPING 20\r\nPING 21\r\nPING 22\r\nPING 23\r\nPING 24\r\nPING 25\r\nPING 26\r\nPING 27\r\nPING 28\r\nPING 29\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING b\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost PONG irc.localhost :b\r\n" },
+]
+
+[[stage.test]]
+name = "R29: --flood-rate 0 turns it off"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--flood-burst", "1", "--flood-rate", "0"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING 1\r\nPING 2\r\nPING 3\r\nPING 4\r\nPING 5\r\nPING 6\r\nPING 7\r\nPING 8\r\nPING 9\r\nPING 10\r\nPING 11\r\nPING 12\r\nPING 13\r\nPING 14\r\nPING 15\r\nPING 16\r\nPING 17\r\nPING 18\r\nPING 19\r\nPING 20\r\nPING 21\r\nPING 22\r\nPING 23\r\nPING 24\r\nPING 25\r\nPING 26\r\nPING 27\r\nPING 28\r\nPING 29\r\nPING 30\r\nPING 31\r\nPING 32\r\nPING 33\r\nPING 34\r\nPING 35\r\nPING 36\r\nPING 37\r\nPING 38\r\nPING 39\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :1\r\n:irc.localhost PONG irc.localhost :2\r\n:irc.localhost PONG irc.localhost :3\r\n:irc.localhost PONG irc.localhost :4\r\n:irc.localhost PONG irc.localhost :5\r\n:irc.localhost PONG irc.localhost :6\r\n:irc.localhost PONG irc.localhost :7\r\n:irc.localhost PONG irc.localhost :8\r\n:irc.localhost PONG irc.localhost :9\r\n:irc.localhost PONG irc.localhost :10\r\n:irc.localhost PONG irc.localhost :11\r\n:irc.localhost PONG irc.localhost :12\r\n:irc.localhost PONG irc.localhost :13\r\n:irc.localhost PONG irc.localhost :14\r\n:irc.localhost PONG irc.localhost :15\r\n:irc.localhost PONG irc.localhost :16\r\n:irc.localhost PONG irc.localhost :17\r\n:irc.localhost PONG irc.localhost :18\r\n:irc.localhost PONG irc.localhost :19\r\n:irc.localhost PONG irc.localhost :20\r\n:irc.localhost PONG irc.localhost :21\r\n:irc.localhost PONG irc.localhost :22\r\n:irc.localhost PONG irc.localhost :23\r\n:irc.localhost PONG irc.localhost :24\r\n:irc.localhost PONG irc.localhost :25\r\n:irc.localhost PONG irc.localhost :26\r\n:irc.localhost PONG irc.localhost :27\r\n:irc.localhost PONG irc.localhost :28\r\n:irc.localhost PONG irc.localhost :29\r\n:irc.localhost PONG irc.localhost :30\r\n:irc.localhost PONG irc.localhost :31\r\n:irc.localhost PONG irc.localhost :32\r\n:irc.localhost PONG irc.localhost :33\r\n:irc.localhost PONG irc.localhost :34\r\n:irc.localhost PONG irc.localhost :35\r\n:irc.localhost PONG irc.localhost :36\r\n:irc.localhost PONG irc.localhost :37\r\n:irc.localhost PONG irc.localhost :38\r\n:irc.localhost PONG irc.localhost :39\r\n" },
+]
+
+[[stage.test]]
+name = "R30: a client that does not read is removed, and others are not delayed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--sendq", "16", "--flood-rate", "0"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG #rust :zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\r\n", repeat = 40000 },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 QUIT :SendQ exceeded\r\n" },
+  { do = "send", conn = "a", data = "PING sync\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :sync\r\n" },
+]
+
+[[stage.test]]
+name = "R31: a full server refuses, and a freed place is used again"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-clients", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING a\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost PONG irc.localhost :a\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "ERROR :Closing Link: 127.0.0.1 (Server full)\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PING c\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :c\r\n" },
+]
+
+[[stage.test]]
+name = "R13: --max-channels"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-channels", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #a\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #a\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #a :@alice\r\n:irc.localhost 366 alice #a :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN #b\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #b\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #b :@alice\r\n:irc.localhost 366 alice #b :End of NAMES list\r\n" },
+  { do = "send", conn = "a", data = "JOIN #c\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 405 alice #c :You have joined too many channels\r\n" },
+  { do = "send", conn = "a", data = "PART #a\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 PART #a\r\n" },
+  { do = "send", conn = "a", data = "JOIN #c\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #c\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #c :@alice\r\n:irc.localhost 366 alice #c :End of NAMES list\r\n" },
+]
+
+[[stage]]
+id = "production"
+title = "Configure it and shut it down cleanly"
+
+[[stage.test]]
+name = "R33: settings come from the file"
+steps = [
+  { do = "write_file", path = "parley.toml", content = "port = {port}\nname = \"file.example.com\"\npassword = \"filepw\"\nmax_channels = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "parley.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS filepw\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = ":file.example.com 422 alice :MOTD File is missing\r\n", contains = ["CHANLIMIT=#&:3 "] },
+]
+
+[[stage.test]]
+name = "R33: the environment beats the file"
+steps = [
+  { do = "write_file", path = "parley.toml", content = "port = {port}\nname = \"file.example.com\"\npassword = \"filepw\"\nmax_channels = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "parley.toml"], env = { PARLEY_NAME = "env.example.com", PARLEY_PASSWORD = "envpw", PARLEY_MAX_CHANNELS = "4" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS envpw\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = ":env.example.com 422 alice :MOTD File is missing\r\n", contains = ["CHANLIMIT=#&:4 "] },
+]
+
+[[stage.test]]
+name = "R33: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "parley.toml", content = "port = {port}\nname = \"file.example.com\"\npassword = \"filepw\"\nmax_channels = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "parley.toml", "--name", "flag.example.com", "--max-channels", "5"], env = { PARLEY_NAME = "env.example.com", PARLEY_MAX_CHANNELS = "4" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS filepw\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = ":flag.example.com 422 alice :MOTD File is missing\r\n", contains = ["CHANLIMIT=#&:5 "] },
+]
+
+[[stage.test]]
+name = "R33: PARLEY_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "parley.toml", content = "port = {port}\nname = \"file.example.com\"\npassword = \"filepw\"\nmax_channels = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { PARLEY_CONFIG = "parley.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS filepw\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = ":file.example.com 422 alice :MOTD File is missing\r\n", contains = ["CHANLIMIT=#&:3 "] },
+]
+
+[[stage.test]]
+name = "R33: an unknown key is exit status 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "prot = 1\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: a value of the wrong type is exit status 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "port = \"6667\"\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: a value out of range is exit status 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "max_clients = 0\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: a password with a space is exit status 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "password = \"a b\"\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: bad flags and environment values are exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--port", "{port}", "--name", "nodot"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}", "--sendq", "1"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}", "--password", "x"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}"], env = { PARLEY_PING_INTERVAL = "0" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: a config file that cannot be read is an error"
+steps = [
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "none.toml"], check = { exit = 2, stderr_contains = ["none.toml"] } },
+]
+
+[[stage.test]]
+name = "R32: Ctrl-C tells every client and exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "NICK alice\r\nUSER alice 0 * :Real alice\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":alice!alice@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "a", data = ":irc.localhost 353 alice = #rust :@alice\r\n:irc.localhost 366 alice #rust :End of NAMES list\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "NICK bob\r\nUSER bob 0 * :Real bob\r\n" },
+  { do = "expect_until", conn = "b", until = "422 bob :MOTD File is missing\r\n" },
+  { do = "send", conn = "b", data = "JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "expect", conn = "b", data = ":irc.localhost 353 bob = #rust :@alice bob\r\n:irc.localhost 366 bob #rust :End of NAMES list\r\n" },
+  { do = "expect", conn = "a", data = ":bob!bob@127.0.0.1 JOIN #rust\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PING c\r\n" },
+  { do = "expect", conn = "c", data = ":irc.localhost PONG irc.localhost :c\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "ERROR :Closing Link: 127.0.0.1 (Server shutting down)\r\n" },
+  { do = "expect", conn = "b", data = "ERROR :Closing Link: 127.0.0.1 (Server shutting down)\r\n" },
+  { do = "expect", conn = "c", data = "ERROR :Closing Link: 127.0.0.1 (Server shutting down)\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R35: passwords and message texts are not logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { PARLEY_PASSWORD = "topsecret99", RUST_LOG = "trace" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PASS topsecret99\r\nNICK alice\r\nUSER al 0 * :A\r\n" },
+  { do = "expect_until", conn = "a", until = "422 alice :MOTD File is missing\r\n" },
+  { do = "send", conn = "a", data = "PRIVMSG alice :hushhush\r\nQUIT\r\n" },
+  { do = "expect_until", conn = "a", until = "Client Quit)\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_contains = ["127.0.0.1"], stderr_lacks = ["topsecret99", "hushhush"] } },
+]

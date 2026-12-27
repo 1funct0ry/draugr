@@ -1,0 +1,1394 @@
+name = "TLS terminating proxy"
+
+[[stage]]
+id = "inspect"
+title = "Decode a ClientHello"
+
+[[stage.test]]
+name = "R1: the six lines for the sample ClientHello"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 79 01 00 00 75 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 10 00 0e 00 0c 02 68 32 08 68 74 74 70 2f 31 2e 31 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0301\nlegacy_version: 0x0303\nversions: 0x0304,0x0303\ncipher_suites: 1\nserver_name: app.example.test\nalpn: h2,http/1.1\n" } },
+]
+
+[[stage.test]]
+name = "R1: a ClientHello split over two records"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 0a 01 00 00 75 03 03 11 11 11 11 16 03 03 00 6f 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 10 00 0e 00 0c 02 68 32 08 68 74 74 70 2f 31 2e 31 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0301\nlegacy_version: 0x0303\nversions: 0x0304,0x0303\ncipher_suites: 1\nserver_name: app.example.test\nalpn: h2,http/1.1\n" } },
+]
+
+[[stage.test]]
+name = "R1: split inside the handshake header, with bytes after it"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 02 01 00 16 03 01 00 01 00 16 03 01 00 76 75 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 10 00 0e 00 0c 02 68 32 08 68 74 74 70 2f 31 2e 31 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00 14 03 03 00 01 01" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0301\nlegacy_version: 0x0303\nversions: 0x0304,0x0303\ncipher_suites: 1\nserver_name: app.example.test\nalpn: h2,http/1.1\n" } },
+]
+
+[[stage.test]]
+name = "R1: absent extensions print a dash"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 03 00 4e 01 00 00 4a 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 1f 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0303\nlegacy_version: 0x0303\nversions: 0x0304,0x0303\ncipher_suites: 1\nserver_name: -\nalpn: -\n" } },
+]
+
+[[stage.test]]
+name = "R1: no extensions block at all"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 2f 01 00 00 2b 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 00 2f 00 35 01 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0301\nlegacy_version: 0x0303\nversions: -\ncipher_suites: 2\nserver_name: -\nalpn: -\n" } },
+]
+
+[[stage.test]]
+name = "R1: unprintable bytes in a protocol name are escaped"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 3d 01 00 00 39 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 0e 00 10 00 0a 00 08 03 61 2c 62 03 78 1b 79" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { stdout = "record_version: 0x0301\nlegacy_version: 0x0303\nversions: -\ncipher_suites: 1\nserver_name: -\nalpn: a\\x2cb,x\\x1by\n" } },
+]
+
+[[stage.test]]
+name = "R2: input that stops early is truncated"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 79 01 00 00 75 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["truncated"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a record that ends before the message does is truncated"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 32 01 00 00 75 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["truncated"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: plain HTTP is not a handshake record"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "47 45 54 20 2f 20 48 54 54 50 2f 31 2e 31 0d 0a 0d 0a" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["not a handshake record"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a record length above 16384"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 40 01 01 00 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["record length"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: an empty record"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["record length"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a ServerHello is not a ClientHello"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 79 02 00 00 75 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 10 00 0e 00 0c 02 68 32 08 68 74 74 70 2f 31 2e 31 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["not a ClientHello"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a ClientHello longer than 65536 bytes"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 04 01 01 00 01" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["too long"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a body shorter than its fields"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 40 01 00 00 3c 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: leftover bytes after the extensions"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 7a 01 00 00 76 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 4a 00 00 00 15 00 13 00 00 10 61 70 70 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 10 00 0e 00 0c 02 68 32 08 68 74 74 70 2f 31 2e 31 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: an extension longer than the block"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 35 01 00 00 31 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 06 00 00 00 ff 00 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a repeated extension"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 3f 01 00 00 3b 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 10 00 0a 00 04 00 02 00 1d 00 0a 00 04 00 02 00 1d" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: two host names"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 47 01 00 00 43 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 18 00 00 00 14 00 12 00 00 06 61 2e 74 65 73 74 00 00 06 62 2e 74 65 73 74" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: a name with a trailing dot"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 3f 01 00 00 3b 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 10 00 00 00 0c 00 0a 00 00 07 61 2e 74 65 73 74 2e" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: an empty protocol name"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 39 01 00 00 35 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 0a 00 10 00 06 00 04 02 68 32 00" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: an odd number of cipher suite bytes"
+steps = [
+  { do = "write_file", path = "h.bin", hex = "16 03 01 00 39 01 00 00 35 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 03 13 01 13 01 00 00 09 00 2b 00 05 04 03 04 03 03" },
+  { do = "run", args = ["inspect", "{dir}/h.bin"], check = { exit = 1, stdout = "", stderr_contains = ["malformed"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage]]
+id = "cert"
+title = "Certificates"
+
+[[stage.test]]
+name = "R3: the authority and a server certificate are written"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--name", "app.example.test"], check = { stdout_contains = ["wrote"] } },
+  { do = "expect_dir", path = "certs", entries = ["ca.key", "ca.pem", "server.key", "server.pem"] },
+]
+
+[[stage.test]]
+name = "R3: a second certificate reuses the authority"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "a", "--name", "app.example.test"] },
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "b", "--name", "*.pages.example.test", "--name", "127.0.0.1"] },
+  { do = "expect_dir", path = "certs", entries = ["a.key", "a.pem", "b.key", "b.pem", "ca.key", "ca.pem"] },
+]
+
+[[stage.test]]
+name = "R4: an existing certificate is not overwritten"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "a", "--name", "app.example.test"] },
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "a", "--name", "app.example.test"], check = { exit = 1, stderr_contains = ["a."] } },
+]
+
+[[stage.test]]
+name = "R4: half an authority is not replaced"
+steps = [
+  { do = "write_file", path = "certs/ca.pem", content = "keep me\n" },
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--name", "app.example.test"], check = { exit = 1, stderr_contains = ["ca.key"] } },
+  { do = "expect_dir", path = "certs", entries = ["ca.pem"] },
+  { do = "expect_file", path = "certs/ca.pem", content = "keep me\n" },
+]
+
+[[stage.test]]
+name = "R4: a stem may not leave the folder"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "../x", "--name", "app.example.test"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a name that is not a name is refused"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--name", "not a name"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "terminate"
+title = "Terminate one connection"
+
+[[stage.test]]
+name = "R6, R7: bytes pass both ways, plain on the backend side"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "send", conn = "c", data = "again\n" },
+  { do = "expect", conn = "b", data = "again\n" },
+  { do = "send", conn = "b", data = "and again\n" },
+  { do = "expect", conn = "c", data = "and again\n" },
+]
+
+[[stage.test]]
+name = "R7: a TLS 1.2 client works by default"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", versions = ["1.2"] } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R7: a larger transfer arrives unchanged"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "0123456789abcdef", repeat = 4096 },
+  { do = "expect", conn = "b", data = "0123456789abcdef", repeat = 4096 },
+  { do = "send", conn = "b", data = "fedcba9876543210", repeat = 4096 },
+  { do = "expect", conn = "c", data = "fedcba9876543210", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R7: the server may speak first"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "b", data = "220 hello\r\n" },
+  { do = "expect", conn = "c", data = "220 hello\r\n" },
+]
+
+[[stage.test]]
+name = "R7: two connections do not mix"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c1", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b1", on = "be" },
+  { do = "connect", conn = "c2", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b2", on = "be" },
+  { do = "send", conn = "c2", data = "two\n" },
+  { do = "expect", conn = "b2", data = "two\n" },
+  { do = "send", conn = "b2", data = "2\n" },
+  { do = "expect", conn = "c2", data = "2\n" },
+  { do = "send", conn = "c1", data = "one\n" },
+  { do = "expect", conn = "b1", data = "one\n" },
+  { do = "send", conn = "b1", data = "1\n" },
+  { do = "expect", conn = "c1", data = "1\n" },
+]
+
+[[stage.test]]
+name = "R3, R7: certificates from `cert` are trusted by a client"
+steps = [
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "first", "--name", "app.example.test"] },
+  { do = "run", args = ["cert", "--dir", "{dir}/certs", "--stem", "second", "--name", "app.example.test"] },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/certs/second.pem", "--key", "{dir}/certs/second.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "certs/ca.pem", name = "app.example.test", peer_cert = "certs/second.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R6, R17: a client that does not trust the authority does not stop the server"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_ca", id = "other", path = "other.pem" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x", tls = { ca = "other.pem", name = "app.example.test", fails = "UnknownIssuer" } },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage]]
+id = "close"
+title = "Close properly"
+
+[[stage.test]]
+name = "R8: the client's close_notify half-closes the backend"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "b", data = "late reply\n" },
+  { do = "expect", conn = "c", data = "late reply\n" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: data and close_notify sent together"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: the backend's end reaches the client as close_notify"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "send", conn = "c", data = "still talking\n" },
+  { do = "expect", conn = "b", data = "still talking\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R9: a client that vanishes is truncation"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "await_stderr", id = "srv", text = "truncated" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration"
+
+[[stage.test]]
+name = "R10, R11: check reports every route; paths are relative to the file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "cfg/app.pem", key = "cfg/app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "cfg/pages.pem", key = "cfg/pages.key" },
+  { do = "write_file", path = "cfg/p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/cfg/p.toml"], check = { stdout = "route app.example.test: ok (backend 127.0.0.1:{port2})\nroute *.pages.example.test: ok (backend 127.0.0.1:{port3})\ndefault: ok (backend 127.0.0.1:{port4})\n" } },
+]
+
+[[stage.test]]
+name = "R10: the environment overrides the file, and a flag overrides both"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], env = { PORTCULLIS_BACKEND = "127.0.0.1:{port3}" }, check = { stdout = "default: ok (backend 127.0.0.1:{port3})\n" } },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml", "--backend", "127.0.0.1:{port4}"], env = { PORTCULLIS_BACKEND = "127.0.0.1:{port3}" }, check = { stdout = "default: ok (backend 127.0.0.1:{port4})\n" } },
+]
+
+[[stage.test]]
+name = "R10: PORTCULLIS_CONFIG names the file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check"], env = { PORTCULLIS_CONFIG = "{dir}/p.toml" }, check = { stdout_contains = ["default: ok"] } },
+]
+
+[[stage.test]]
+name = "R10: serve reads the file, and a flag replaces its backend"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "listen", id = "be", port = "{port3}" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml", "--backend", "127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R12: a key that belongs to another certificate"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["b.example.test"], cert = "b.pem", key = "b.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"b.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["app.example.test"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: a certificate that does not cover the name"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"other.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["other.example.test"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: a wildcard route needs a wildcard certificate"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"*.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["*.example.test"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: a missing certificate names the route"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\ncert = \"absent.pem\"\nkey = \"absent.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["default"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: a default route that is half there"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["default"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: an unknown key"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\ncolour = \"red\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["colour"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: a value out of range"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\nmax_connections = 0\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["max_connections"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: the same name twice"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"APP.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["APP.example.test"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: no route at all"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n" },
+  { do = "run", args = ["check", "--config", "{dir}/p.toml"], check = { exit = 2, stdout = "", stderr_contains = ["route"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R12: serve refuses a bad configuration before listening"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"other.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/p.toml"], check = { exit = 2, stderr_contains = ["other.example.test"], stderr_lacks = ["listening on"] } },
+]
+
+[[stage.test]]
+name = "R12: an unknown value on the command line"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "run", args = ["serve", "--min-version", "1.1"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "sni"
+title = "Choose by name"
+
+[[stage.test]]
+name = "R13: an exact name gets its certificate and backend"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", peer_cert = "app.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: names are compared ignoring case"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "APP.Example.Test", peer_cert = "app.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: a wildcard matches one label"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port3}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "docs.pages.example.test", peer_cert = "pages.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: an exact name beats a wildcard"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port4}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "special.pages.example.test", peer_cert = "special.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: a wildcard does not match two labels"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port4}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "a.b.pages.example.test", peer_cert = "other.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: an unknown name goes to the default route"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port4}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "fallback.example.test", peer_cert = "other.pem" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: no server name goes to the default route"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be", port = "{port4}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "fallback.example.test", peer_cert = "other.pem", sni = false } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R13: two names on one server"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["*.pages.example.test"], cert = "pages.pem", key = "pages.key" },
+  { do = "make_cert", ca = "ca", names = ["special.pages.example.test"], cert = "special.pem", key = "special.key" },
+  { do = "make_cert", ca = "ca", names = ["fallback.example.test", "a.b.pages.example.test"], cert = "other.pem", key = "other.key" },
+  { do = "listen", id = "be1", port = "{port2}" },
+  { do = "listen", id = "be2", port = "{port3}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n\n[[route]]\nname = \"*.pages.example.test\"\ncert = \"pages.pem\"\nkey = \"pages.key\"\nbackend = \"127.0.0.1:{port3}\"\n\n[[route]]\nname = \"special.pages.example.test\"\ncert = \"special.pem\"\nkey = \"special.key\"\nbackend = \"127.0.0.1:{port4}\"\n\n[default]\ncert = \"other.pem\"\nkey = \"other.key\"\nbackend = \"127.0.0.1:{port4}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c1", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b1", on = "be1" },
+  { do = "connect", conn = "c2", tls = { ca = "ca.pem", name = "x.pages.example.test" } },
+  { do = "accept", conn = "b2", on = "be2" },
+  { do = "send", conn = "c1", data = "one\n" },
+  { do = "expect", conn = "b1", data = "one\n" },
+  { do = "send", conn = "b1", data = "1\n" },
+  { do = "expect", conn = "c1", data = "1\n" },
+  { do = "send", conn = "c2", data = "two\n" },
+  { do = "expect", conn = "b2", data = "two\n" },
+  { do = "send", conn = "b2", data = "2\n" },
+  { do = "expect", conn = "c2", data = "2\n" },
+]
+
+[[stage.test]]
+name = "R14: an unknown name without a default route"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x", tls = { ca = "ca.pem", name = "nope.example.test", fails = "UnrecognisedName" } },
+]
+
+[[stage.test]]
+name = "R14: no server name without a default route"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x", tls = { ca = "ca.pem", name = "app.example.test", sni = false, fails = "MissingExtension" } },
+]
+
+[[stage.test]]
+name = "R14: the unrecognized_name alert, byte for byte"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "16 03 01 00 68 01 00 00 64 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 39 00 00 00 16 00 14 00 00 11 6e 6f 70 65 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "expect", conn = "x", hex = "15 03 03 00 02 02 70" },
+  { do = "expect_eof", conn = "x" },
+]
+
+[[stage.test]]
+name = "R14: the missing_extension alert, for a hello sent in pieces"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "16 03 01 00 4e 01 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "x", hex = "00 4a 03 03 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 1f 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "expect", conn = "x", hex = "15 03 03 00 02 02 6d" },
+  { do = "expect_eof", conn = "x" },
+]
+
+[[stage.test]]
+name = "R14: a hello split over two records"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "16 03 01 00 09 01 00 00 64 03 03 11 11 11 16 03 01 00 5f 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 00 00 02 13 01 01 00 00 39 00 00 00 16 00 14 00 00 11 6e 6f 70 65 2e 65 78 61 6d 70 6c 65 2e 74 65 73 74 00 2b 00 05 04 03 04 03 03 00 0a 00 04 00 02 00 1d 00 0d 00 04 00 02 04 03 00 33 00 02 00 00" },
+  { do = "expect", conn = "x", hex = "15 03 03 00 02 02 70" },
+  { do = "expect_eof", conn = "x" },
+]
+
+[[stage]]
+id = "alpn"
+title = "Negotiate a protocol"
+
+[[stage.test]]
+name = "R15: the route's order decides"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\nalpn = [\"http/1.1\", \"h2\"]\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", alpn = ["h2", "http/1.1"], expect_alpn = "http/1.1" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R15: the one protocol both know"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\nalpn = [\"http/1.1\", \"h2\"]\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", alpn = ["spdy/1", "h2"], expect_alpn = "h2" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R15: a client without ALPN is served"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\nalpn = [\"http/1.1\", \"h2\"]\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", expect_alpn = "" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R15: no protocol in common"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\nalpn = [\"http/1.1\", \"h2\"]\n\n[default]\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x", tls = { ca = "ca.pem", name = "app.example.test", alpn = ["spdy/1"], fails = "NoApplicationProtocol" } },
+]
+
+[[stage.test]]
+name = "R15: a route without a list ignores the offer"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", alpn = ["h2"], expect_alpn = "" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage]]
+id = "refuse"
+title = "Refuse the bad"
+
+[[stage.test]]
+name = "R16: min_version 1.3 refuses TLS 1.2"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--min-version", "1.3"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x", tls = { ca = "ca.pem", name = "app.example.test", versions = ["1.2"], fails = "ProtocolVersion" } },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test", versions = ["1.3"] } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R17: plain HTTP gets an alert"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "47 45 54 20 2f 20 48 54 54 50 2f 31 2e 31 0d 0a 0d 0a" },
+  { do = "expect", conn = "x", hex = "15 03 03 00 02 02 32" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R17: an impossible record length"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "16 03 01 ff ff" },
+  { do = "expect", conn = "x", hex = "15 03 03 00 02 02 32" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R17: data before any handshake"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "17 03 03 00 01 00" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R18: silence is closed after the handshake timeout"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--handshake-timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R18: a trickled handshake is not given more time"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--handshake-timeout", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "x" },
+  { do = "send", conn = "x", hex = "16 03 01 00 60 01" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "x", hex = "00 00 5c" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "x", hex = "03 03" },
+  { do = "expect_eof", conn = "x", within_ms = 1200 },
+]
+
+[[stage.test]]
+name = "R19: a backend that is down ends with close_notify"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "expect_eof", conn = "c", within_ms = 8000 },
+  { do = "connect", conn = "d", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "expect_eof", conn = "d", within_ms = 8000 },
+]
+
+[[stage]]
+id = "proxy-protocol"
+title = "Say who is calling"
+
+[[stage.test]]
+name = "R20: the header comes first, then the data"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--proxy-protocol"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "expect_line", conn = "b", prefix = "PROXY TCP4 127.0.0.1 127.0.0.1 ", suffix = " {port}" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R20: the header is sent although the client has said nothing"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"], env = { PORTCULLIS_PROXY_PROTOCOL = "true" } },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "expect_line", conn = "b", prefix = "PROXY TCP4 127.0.0.1 127.0.0.1 ", suffix = " {port}" },
+]
+
+[[stage.test]]
+name = "R20: only on routes that ask for it"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_cert", ca = "ca", names = ["b.example.test"], cert = "b.pem", key = "b.key" },
+  { do = "listen", id = "be1", port = "{port2}" },
+  { do = "listen", id = "be2", port = "{port3}" },
+  { do = "write_file", path = "p.toml", content = "[server]\nlisten = \"127.0.0.1:{port}\"\n\n[[route]]\nname = \"app.example.test\"\ncert = \"app.pem\"\nkey = \"app.key\"\nbackend = \"127.0.0.1:{port2}\"\nproxy_protocol = true\n\n[[route]]\nname = \"b.example.test\"\ncert = \"b.pem\"\nkey = \"b.key\"\nbackend = \"127.0.0.1:{port3}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/p.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c1", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b1", on = "be1" },
+  { do = "expect_line", conn = "b1", prefix = "PROXY TCP4 127.0.0.1 127.0.0.1 ", suffix = " {port}" },
+  { do = "send", conn = "c1", data = "ping\n" },
+  { do = "expect", conn = "b1", data = "ping\n" },
+  { do = "send", conn = "b1", data = "pong\n" },
+  { do = "expect", conn = "c1", data = "pong\n" },
+  { do = "connect", conn = "c2", tls = { ca = "ca.pem", name = "b.example.test" } },
+  { do = "accept", conn = "b2", on = "be2" },
+  { do = "send", conn = "c2", data = "ping\n" },
+  { do = "expect", conn = "b2", data = "ping\n" },
+  { do = "send", conn = "b2", data = "pong\n" },
+  { do = "expect", conn = "c2", data = "pong\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Limits"
+
+[[stage.test]]
+name = "R21: one connection too many is closed at once, and the slot is freed"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--max-connections", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "connect", conn = "x" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "d", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b2", on = "be" },
+  { do = "send", conn = "d", data = "ping\n" },
+  { do = "expect", conn = "b2", data = "ping\n" },
+  { do = "send", conn = "b2", data = "pong\n" },
+  { do = "expect", conn = "d", data = "pong\n" },
+]
+
+[[stage.test]]
+name = "R22: an idle connection is closed with close_notify"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "expect_eof", conn = "c", within_ms = 4000 },
+  { do = "expect_eof", conn = "b", within_ms = 4000 },
+]
+
+[[stage.test]]
+name = "R22: traffic in one direction alone keeps it open"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--idle-timeout", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "up\n" },
+  { do = "expect", conn = "b", data = "up\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "up\n" },
+  { do = "expect", conn = "b", data = "up\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "up\n" },
+  { do = "expect", conn = "b", data = "up\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "b", data = "down\n" },
+  { do = "expect", conn = "c", data = "down\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "b", data = "down\n" },
+  { do = "expect", conn = "c", data = "down\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "b", data = "down\n" },
+  { do = "expect", conn = "c", data = "down\n" },
+]
+
+[[stage.test]]
+name = "R8, R22: half-close still works"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "b", data = "late\n" },
+  { do = "expect", conn = "c", data = "late\n" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: truncation is still noticed"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "await_stderr", id = "srv", text = "truncated" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Shut down gracefully"
+
+[[stage.test]]
+name = "R23: an idle proxy exits at once"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R23: open connections may finish"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--grace", "30"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "c", data = "still here\n" },
+  { do = "expect", conn = "b", data = "still here\n" },
+  { do = "send", conn = "b", data = "yes\n" },
+  { do = "expect", conn = "c", data = "yes\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "b" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R23: the grace time ends"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "be", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "{dir}/app.pem", "--key", "{dir}/app.key", "--backend", "127.0.0.1:{port2}", "--grace", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "c", tls = { ca = "ca.pem", name = "app.example.test" } },
+  { do = "accept", conn = "b", on = "be" },
+  { do = "send", conn = "c", data = "ping\n" },
+  { do = "expect", conn = "b", data = "ping\n" },
+  { do = "send", conn = "b", data = "pong\n" },
+  { do = "expect", conn = "c", data = "pong\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage]]
+id = "connect"
+title = "The client"
+
+[[stage.test]]
+name = "R24, R25: stdin goes out, the reply comes back"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test"], stdin = "ping\n" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key" } },
+  { do = "expect", conn = "s", data = "ping\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "pong\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "pong\n", stderr_contains = ["version=1.3", "alpn=-"] } },
+]
+
+[[stage.test]]
+name = "R24: ALPN is offered and reported"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test", "--alpn", "h2", "--alpn", "http/1.1"], stdin = "" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key", alpn = ["http/1.1"] } },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "cli", check = { stderr_contains = ["alpn=http/1.1"] } },
+]
+
+[[stage.test]]
+name = "R24: without --sni the host is verified"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["127.0.0.1"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem"], stdin = "x\n" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key" } },
+  { do = "expect", conn = "s", data = "x\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "cli", check = {  } },
+]
+
+[[stage.test]]
+name = "R24: output appears while stdin is still open"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key" } },
+  { do = "send", conn = "s", data = "220 ready\n" },
+  { do = "expect_stdout", id = "cli", data = "220 ready\n" },
+  { do = "stdin_send", id = "cli", data = "quit\n" },
+  { do = "expect", conn = "s", data = "quit\n" },
+  { do = "stdin_close", id = "cli" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "cli", check = {  } },
+]
+
+[[stage.test]]
+name = "R25: the server may end first"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key" } },
+  { do = "send", conn = "s", data = "bye\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "bye\n" } },
+]
+
+[[stage.test]]
+name = "R26: an end without close_notify is truncation"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test"], stdin = "ping\n" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key" } },
+  { do = "expect", conn = "s", data = "ping\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "half a rep" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "half a rep", stderr_contains = ["truncated"] } },
+]
+
+[[stage.test]]
+name = "R27: an unknown authority"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "make_ca", id = "other", path = "other.pem" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/other.pem", "--sni", "app.example.test"], stdin = "" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key", fails = "" } },
+  { do = "wait", id = "cli", check = { exit = 4, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R27: a certificate for another name"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "other.example.test"], stdin = "" },
+  { do = "accept", conn = "s", on = "l", tls = { cert = "app.pem", key = "app.key", fails = "" } },
+  { do = "wait", id = "cli", check = { exit = 4, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R27: nothing is listening"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["app.example.test"], cert = "app.pem", key = "app.key" },
+  { do = "spawn", id = "cli", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/ca.pem", "--sni", "app.example.test"], stdin = "" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R27: an unreadable --ca"
+steps = [
+  { do = "run", args = ["connect", "127.0.0.1:{port2}", "--ca", "{dir}/absent.pem"], check = { exit = 2 } },
+]

@@ -1,0 +1,1275 @@
+name = "QUIC file transfer"
+
+[[stage]]
+id = "varint"
+title = "Encode and decode variable-length integers"
+
+[[stage.test]]
+name = "R1: encode writes the shortest form at every boundary"
+steps = [
+  { do = "run", args = ["varint", "encode", "0"], check = { stdout = "00\n" } },
+  { do = "run", args = ["varint", "encode", "37"], check = { stdout = "25\n" } },
+  { do = "run", args = ["varint", "encode", "63"], check = { stdout = "3f\n" } },
+  { do = "run", args = ["varint", "encode", "64"], check = { stdout = "40 40\n" } },
+  { do = "run", args = ["varint", "encode", "15293"], check = { stdout = "7b bd\n" } },
+  { do = "run", args = ["varint", "encode", "16383"], check = { stdout = "7f ff\n" } },
+  { do = "run", args = ["varint", "encode", "16384"], check = { stdout = "80 00 40 00\n" } },
+  { do = "run", args = ["varint", "encode", "494878333"], check = { stdout = "9d 7f 3e 7d\n" } },
+  { do = "run", args = ["varint", "encode", "1073741823"], check = { stdout = "bf ff ff ff\n" } },
+  { do = "run", args = ["varint", "encode", "1073741824"], check = { stdout = "c0 00 00 00 40 00 00 00\n" } },
+  { do = "run", args = ["varint", "encode", "151288809941952652"], check = { stdout = "c2 19 7c 5e ff 14 e8 8c\n" } },
+  { do = "run", args = ["varint", "encode", "4611686018427387903"], check = { stdout = "ff ff ff ff ff ff ff ff\n" } },
+]
+
+[[stage.test]]
+name = "R2: decode reads every form, the longer ones too"
+steps = [
+  { do = "run", args = ["varint", "decode", "00"], check = { stdout = "0\n" } },
+  { do = "run", args = ["varint", "decode", "25"], check = { stdout = "37\n" } },
+  { do = "run", args = ["varint", "decode", "3f"], check = { stdout = "63\n" } },
+  { do = "run", args = ["varint", "decode", "40 40"], check = { stdout = "64\n" } },
+  { do = "run", args = ["varint", "decode", "7b bd"], check = { stdout = "15293\n" } },
+  { do = "run", args = ["varint", "decode", "7f ff"], check = { stdout = "16383\n" } },
+  { do = "run", args = ["varint", "decode", "80 00 40 00"], check = { stdout = "16384\n" } },
+  { do = "run", args = ["varint", "decode", "9d 7f 3e 7d"], check = { stdout = "494878333\n" } },
+  { do = "run", args = ["varint", "decode", "bf ff ff ff"], check = { stdout = "1073741823\n" } },
+  { do = "run", args = ["varint", "decode", "c0 00 00 00 40 00 00 00"], check = { stdout = "1073741824\n" } },
+  { do = "run", args = ["varint", "decode", "c2 19 7c 5e ff 14 e8 8c"], check = { stdout = "151288809941952652\n" } },
+  { do = "run", args = ["varint", "decode", "ff ff ff ff ff ff ff ff"], check = { stdout = "4611686018427387903\n" } },
+  { do = "run", args = ["varint", "decode", "40 25"], check = { stdout = "37\n" } },
+  { do = "run", args = ["varint", "decode", "80000025"], check = { stdout = "37\n" } },
+]
+
+[[stage.test]]
+name = "R1: a value over 2^62-1 is refused"
+steps = [
+  { do = "run", args = ["varint", "encode", "4611686018427387904"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: missing bytes, extra bytes and non-hex input are errors"
+steps = [
+  { do = "run", args = ["varint", "decode", "40"], check = { exit = 1 } },
+  { do = "run", args = ["varint", "decode", "25 00"], check = { exit = 1 } },
+  { do = "run", args = ["varint", "decode", "zz"], check = { exit = 1 } },
+  { do = "run", args = ["varint", "decode", "7"], check = { exit = 1 } },
+  { do = "run", args = ["varint", "decode", "c0 00"], check = { exit = 1 } },
+  { do = "run", args = ["varint", "decode", ""], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "inspect"
+title = "Decode the visible part of a packet header"
+
+[[stage.test]]
+name = "R3: the client Initial of RFC 9001 A.2"
+steps = [
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 08 83 94 c8 f0 3e 51 57 08 00 00 44 9e 7b 9a ec 34" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: initial\nversion: 0x00000001\ndcid: 8394c8f03e515708\nscid: -\ntoken_length: 0\nlength: 1182\n" } },
+]
+
+[[stage.test]]
+name = "R3: the server Initial of A.3 and the Retry of A.4, split over lines"
+steps = [
+  { do = "write_file", path = "p.hex", content = "cf000000010008f067a5502a4262b500\n4075c0d9" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: initial\nversion: 0x00000001\ndcid: -\nscid: f067a5502a4262b5\ntoken_length: 0\nlength: 117\n" } },
+  { do = "write_file", path = "p.hex", content = "ff 00 00 00 01 00 08 f0 67 a5 50 2a 42 62 b5\n74 6f 6b 65 6e\n04 a2 65 ba 2e ff 4d 82 90 58 fb 3f 0f 24 96 ba\n" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: retry\nversion: 0x00000001\ndcid: -\nscid: f067a5502a4262b5\ntoken_length: 5\n" } },
+]
+
+[[stage.test]]
+name = "R3: an Initial that carries a token"
+steps = [
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 01 aa 02 bb cc 03 01 02 03 05" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: initial\nversion: 0x00000001\ndcid: aa\nscid: bbcc\ntoken_length: 3\nlength: 5\n" } },
+]
+
+[[stage.test]]
+name = "R3: 0-RTT and Handshake packets"
+steps = [
+  { do = "write_file", path = "p.hex", content = "e0 00 00 00 01 00 04 aa bb cc dd 40 40" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: handshake\nversion: 0x00000001\ndcid: -\nscid: aabbccdd\nlength: 64\n" } },
+  { do = "write_file", path = "p.hex", content = "d3 00 00 00 01 02 01 02 00 25" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: 0-rtt\nversion: 0x00000001\ndcid: 0102\nscid: -\nlength: 37\n" } },
+]
+
+[[stage.test]]
+name = "R3: Version Negotiation, where the other bits mean nothing"
+steps = [
+  { do = "write_file", path = "p.hex", content = "80 00 00 00 00 04 01 02 03 04 02 0a 0b 00 00 00 01 6b 33 43 cf" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: long\ntype: version-negotiation\ndcid: 01020304\nscid: 0a0b\nversions: 0x00000001, 0x6b3343cf\n" } },
+]
+
+[[stage.test]]
+name = "R3: short headers show the spin bit and what remains"
+steps = [
+  { do = "write_file", path = "p.hex", content = "40 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 " },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: short\nspin: 0\nremaining: 20\n" } },
+  { do = "write_file", path = "p.hex", content = "61 11 22" },
+  { do = "run", args = ["inspect", "p.hex"], check = { stdout = "form: short\nspin: 1\nremaining: 2\n" } },
+]
+
+[[stage.test]]
+name = "R3: truncated packets say so"
+steps = [
+  { do = "write_file", path = "p.hex", content = "" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "c0 00 00" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 08 83 94" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 00 00 00" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 00 00 05 01 02" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "ff 00 00 00 01 00 00 01 02 03" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+  { do = "write_file", path = "p.hex", content = "80 00 00 00 00 00 00 00 00 01" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["truncated"] } },
+]
+
+[[stage.test]]
+name = "R3: bad headers are refused"
+steps = [
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 01 15 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1 } },
+  { do = "write_file", path = "p.hex", content = "80 00 00 00 01 00 00 00 00" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1 } },
+  { do = "write_file", path = "p.hex", content = "00 01 02" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1 } },
+  { do = "write_file", path = "p.hex", content = "c0 00 00 00 02 00 00" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1, stderr_contains = ["unsupported version"] } },
+  { do = "write_file", path = "p.hex", content = "c0 zz" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1 } },
+  { do = "write_file", path = "p.hex", content = "c" },
+  { do = "run", args = ["inspect", "p.hex"], check = { exit = 1 } },
+  { do = "run", args = ["inspect", "missing.hex"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "cert"
+title = "Make a certificate authority and a server certificate"
+
+[[stage.test]]
+name = "R4: cert writes four PEM files"
+steps = [
+  { do = "run", args = ["cert"], check = { stdout = "wrote certs/ca.pem\nwrote certs/ca.key\nwrote certs/server.pem\nwrote certs/server.key\n" } },
+  { do = "expect_file_at", path = "certs/ca.pem", at = [{ offset = 0, hex = "2d 2d 2d 2d 2d 42 45 47 49 4e" }] },
+  { do = "expect_file_at", path = "certs/ca.key", at = [{ offset = 0, hex = "2d 2d 2d 2d 2d 42 45 47 49 4e" }] },
+  { do = "expect_file_at", path = "certs/server.pem", at = [{ offset = 0, hex = "2d 2d 2d 2d 2d 42 45 47 49 4e" }] },
+  { do = "expect_file_at", path = "certs/server.key", at = [{ offset = 0, hex = "2d 2d 2d 2d 2d 42 45 47 49 4e" }] },
+]
+
+[[stage.test]]
+name = "R4: cert does not overwrite without --force"
+steps = [
+  { do = "write_file", path = "pki/server.key", content = "keep me\n" },
+  { do = "run", args = ["cert", "--dir", "pki"], check = { exit = 1 } },
+  { do = "expect_file", path = "pki/server.key", content = "keep me\n" },
+  { do = "expect_dir", path = "pki", entries = ["server.key"] },
+  { do = "run", args = ["cert", "--dir", "pki", "--force"], check = { exit = 0 } },
+]
+
+[[stage]]
+id = "handshake"
+title = "Accept QUIC connections"
+
+[[stage.test]]
+name = "R5 R6: a server with the certificates of cert accepts both default names"
+steps = [
+  { do = "run", args = ["cert"], check = { exit = 0 } },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "a", tls = { ca = "certs/ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_connect", conn = "b", tls = { ca = "certs/ca.pem", name = "127.0.0.1", alpn = ["quiver/1"] } },
+]
+
+[[stage.test]]
+name = "R4: --name chooses the names in the certificate"
+steps = [
+  { do = "run", args = ["cert", "--name", "files.test"], check = { exit = 0 } },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "a", tls = { ca = "certs/ca.pem", name = "files.test", alpn = ["quiver/1"] } },
+  { do = "quic_connect", conn = "b", tls = { ca = "certs/ca.pem", name = "localhost", alpn = ["quiver/1"], fails = "certificate" } },
+]
+
+[[stage.test]]
+name = "R5: a client that offers another protocol is refused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "a", tls = { ca = "ca.pem", name = "localhost", alpn = ["h3"], fails = "error 120" } },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+]
+
+[[stage.test]]
+name = "R6: a missing certificate stops the server before it listens"
+steps = [
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "list"
+title = "List the files over a stream"
+
+[[stage.test]]
+name = "R8: an empty folder"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "01", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R8: files sorted by name; hidden files, folders and links left out"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/b.bin", content = "x", repeat = 3000 },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "write_file", path = "shared/.hidden", content = "secret" },
+  { do = "make_dir", path = "shared/sub" },
+  { do = "symlink", path = "shared/link", target = "a.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "01", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 02 05 61 2e 74 78 74 06 05 62 2e 62 69 6e 4b b8" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R9: a request split across writes is one request"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "01" },
+  { do = "pause", ms = 300 },
+  { do = "quic_send", stream = "s", data = "", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R10: an unknown op, a trailing byte and no bytes at all"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "u" },
+  { do = "quic_send", stream = "u", hex = "09", finish = true },
+  { do = "quic_expect", stream = "u", hex = "03" },
+  { do = "quic_expect_fin", stream = "u" },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "01 ff", finish = true },
+  { do = "quic_expect", stream = "t", hex = "03" },
+  { do = "quic_expect_fin", stream = "t" },
+  { do = "quic_open", conn = "c", stream = "e" },
+  { do = "quic_send", stream = "e", data = "", finish = true },
+  { do = "quic_expect", stream = "e", hex = "03" },
+  { do = "quic_expect_fin", stream = "e" },
+  { do = "quic_open", conn = "c", stream = "ok" },
+  { do = "quic_send", stream = "ok", hex = "01", finish = true },
+  { do = "quic_expect", stream = "ok", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "ok" },
+]
+
+[[stage.test]]
+name = "R8: list prints size and name"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/b.bin", content = "x", repeat = 3000 },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "write_file", path = "shared/.hidden", content = "secret" },
+  { do = "make_dir", path = "shared/sub" },
+  { do = "symlink", path = "shared/link", target = "a.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["list", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stdout = "6 a.txt\n3000 b.bin\n" } },
+]
+
+[[stage.test]]
+name = "R20: list sends one request, then closes with code 0"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["list", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "01" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 02 05 61 2e 74 78 74 06 05 62 2e 62 69 6e 4b b8", finish = true },
+  { do = "quic_expect_close", conn = "c", code = 0 },
+  { do = "wait", id = "cli", check = { stdout = "6 a.txt\n3000 b.bin\n" } },
+]
+
+[[stage.test]]
+name = "R7: an untrusted certificate or a wrong name is status 3"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "make_ca", id = "other", path = "other.pem" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["list", "--server", "127.0.0.1:{port}", "--ca", "other.pem"], check = { exit = 3 } },
+  { do = "run", args = ["list", "--name", "nope.test", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 3 } },
+  { do = "run", args = ["list", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+]
+
+[[stage.test]]
+name = "R7: nobody listening is status 3"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "run", args = ["list", "--timeout", "1", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R10: a server status other than OK is status 1"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["list", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "01" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "07", finish = true },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "download"
+title = "Download a file, and resume"
+
+[[stage.test]]
+name = "R9: GET returns size, bytes and digest"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "02 05 61 2e 74 78 74 00", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R9: GET from an offset sends the rest and the whole-file digest"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "02 05 61 2e 74 78 74 04", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "02 05 61 2e 74 78 74 06", finish = true },
+  { do = "quic_expect", stream = "t", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "t" },
+]
+
+[[stage.test]]
+name = "R10: offset past the end, missing file and truncated request"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "a" },
+  { do = "quic_send", stream = "a", hex = "02 05 61 2e 74 78 74 07", finish = true },
+  { do = "quic_expect", stream = "a", hex = "05" },
+  { do = "quic_expect_fin", stream = "a" },
+  { do = "quic_open", conn = "c", stream = "b" },
+  { do = "quic_send", stream = "b", hex = "02 05 6e 6f 70 65 21 00", finish = true },
+  { do = "quic_expect", stream = "b", hex = "01" },
+  { do = "quic_expect_fin", stream = "b" },
+  { do = "quic_open", conn = "c", stream = "c" },
+  { do = "quic_send", stream = "c", hex = "02 05 61 2e", finish = true },
+  { do = "quic_expect", stream = "c", hex = "03" },
+  { do = "quic_expect_fin", stream = "c" },
+  { do = "quic_open", conn = "c", stream = "d" },
+  { do = "quic_send", stream = "d", hex = "02 05 61 2e 74 78 74 00 00", finish = true },
+  { do = "quic_expect", stream = "d", hex = "03" },
+  { do = "quic_expect_fin", stream = "d" },
+]
+
+[[stage.test]]
+name = "R10: names that would leave the folder or hide are refused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "x", content = "outside" },
+  { do = "write_file", path = "shared/.hidden", content = "secret" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s0" },
+  { do = "quic_send", stream = "s0", hex = "02 04 2e 2e 2f 78 00", finish = true },
+  { do = "quic_expect", stream = "s0", hex = "02" },
+  { do = "quic_expect_fin", stream = "s0" },
+  { do = "quic_open", conn = "c", stream = "s1" },
+  { do = "quic_send", stream = "s1", hex = "02 07 2e 68 69 64 64 65 6e 00", finish = true },
+  { do = "quic_expect", stream = "s1", hex = "02" },
+  { do = "quic_expect_fin", stream = "s1" },
+  { do = "quic_open", conn = "c", stream = "s2" },
+  { do = "quic_send", stream = "s2", hex = "02 03 61 2f 62 00", finish = true },
+  { do = "quic_expect", stream = "s2", hex = "02" },
+  { do = "quic_expect_fin", stream = "s2" },
+  { do = "quic_open", conn = "c", stream = "s3" },
+  { do = "quic_send", stream = "s3", hex = "02 04 61 5c 5c 62 00", finish = true },
+  { do = "quic_expect", stream = "s3", hex = "02" },
+  { do = "quic_expect_fin", stream = "s3" },
+  { do = "quic_open", conn = "c", stream = "s4" },
+  { do = "quic_send", stream = "s4", hex = "02 02 2e 2e 00", finish = true },
+  { do = "quic_expect", stream = "s4", hex = "02" },
+  { do = "quic_expect_fin", stream = "s4" },
+  { do = "quic_open", conn = "c", stream = "s5" },
+  { do = "quic_send", stream = "s5", hex = "02 02 61 01 00", finish = true },
+  { do = "quic_expect", stream = "s5", hex = "02" },
+  { do = "quic_expect_fin", stream = "s5" },
+  { do = "quic_open", conn = "c", stream = "z" },
+  { do = "quic_send", stream = "z", hex = "02 00 00", finish = true },
+  { do = "quic_expect", stream = "z", hex = "02" },
+  { do = "quic_expect_fin", stream = "z" },
+  { do = "quic_open", conn = "c", stream = "l" },
+  { do = "quic_send", stream = "l", hex = "02 41 00 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 00", finish = true },
+  { do = "quic_expect", stream = "l", hex = "02" },
+  { do = "quic_expect_fin", stream = "l" },
+]
+
+[[stage.test]]
+name = "R10: a folder and a symbolic link are not files"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "make_dir", path = "shared/sub" },
+  { do = "write_file", path = "secret", content = "outside" },
+  { do = "symlink", path = "shared/link", target = "../secret" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "a" },
+  { do = "quic_send", stream = "a", hex = "02 03 73 75 62 00", finish = true },
+  { do = "quic_expect", stream = "a", hex = "01" },
+  { do = "quic_expect_fin", stream = "a" },
+  { do = "quic_open", conn = "c", stream = "b" },
+  { do = "quic_send", stream = "b", hex = "02 04 6c 69 6e 6b 00", finish = true },
+  { do = "quic_expect", stream = "b", hex = "01" },
+  { do = "quic_expect_fin", stream = "b" },
+]
+
+[[stage.test]]
+name = "R9 R11: get saves the file and prints its digest"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.bin", content = "0123456789", repeat = 400 },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "make_dir", path = "out" },
+  { do = "run", args = ["get", "a.bin", "-o", "out", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stdout = "ff0e7887e5e14c8969a53e753935184fe6e4be4d309fc9d6f7b929c51483ee34 4000 a.bin\n" } },
+  { do = "expect_file", path = "out/a.bin", content = "0123456789", repeat = 400 },
+  { do = "expect_dir", path = "out", entries = ["a.bin"] },
+]
+
+[[stage.test]]
+name = "R11: a wrong digest leaves no file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "02 05 61 2e 74 78 74 00" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 06 61 6c 70 68 61 0a f2 c8 2d ec dd 71 81 cf 98 94 59 29 a6 25 98 db 7e 6b 47 7e 11 f6 e0 eb 0a e9 70 20 ef f1 51 ad", finish = true },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = ["ca.pem", "server.key", "server.pem"] },
+]
+
+[[stage.test]]
+name = "R11: the file appears only when it is complete"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "02 05 61 2e 74 78 74 00" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 06 61 6c 70" },
+  { do = "pause", ms = 500 },
+  { do = "expect_dir", path = ".", entries = [".a.txt.part", "ca.pem", "server.key", "server.pem"] },
+  { do = "quic_send", stream = "s", hex = "68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "wait", id = "cli" },
+  { do = "expect_file", path = "a.txt", content = "alpha\n" },
+  { do = "expect_dir", path = ".", entries = ["a.txt", "ca.pem", "server.key", "server.pem"] },
+]
+
+[[stage.test]]
+name = "R12: a part file is resumed from its length"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "write_file", path = ".a.txt.part", content = "alph" },
+  { do = "spawn", id = "cli", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "02 05 61 2e 74 78 74 04" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 06 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "wait", id = "cli", check = { stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\n" } },
+  { do = "expect_file", path = "a.txt", content = "alpha\n" },
+]
+
+[[stage.test]]
+name = "R11 R12: a damaged part file fails the digest and is deleted"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = ".a.txt.part", content = "XXXX" },
+  { do = "run", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = ["ca.pem", "server.key", "server.pem", "shared"] },
+  { do = "run", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "expect_file", path = "a.txt", content = "alpha\n" },
+]
+
+[[stage.test]]
+name = "R12: BAD_OFFSET deletes the part file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = ".a.txt.part", content = "far too long" },
+  { do = "run", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = ["ca.pem", "server.key", "server.pem", "shared"] },
+]
+
+[[stage.test]]
+name = "R13: get keeps an existing file unless --force"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = "a.txt", content = "mine\n" },
+  { do = "run", args = ["get", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1 } },
+  { do = "expect_file", path = "a.txt", content = "mine\n" },
+  { do = "run", args = ["get", "a.txt", "--force", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "expect_file", path = "a.txt", content = "alpha\n" },
+]
+
+[[stage.test]]
+name = "R10: a missing file is status 1"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "nope", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = ["ca.pem", "server.key", "server.pem", "shared"] },
+]
+
+[[stage]]
+id = "upload"
+title = "Upload a file"
+
+[[stage.test]]
+name = "R14: PUT stores the file and answers size and digest"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "expect_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "expect_dir", path = "shared", entries = ["a.txt"] },
+]
+
+[[stage.test]]
+name = "R14: PUT replaces an existing file; an empty file is a file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 00 e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24 27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 00 e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24 27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "expect_file", path = "shared/a.txt", content = "" },
+]
+
+[[stage.test]]
+name = "R14: an upload split across writes"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61" },
+  { do = "pause", ms = 200 },
+  { do = "quic_send", stream = "s", hex = "2e 74 78 74 06 61 6c" },
+  { do = "pause", ms = 200 },
+  { do = "quic_send", stream = "s", hex = "70 68 61 0a b6 a9 8d 9c e9 a2 d9 14" },
+  { do = "pause", ms = 200 },
+  { do = "quic_send", stream = "s", hex = "92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "expect_file", path = "shared/a.txt", content = "alpha\n" },
+]
+
+[[stage.test]]
+name = "R14: a wrong digest, a short body and a long one store nothing"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "a" },
+  { do = "quic_send", stream = "a", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a f2 c8 2d ec dd 71 81 cf 98 94 59 29 a6 25 98 db 7e 6b 47 7e 11 f6 e0 eb 0a e9 70 20 ef f1 51 ad", finish = true },
+  { do = "quic_expect", stream = "a", hex = "06" },
+  { do = "quic_expect_fin", stream = "a" },
+  { do = "quic_open", conn = "c", stream = "b" },
+  { do = "quic_send", stream = "b", hex = "03 05 61 2e 74 78 74 06 61 6c 70", finish = true },
+  { do = "quic_expect", stream = "b", hex = "03" },
+  { do = "quic_expect_fin", stream = "b" },
+  { do = "quic_open", conn = "c", stream = "c" },
+  { do = "quic_send", stream = "c", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14", finish = true },
+  { do = "quic_expect", stream = "c", hex = "03" },
+  { do = "quic_expect_fin", stream = "c" },
+  { do = "quic_open", conn = "c", stream = "d" },
+  { do = "quic_send", stream = "d", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60 00", finish = true },
+  { do = "quic_expect", stream = "d", hex = "03" },
+  { do = "quic_expect_fin", stream = "d" },
+  { do = "expect_dir", path = "shared", entries = [] },
+]
+
+[[stage.test]]
+name = "R14: a reset upload leaves nothing behind"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 40 64 61 6c 70 68 61 0a" },
+  { do = "pause", ms = 300 },
+  { do = "quic_reset", stream = "s", code = 0 },
+  { do = "pause", ms = 500 },
+  { do = "expect_dir", path = "shared", entries = [] },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "01", finish = true },
+  { do = "quic_expect", stream = "t", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "t" },
+]
+
+[[stage.test]]
+name = "R10 R14: a bad name is refused before the data"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 04 2e 2e 2f 78 80 10 00 00" },
+  { do = "quic_expect", stream = "s", hex = "02" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_expect_stopped", stream = "s", code = 1 },
+  { do = "expect_dir", path = ".", entries = ["ca.pem", "server.key", "server.pem", "shared"] },
+]
+
+[[stage.test]]
+name = "R15: an upload over the limit is refused before the data"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--max-size", "5"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06" },
+  { do = "quic_expect", stream = "s", hex = "04" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_expect_stopped", stream = "s", code = 1 },
+  { do = "expect_dir", path = "shared", entries = [] },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "03 05 61 2e 74 78 74 05 62 65 74 61 0a f2 c8 2d ec dd 71 81 cf 98 94 59 29 a6 25 98 db 7e 6b 47 7e 11 f6 e0 eb 0a e9 70 20 ef f1 51 ad", finish = true },
+  { do = "quic_expect", stream = "t", hex = "00 05 f2 c8 2d ec dd 71 81 cf 98 94 59 29 a6 25 98 db 7e 6b 47 7e 11 f6 e0 eb 0a e9 70 20 ef f1 51 ad" },
+  { do = "quic_expect_fin", stream = "t" },
+]
+
+[[stage.test]]
+name = "R14: put uploads under the file name"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = "src/data.bin", content = "0123456789", repeat = 400 },
+  { do = "run", args = ["put", "src/data.bin", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stdout = "ff0e7887e5e14c8969a53e753935184fe6e4be4d309fc9d6f7b929c51483ee34 4000 data.bin\n" } },
+  { do = "expect_file", path = "shared/data.bin", content = "0123456789", repeat = 400 },
+  { do = "expect_dir", path = "shared", entries = ["data.bin"] },
+]
+
+[[stage.test]]
+name = "R14: put sends op, name, size, data, digest and FIN"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "write_file", path = "a.txt", content = "alpha\n" },
+  { do = "spawn", id = "cli", args = ["put", "a.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "wait", id = "cli", check = { stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\n" } },
+]
+
+[[stage.test]]
+name = "R16: put reports the status when the server stops it early"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "write_file", path = "a.bin", content = "0123456789", repeat = 1000000 },
+  { do = "spawn", id = "cli", args = ["put", "a.bin", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "03 05 61 2e 62 69 6e 80 98 96 80" },
+  { do = "quic_send", stream = "s", hex = "04", finish = true },
+  { do = "quic_stop", stream = "s", code = 1 },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R15: put of a file over the limit is status 1"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--max-size", "100"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = "a.bin", content = "0123456789", repeat = 100000 },
+  { do = "run", args = ["put", "a.bin", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1 } },
+  { do = "expect_dir", path = "shared", entries = [] },
+]
+
+[[stage]]
+id = "streams"
+title = "Many streams at once"
+
+[[stage.test]]
+name = "R17: a waiting stream does not delay another"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "slow" },
+  { do = "quic_send", stream = "slow", hex = "02 05 61" },
+  { do = "quic_open", conn = "c", stream = "fast" },
+  { do = "quic_send", stream = "fast", hex = "01", finish = true },
+  { do = "quic_expect", stream = "fast", hex = "00 01 05 61 2e 74 78 74 06" },
+  { do = "quic_expect_fin", stream = "fast" },
+  { do = "quic_send", stream = "slow", hex = "2e 74 78 74 00", finish = true },
+  { do = "quic_expect", stream = "slow", hex = "00 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "slow" },
+]
+
+[[stage.test]]
+name = "R17: a slow upload does not delay another connection"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "a", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_connect", conn = "b", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "a", stream = "u" },
+  { do = "quic_send", stream = "u", hex = "03 05 61 2e 74 78 74 06 61" },
+  { do = "quic_open", conn = "b", stream = "l" },
+  { do = "quic_send", stream = "l", hex = "01", finish = true },
+  { do = "quic_expect", stream = "l", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "l" },
+  { do = "quic_send", stream = "u", hex = "6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "u", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "u" },
+]
+
+[[stage.test]]
+name = "R19: no more than --max-streams at once, and no unidirectional ones"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--max-streams", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s1" },
+  { do = "quic_open", conn = "c", stream = "s2" },
+  { do = "quic_open", conn = "c", stream = "s3", blocked = true },
+  { do = "quic_open", conn = "c", stream = "u", uni = true, blocked = true },
+  { do = "quic_send", stream = "s1", hex = "01", finish = true },
+  { do = "quic_expect", stream = "s1", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "s1" },
+  { do = "quic_open", conn = "c", stream = "s4" },
+]
+
+[[stage.test]]
+name = "R18: get opens every stream before the first answer"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["get", "a.txt", "b.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s1" },
+  { do = "quic_accept_stream", conn = "c", stream = "s2" },
+  { do = "quic_expect", stream = "s1", hex = "02 05 61 2e 74 78 74 00" },
+  { do = "quic_expect_fin", stream = "s1" },
+  { do = "quic_expect", stream = "s2", hex = "02 05 62 2e 74 78 74 00" },
+  { do = "quic_expect_fin", stream = "s2" },
+  { do = "quic_send", stream = "s2", hex = "00 05 62 65 74 61 0a f2 c8 2d ec dd 71 81 cf 98 94 59 29 a6 25 98 db 7e 6b 47 7e 11 f6 e0 eb 0a e9 70 20 ef f1 51 ad", finish = true },
+  { do = "pause", ms = 300 },
+  { do = "quic_send", stream = "s1", hex = "00 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "wait", id = "cli", check = { stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\nf2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad 5 b.txt\n" } },
+  { do = "expect_file", path = "a.txt", content = "alpha\n" },
+  { do = "expect_file", path = "b.txt", content = "beta\n" },
+]
+
+[[stage.test]]
+name = "R18: one failed file does not stop the others"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "write_file", path = "shared/b.txt", content = "beta\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "a.txt", "nope", "b.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { exit = 1, stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\nf2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad 5 b.txt\n", stderr_contains = ["nope"] } },
+  { do = "expect_file", path = "b.txt", content = "beta\n" },
+]
+
+[[stage.test]]
+name = "R18: put uploads several files"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = "a.txt", content = "alpha\n" },
+  { do = "write_file", path = "b.txt", content = "beta\n" },
+  { do = "run", args = ["put", "a.txt", "b.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\nf2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad 5 b.txt\n" } },
+  { do = "expect_dir", path = "shared", entries = ["a.txt", "b.txt"] },
+]
+
+[[stage.test]]
+name = "R19: more files than the server allows streams still all arrive"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "write_file", path = "shared/b.txt", content = "beta\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--max-streams", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "a.txt", "b.txt", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stdout = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060 6 a.txt\nf2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad 5 b.txt\n" } },
+]
+
+[[stage]]
+id = "limits"
+title = "Timeouts and connection limits"
+
+[[stage.test]]
+name = "R21: a silent stream is reset and the others live"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "01" },
+  { do = "quic_expect_reset", stream = "s", code = 2 },
+  { do = "quic_expect_stopped", stream = "s", code = 2 },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "01", finish = true },
+  { do = "quic_expect", stream = "t", hex = "00 00" },
+  { do = "quic_expect_fin", stream = "t" },
+]
+
+[[stage.test]]
+name = "R21: an upload that stops half way is dropped"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c" },
+  { do = "quic_expect_reset", stream = "s", code = 2 },
+  { do = "pause", ms = 300 },
+  { do = "expect_dir", path = "shared", entries = [] },
+]
+
+[[stage.test]]
+name = "R21: a slow upload that keeps moving is not cut"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--timeout", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61" },
+  { do = "pause", ms = 1200 },
+  { do = "quic_send", stream = "s", hex = "6c" },
+  { do = "pause", ms = 1200 },
+  { do = "quic_send", stream = "s", hex = "70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R22: connections over the limit are refused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--max-connections", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "a", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_connect", conn = "b", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"], fails = "refused" } },
+  { do = "quic_close", conn = "a" },
+  { do = "pause", ms = 1000 },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+]
+
+[[stage.test]]
+name = "R23: a silent connection is dropped"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_expect_close", conn = "c", reason = "timed out" },
+]
+
+[[stage.test]]
+name = "R21: the client gives up on a silent server"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["list", "--timeout", "1", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "01" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+]
+
+[[stage]]
+id = "migration"
+title = "Survive a change of address"
+
+[[stage.test]]
+name = "R24: a client that moves in the middle of a request is served"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "02 05 61 2e 74 78 74" },
+  { do = "pause", ms = 200 },
+  { do = "quic_rebind", conn = "c" },
+  { do = "quic_send", stream = "s", hex = "00", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "await_stderr", id = "srv", text = "peer moved" },
+  { do = "quic_open", conn = "c", stream = "t" },
+  { do = "quic_send", stream = "t", hex = "01", finish = true },
+  { do = "quic_expect", stream = "t", hex = "00 01 05 61 2e 74 78 74 06" },
+  { do = "quic_expect_fin", stream = "t" },
+]
+
+[[stage.test]]
+name = "R24: an upload continues across a move"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c" },
+  { do = "pause", ms = 200 },
+  { do = "quic_rebind", conn = "c" },
+  { do = "quic_send", stream = "s", hex = "70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "expect_file", path = "shared/a.txt", content = "alpha\n" },
+]
+
+[[stage.test]]
+name = "R26: get moves to a new port in the middle of a download"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost"], cert = "server.pem", key = "server.key" },
+  { do = "quic_listen", id = "l", cert = "server.pem", key = "server.key", alpn = ["quiver/1"] },
+  { do = "spawn", id = "cli", args = ["get", "a.bin", "--migrate-after", "1000", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"] },
+  { do = "quic_accept", conn = "c", on = "l" },
+  { do = "quic_accept_stream", conn = "c", stream = "s" },
+  { do = "quic_expect", stream = "s", hex = "02 05 61 2e 62 69 6e 00" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "00 4f a0" },
+  { do = "quic_send", stream = "s", data = "0123456789", repeat = 200 },
+  { do = "quic_expect_rebound", conn = "c" },
+  { do = "quic_send", stream = "s", data = "0123456789", repeat = 200 },
+  { do = "quic_send", stream = "s", hex = "ff 0e 78 87 e5 e1 4c 89 69 a5 3e 75 39 35 18 4f e6 e4 be 4d 30 9f c9 d6 f7 b9 29 c5 14 83 ee 34", finish = true },
+  { do = "wait", id = "cli", check = { stdout = "ff0e7887e5e14c8969a53e753935184fe6e4be4d309fc9d6f7b929c51483ee34 4000 a.bin\n", stderr_contains = ["migrated"] } },
+  { do = "expect_file", path = "a.bin", content = "0123456789", repeat = 400 },
+]
+
+[[stage.test]]
+name = "R26: without enough data, get does not move"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "a.txt", "--migrate-after", "1000000", "--server", "127.0.0.1:{port}", "--ca", "ca.pem"], check = { stderr_lacks = ["migrated"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Draining shutdown and configuration"
+
+[[stage.test]]
+name = "R25: Ctrl-C lets an open stream finish, then closes with code 3"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--grace", "10"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "quic_connect", conn = "n", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"], fails = "refused" } },
+  { do = "quic_send", stream = "s", hex = "70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+  { do = "quic_expect_close", conn = "c", code = 3 },
+  { do = "wait", id = "srv" },
+  { do = "expect_dir", path = "shared", entries = ["a.txt"] },
+]
+
+[[stage.test]]
+name = "R25: after --grace, what is left is dropped and cleaned up"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--grace", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "srv" },
+  { do = "quic_expect_close", conn = "c", code = 3 },
+  { do = "wait", id = "srv" },
+  { do = "expect_dir", path = "shared", entries = [] },
+]
+
+[[stage.test]]
+name = "R25: an idle server exits at once"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared", "--grace", "60"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R27: settings from the file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "quiver.toml", content = "[server]\ndir = \"shared\"\nlisten = \"127.0.0.1:{port}\"\ncert = \"server.pem\"\nkey = \"server.key\"\nmax_size = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "quiver.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06" },
+  { do = "quic_expect", stream = "s", hex = "04" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R27: the environment beats the file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "quiver.toml", content = "[server]\ndir = \"shared\"\nlisten = \"127.0.0.1:{port}\"\ncert = \"server.pem\"\nkey = \"server.key\"\nmax_size = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { QUIVER_CONFIG = "quiver.toml", QUIVER_MAX_SIZE = "6" } },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06 61 6c 70 68 61 0a b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60", finish = true },
+  { do = "quic_expect", stream = "s", hex = "00 06 b6 a9 8d 9c e9 a2 d9 14 92 88 fa 3d f4 2d 37 7c 3e 42 73 7a fd cd af 71 4e 33 c0 a1 00 b5 10 60" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R27: a flag beats the environment"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "quiver.toml", content = "[server]\ndir = \"shared\"\nlisten = \"127.0.0.1:{port}\"\ncert = \"server.pem\"\nkey = \"server.key\"\nmax_size = 3\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "quiver.toml", "--max-size", "3"], env = { QUIVER_MAX_SIZE = "6" } },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "quic_connect", conn = "c", tls = { ca = "ca.pem", name = "localhost", alpn = ["quiver/1"] } },
+  { do = "quic_open", conn = "c", stream = "s" },
+  { do = "quic_send", stream = "s", hex = "03 05 61 2e 74 78 74 06" },
+  { do = "quic_expect", stream = "s", hex = "04" },
+  { do = "quic_expect_fin", stream = "s" },
+]
+
+[[stage.test]]
+name = "R27: the client reads its own table"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "shared/a.txt", content = "alpha\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key", "--dir", "shared"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "write_file", path = "quiver.toml", content = "[client]\nserver = \"127.0.0.1:{port}\"\nca = \"ca.pem\"\n" },
+  { do = "run", args = ["list", "--config", "quiver.toml"], check = { stdout = "6 a.txt\n" } },
+]
+
+[[stage.test]]
+name = "R27: a bad configuration is status 2"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["localhost", "127.0.0.1"], cert = "server.pem", key = "server.key" },
+  { do = "make_dir", path = "shared" },
+  { do = "write_file", path = "bad.toml", content = "[server]\nmax_streams = 0\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[server]\nmaxsize = 1\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[srv]\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[server]\ndir = 3\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "not toml\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml", "--listen", "127.0.0.1:{port}", "--cert", "server.pem", "--key", "server.key"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--config", "nope.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-streams", "101"], check = { exit = 2 } },
+]

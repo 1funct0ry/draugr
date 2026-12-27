@@ -1,0 +1,1182 @@
+name = "SIP registrar and RTP sender"
+
+[[stage]]
+id = "options"
+title = "Answer OPTIONS over UDP"
+
+[[stage.test]]
+name = "R1 R2: OPTIONS is answered with 200 and Allow"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nAllow: INVITE, ACK, BYE, OPTIONS, REGISTER\r\n", "\r\nContent-Length: 0\r\n"] },
+]
+
+[[stage.test]]
+name = "R3: headers are copied, To gets a tag, rport and received are filled in"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c", from = "{port4}" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP client.invalid:5999;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: options-1\r\nCSeq: 7 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["rport={port4}", "received=127.0.0.1", "branch=z9hG4bKb1", "Via: SIP/2.0/UDP client.invalid:5999;", "\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\n", "\r\nCall-ID: options-1\r\n", "\r\nCSeq: 7 OPTIONS\r\n", "\r\nTo: <sip:127.0.0.1>;tag="] },
+]
+
+[[stage.test]]
+name = "R3: several Via lines come back in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKtop;rport\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKsecond\r\nFrom: <sip:a@127.0.0.1>;tag=1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: v2\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["z9hG4bKtop", "\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKsecond\r\n"] },
+]
+
+[[stage]]
+id = "robust"
+title = "Awkward and wrong requests"
+
+[[stage.test]]
+name = "R4: compact names, odd case and folded lines are understood"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nv: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKc;rport\r\nf: <sip:a@127.0.0.1>;tag=1\r\nT:\r\n <sip:127.0.0.1>\r\nCALL-ID: compact-1\r\ncseq: 1\r\n\tOPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nVia: SIP/2.0/UDP ", "\r\nCall-ID: compact-1\r\n", "\r\nFrom: <sip:a@127.0.0.1>;tag=1\r\n", "\r\nTo: <sip:127.0.0.1>;tag="] },
+]
+
+[[stage.test]]
+name = "R4: bytes past Content-Length are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: extra\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\njunk" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nCall-ID: extra\r\n"] },
+]
+
+[[stage.test]]
+name = "R5: noise, keep-alives, responses and ACK get no reply, and the server lives on"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "hello\r\n" },
+  { do = "udp_send", sock = "c", data = "\r\n\r\n" },
+  { do = "udp_send", sock = "c", hex = "00 ff 13 37 80 81 0d 0a 0d 0a" },
+  { do = "udp_send", sock = "c", data = "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKz;rport\r\nFrom: <sip:alice@127.0.0.1>;tag=1\r\nTo: <sip:alice@127.0.0.1>;tag=2\r\nCall-ID: z\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "c", data = "ACK sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nCall-ID: no-via\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "c", data = "X", repeat = 9000 },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: alive\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["Call-ID: alive"] },
+]
+
+[[stage.test]]
+name = "R5: a missing Call-ID is 400 with the other headers copied"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKm;rport\r\nFrom: <sip:alice@127.0.0.1>;tag=1\r\nTo: <sip:127.0.0.1>\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n", contains = ["z9hG4bKm", "\r\nCSeq: 1 OPTIONS\r\n", "\r\nFrom: <sip:alice@127.0.0.1>;tag=1\r\n"] },
+]
+
+[[stage.test]]
+name = "R5: a short body or a CSeq of another method is 400"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 50\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKb2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 INVITE\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n" },
+]
+
+[[stage.test]]
+name = "R5: wrong version, unknown method and Require"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/3.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKv;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 505 Version Not Supported\r\n" },
+  { do = "udp_send", sock = "c", data = "FROB sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKf;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 FROB\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 501 Not Implemented\r\n" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKq;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nRequire: 100rel\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 420 Bad Extension\r\n", contains = ["\r\nUnsupported: 100rel\r\n"] },
+]
+
+[[stage.test]]
+name = "R5: methods the registrar does not serve"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "MESSAGE sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKm;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 MESSAGE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 405 Method Not Allowed\r\n", contains = ["\r\nAllow: INVITE, ACK, BYE, OPTIONS, REGISTER\r\n"] },
+  { do = "udp_send", sock = "c", data = "BYE sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKy;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 481 Call/Transaction Does Not Exist\r\n" },
+  { do = "udp_send", sock = "c", data = "CANCEL sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKn;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 CANCEL\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 481 Call/Transaction Does Not Exist\r\n" },
+]
+
+[[stage]]
+id = "bindings"
+title = "Remember where users are"
+
+[[stage.test]]
+name = "R6: register, then ask"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=600\r\n"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires="] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-other-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:bob@127.0.0.1>;tag=a1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: other\r\nCSeq: 1 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", lacks = ["Contact:"] },
+]
+
+[[stage.test]]
+name = "R6: the Contact parameter beats the Expires header, and two contacts are listed oldest first"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>;expires=900\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=900\r\n"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7002>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=900\r\nContact: <sip:alice@127.0.0.1:7002>;expires=600\r\n"] },
+]
+
+[[stage.test]]
+name = "R6: one line may hold two contacts, and a display name is fine"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-two-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: two\r\nCSeq: 1 REGISTER\r\nContact: \"Desk, 1st floor\" <sip:alice@127.0.0.1:7000>;expires=100, <sip:alice@127.0.0.1:7002>;expires=200\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=100\r\nContact: <sip:alice@127.0.0.1:7002>;expires=200\r\n"] },
+]
+
+[[stage.test]]
+name = "R6: expires=0 removes one binding"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nContact: <sip:alice@127.0.0.1:7002>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>;expires=0\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7002>;expires="], lacks = ["<sip:alice@127.0.0.1:7000>"] },
+]
+
+[[stage.test]]
+name = "R6: a binding expires"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth", "--min-expires", "0"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 1\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=1\r\n"] },
+  { do = "pause", ms = 1500 },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", lacks = ["Contact:"] },
+]
+
+[[stage.test]]
+name = "R6: another domain is 404"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:example.org SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 404 Not Found\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-d-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@example.org>;tag=a1\r\nTo: <sip:alice@example.org>\r\nCall-ID: d\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 404 Not Found\r\n" },
+]
+
+[[stage]]
+id = "rules"
+title = "Lifetimes, ordering and retransmissions"
+
+[[stage.test]]
+name = "R7: too brief is 423 with Min-Expires and changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth", "--min-expires", "100"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 99\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 423 Interval Too Brief\r\n", contains = ["\r\nMin-Expires: 100\r\n"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", lacks = ["Contact:"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-3;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 3 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 100\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=100\r\n"] },
+]
+
+[[stage.test]]
+name = "R7: long lifetimes are shortened and the default applies"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth", "--max-expires", "500", "--default-expires", "300"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 100000\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=500\r\n"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7002>\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7002>;expires=300\r\n"] },
+]
+
+[[stage.test]]
+name = "R7: a lifetime that is not a number counts as 3600"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>;expires=soon\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=3600\r\n"] },
+]
+
+[[stage.test]]
+name = "R7: Contact * removes everything, but only alone and with Expires 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nContact: <sip:alice@127.0.0.1:7002>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: *\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-3;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 3 REGISTER\r\nContact: *\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-4;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 4 REGISTER\r\nContact: *\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 0\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 400 Bad Request\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-5;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 5 REGISTER\r\nContact: *\r\nExpires: 0\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", lacks = ["Contact:"] },
+]
+
+[[stage.test]]
+name = "R7: an old CSeq under the same Call-ID is refused, a new Call-ID is not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-5;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 5 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-4;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 4 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 900\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 500 Server Internal Error\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKagain;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 5 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 900\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 500 Server Internal Error\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-6;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 6 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires="], lacks = ["expires=900"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reboot-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reboot\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 900\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=900\r\n"] },
+]
+
+[[stage.test]]
+name = "R7: an eleventh binding is 503"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nContact: <sip:alice@127.0.0.1:7001>\r\nContact: <sip:alice@127.0.0.1:7002>\r\nContact: <sip:alice@127.0.0.1:7003>\r\nContact: <sip:alice@127.0.0.1:7004>\r\nContact: <sip:alice@127.0.0.1:7005>\r\nContact: <sip:alice@127.0.0.1:7006>\r\nContact: <sip:alice@127.0.0.1:7007>\r\nContact: <sip:alice@127.0.0.1:7008>\r\nContact: <sip:alice@127.0.0.1:7009>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7999>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 503 Service Unavailable\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a retransmitted REGISTER gets the same answer and is not run twice"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", capture = [{ name = "tag", after = "To: <sip:alice@127.0.0.1>;tag=" }] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["To: <sip:alice@127.0.0.1>;tag={$tag}\r\n", "Contact: <sip:alice@127.0.0.1:7000>;expires="] },
+]
+
+[[stage]]
+id = "auth"
+title = "Ask for a password"
+
+[[stage.test]]
+name = "R9: no credentials gets a challenge"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", contains = ["\r\nWWW-Authenticate: Digest ", "realm=\"127.0.0.1\"", "nonce=\"testnonce\"", "qop=\"auth\"", "algorithm=MD5"], lacks = ["stale"] },
+]
+
+[[stage.test]]
+name = "R9: the right digest registers"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"alice\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"7cb27c9e6f06468414360ef54e68a551\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["\r\nContact: <sip:alice@127.0.0.1:7000>;expires=600\r\n"] },
+]
+
+[[stage.test]]
+name = "R9: a wrong password, an unknown user and another realm get 401 again"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"alice\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"f9b568a9f8a322ebe1bab78f998844c3\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", lacks = ["stale"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"mallory\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"7cb27c9e6f06468414360ef54e68a551\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", lacks = ["stale"] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-3;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 3 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"alice\", realm=\"elsewhere\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"7cb27c9e6f06468414360ef54e68a551\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-4;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 4 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Basic YWxpY2U6d29uZGVybGFuZA==\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-5;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 5 REGISTER\r\nAuthorization: Digest username=\"alice\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"7cb27c9e6f06468414360ef54e68a551\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", lacks = ["Contact:"] },
+]
+
+[[stage.test]]
+name = "R9: a right digest over an unknown nonce is stale"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"alice\", realm=\"127.0.0.1\", nonce=\"oldnonce\", uri=\"sip:127.0.0.1\", response=\"1539d94030e69b7a184254d872f3d138\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", contains = ["stale=true", "nonce=\"testnonce\""] },
+]
+
+[[stage.test]]
+name = "R9: a user may not register another user's address"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-x-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:bob@127.0.0.1>;tag=a1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: x\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"alice\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"7cb27c9e6f06468414360ef54e68a551\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 403 Forbidden\r\n" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-y-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:bob@127.0.0.1>;tag=a1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: y\r\nCSeq: 1 REGISTER\r\nContact: <sip:alice@127.0.0.1:7000>\r\nExpires: 600\r\nAuthorization: Digest username=\"bob\", realm=\"127.0.0.1\", nonce=\"testnonce\", uri=\"sip:127.0.0.1\", response=\"12482863889020f1e879ff7f5a128f7a\", algorithm=MD5, qop=auth, nc=00000001, cnonce=\"0a4f113b\"\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R9: nonces differ from challenge to challenge without --nonce"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", capture = [{ name = "n", after = "nonce=\"", until = "\"" }] },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 2 REGISTER\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 401 Unauthorized\r\n", lacks = ["nonce=\"{$n}\""] },
+]
+
+[[stage.test]]
+name = "R9: a server with authentication and no users does not start"
+steps = [
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "redirect"
+title = "Point callers to the user"
+
+[[stage.test]]
+name = "R10: INVITE is redirected to every binding, and ACK is taken silently"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "REGISTER sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKr-reg-alice-1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:bob@127.0.0.1>;tag=a1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: reg-alice\r\nCSeq: 1 REGISTER\r\nContact: <sip:bob@127.0.0.1:7100>\r\nContact: <sip:bob@127.0.0.1:7102>\r\nExpires: 600\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 302 Moved Temporarily\r\n", contains = ["\r\nContact: <sip:bob@127.0.0.1:7100>\r\nContact: <sip:bob@127.0.0.1:7102>\r\n", "\r\nTo: <sip:bob@127.0.0.1>;tag=", "CSeq: 1 INVITE"] },
+  { do = "udp_send", sock = "c", data = "ACK sip:bob@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag=x\r\nCall-ID: call-1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R10: a user without a binding is 480"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--no-auth"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 480 Temporarily Unavailable\r\n" },
+]
+
+[[stage.test]]
+name = "R10: with users configured, a stranger is 404 and a known user 480"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "sb.toml", "--nonce", "testnonce"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:carol@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:carol@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 404 Not Found\r\n" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-2\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 480 Temporarily Unavailable\r\n" },
+]
+
+[[stage]]
+id = "register"
+title = "Register as a user agent"
+
+[[stage.test]]
+name = "R11 R13: a well-formed REGISTER, and the bindings printed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--expires", "600"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["\r\nTo: <sip:alice@127.0.0.1>\r\n", "\r\nContact: <sip:alice@127.0.0.1:{port2}>\r\n", "\r\nExpires: 600\r\n", "\r\nCSeq: 1 REGISTER\r\n", "\r\nMax-Forwards: 70\r\n", "\r\nContent-Length: 0\r\n", "\r\nFrom: <sip:alice@127.0.0.1>;tag=", "branch=z9hG4bK", ";rport", "Via: SIP/2.0/UDP 127.0.0.1:{port2};"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:alice@127.0.0.1:{port2}>;expires=600\r\nContact: <sip:alice@192.0.2.9>;expires=30\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sip:alice@127.0.0.1:{port2} expires=600\nsip:alice@192.0.2.9 expires=30\n" } },
+]
+
+[[stage.test]]
+name = "R11 R13: --fetch names no contact"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--fetch"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", lacks = ["Contact:", "Expires:"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage.test]]
+name = "R11: --remove-all sends Contact * with Expires 0"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--remove-all"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["\r\nContact: *\r\n", "\r\nExpires: 0\r\n"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage.test]]
+name = "R11 R14: responses for other transactions and provisional ones are not taken as the answer"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 403 Forbidden\r\nVia: SIP/2.0/UDP 127.0.0.1:{port2};branch=z9hG4bKsomeoneelse\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=q\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "s", data = "not sip" },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 100 Trying\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage]]
+id = "retry"
+title = "Passwords, refusals and lost datagrams"
+
+[[stage.test]]
+name = "R12: answers a challenge that has no qop"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"], env = { SWITCHBOARD_PASSWORD = "wonderland" } },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["\r\nCSeq: 2 REGISTER\r\n", "\r\nCall-ID: {$cid}\r\n", "\r\nFrom: {$from}\r\n", "\r\nAuthorization: Digest ", "username=\"alice\"", "realm=\"127.0.0.1\"", "nonce=\"testnonce\"", "uri=\"sip:127.0.0.1\"", "response=\"8f3ed32df9d29f8380ef6ff63370c40f\""], lacks = ["cnonce", "nc=", "branch={$br}"] },
+]
+
+[[stage.test]]
+name = "R12: uses qop=auth when offered, then succeeds"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"], env = { SWITCHBOARD_PASSWORD = "wonderland" } },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5, qop=\"auth\"\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["qop=auth", "nc=00000001", "cnonce=\"", "response=\"", "CSeq: 2 REGISTER"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:alice@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sip:alice@127.0.0.1:{port2} expires=3600\n" } },
+]
+
+[[stage.test]]
+name = "R12: a second 401 ends it with code 3, unless stale"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"], env = { SWITCHBOARD_PASSWORD = "wonderland" } },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5, qop=\"auth\"\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5, qop=\"auth\", stale=true\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["CSeq: 3 REGISTER"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5, qop=\"auth\"\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 3, stdout = "", stderr_contains = ["401"], stderr_lacks = ["wonderland"] } },
+]
+
+[[stage.test]]
+name = "R12: 423 is retried with the Min-Expires given"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--expires", "10"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 423 Interval Too Brief\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nMin-Expires: 120\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["\r\nExpires: 120\r\n", "\r\nCSeq: 2 REGISTER\r\n"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage.test]]
+name = "R12: another refusal is code 3"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 403 Forbidden\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 3, stdout = "", stderr_contains = ["403 Forbidden"] } },
+]
+
+[[stage.test]]
+name = "R12: challenged without a password is code 1"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5, qop=\"auth\"\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: the password may come from the config file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nserver = \"127.0.0.1:{port}\"\npassword = \"wonderland\"\n" },
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--config", "c.toml"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 401 Unauthorized\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nWWW-Authenticate: Digest realm=\"127.0.0.1\", nonce=\"testnonce\", algorithm=MD5\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["response=\"8f3ed32df9d29f8380ef6ff63370c40f\""], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage.test]]
+name = "R14: an unanswered request is retransmitted unchanged"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--t1", "200"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", within_ms = 2000, contains = ["branch={$br}", "CSeq: {$cseq}", "Call-ID: {$cid}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", within_ms = 3000, contains = ["branch={$br}"] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:alice@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "no bindings\n" } },
+]
+
+[[stage.test]]
+name = "R14: silence for 64*T1 is code 4"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--t1", "20"] },
+  { do = "wait", id = "ua", check = { exit = 4, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R9 R12: registers with your own server"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "sb.toml", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}"], env = { SWITCHBOARD_PASSWORD = "wonderland" }, check = { stdout = "sip:alice@127.0.0.1:{port2} expires=3600\n" } },
+  { do = "run", args = ["register", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--fetch"], env = { SWITCHBOARD_PASSWORD = "wrong" }, check = { exit = 3, stderr_contains = ["401"] } },
+]
+
+[[stage]]
+id = "rtp"
+title = "Send audio as RTP"
+
+[[stage.test]]
+name = "R20: silence goes out in 20 ms packets"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--silence", "60"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e8 00 00 1f 40 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e9 00 00 1f e0 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 ea 00 00 20 80 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sent 3 packets, 480 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R20: a file is cut into packets, the last one short"
+steps = [
+  { do = "write_file", path = "a.ul", content = "0123456789", repeat = 40 },
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--file", "a.ul"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e8 00 00 1f 40 00 00 00 2a", data = "0123456789", repeat = 16 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e9 00 00 1f e0 00 00 00 2a", data = "0123456789", repeat = 16 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 ea 00 00 20 80 00 00 00 2a", data = "0123456789", repeat = 8 },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sent 3 packets, 400 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R20: sequence number and timestamp wrap"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "65535", "--timestamp", "4294967200", "--silence", "60"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 ff ff ff ff ff a0 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 00 00 00 00 00 40 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 00 01 00 00 00 e0 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sent 3 packets, 480 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R20: packets are paced by ptime"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--silence", "600", "--ptime", "200"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e8 00 00 1f 40 00 00 00 2a", hex = "ff", repeat = 1600 },
+  { do = "udp_expect_silence", sock = "rtp", ms = 120 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e9 00 00 25 80 00 00 00 2a", hex = "ff", repeat = 1600 },
+  { do = "udp_expect_silence", sock = "rtp", ms = 120 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 ea 00 00 2b c0 00 00 00 2a", hex = "ff", repeat = 1600 },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sent 3 packets, 4800 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R20: a missing file is code 1 and a bad ptime is code 2"
+steps = [
+  { do = "run", args = ["send", "127.0.0.1:{port}", "--file", "nope.ul"], check = { exit = 1 } },
+  { do = "run", args = ["send", "127.0.0.1:{port}", "--silence", "20", "--ptime", "25"], check = { exit = 2 } },
+  { do = "run", args = ["send", "127.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "rtcp"
+title = "Say who you are and when you are done"
+
+[[stage.test]]
+name = "R21: the last compound packet is SR, SDES and BYE"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--silence", "60", "--cname", "t@x"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e8 00 00 1f 40 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e9 00 00 1f e0 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 ea 00 00 20 80 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_recv", sock = "rtcp", save = "r", len = 52, at = [{ offset = 0, hex = "80 c8 00 06 00 00 00 2a" }, { offset = 20, hex = "00 00 00 03 00 00 01 e0" }, { offset = 28, hex = "81 ca 00 03 00 00 00 2a 01 03 74 40 78 00 00 00" }, { offset = 44, hex = "81 cb 00 01 00 00 00 2a" }] },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "sent 3 packets, 480 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R21: a CNAME that ends on a boundary still gets a terminating zero"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--silence", "20", "--cname", "ab"] },
+  { do = "udp_expect", sock = "rtp", head = "80 00 03 e8 00 00 1f 40 00 00 00 2a", hex = "ff", repeat = 160 },
+  { do = "udp_recv", sock = "rtcp", save = "r", len = 52, at = [{ offset = 28, hex = "81 ca 00 03 00 00 00 2a 01 02 61 62 00 00 00 00" }, { offset = 44, hex = "81 cb 00 01" }] },
+  { do = "wait", id = "ua", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R21: a report every 5 seconds while sending"
+steps = [
+  { do = "udp_bind", sock = "rtp", port = "{port}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port2}" },
+  { do = "spawn", id = "ua", args = ["send", "127.0.0.1:{port}", "--ssrc", "42", "--seq", "1000", "--timestamp", "8000", "--silence", "5400", "--ptime", "200", "--cname", "t@x"] },
+  { do = "pause", ms = 2000 },
+  { do = "udp_recv", sock = "rtcp", save = "r", len = 44, at = [{ offset = 0, hex = "80 c8 00 06" }, { offset = 28, hex = "81 ca 00 03" }] },
+  { do = "udp_recv", sock = "rtcp", save = "s", len = 52, within_ms = 3000, at = [{ offset = 44, hex = "81 cb" }] },
+]
+
+[[stage]]
+id = "recv"
+title = "Receive, count and save"
+
+[[stage.test]]
+name = "R22 R23: three packets and a BYE"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--out", "o.ul"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 0a 00 00 03 e8 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 0b 00 00 04 88 00 00 00 2a", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 0c 00 00 05 28 00 00 00 2a", hex = "cc*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 3 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+  { do = "expect_file", path = "o.ul", hex = "aa*160 bb*160 cc*160" },
+]
+
+[[stage.test]]
+name = "R23: a gap is silence, and a late packet goes back to its place"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--out", "o.ul"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 00 00 00 00 00 2a", hex = "11*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 02 00 00 00 a0 00 00 00 2a", hex = "22*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 04 00 00 01 e0 00 00 00 2a", hex = "44*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 03 00 00 01 40 00 00 00 2a", hex = "33*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 06 00 00 03 20 00 00 00 2a", hex = "66*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 5 packets, lost 1, out of order 1, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+  { do = "expect_file", path = "o.ul", hex = "11*160 22*160 33*160 44*160 ff*160 66*160" },
+]
+
+[[stage.test]]
+name = "R23: the sequence number wraps"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 ff fe 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 ff ff 00 00 00 a0 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 00 00 00 01 40 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 01 e0 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 4 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+]
+
+[[stage.test]]
+name = "R23: a duplicate is counted"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--out", "o.ul"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 05 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 05 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 2 packets, lost -1, out of order 1, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+  { do = "expect_file", path = "o.ul", hex = "aa*160" },
+]
+
+[[stage.test]]
+name = "R22: invalid packets, strangers and wild numbers are ignored"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--out", "o.ul"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 64 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", hex = "80 00 00 65 00 00 00 a0 00 00 00" },
+  { do = "udp_send", sock = "m", head = "40 00 00 65 00 00 00 a0 00 00 00 2a", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 08 00 65 00 00 00 a0 00 00 00 2a", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 65 00 00 00 a0 00 00 00 07", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 9c 40 00 00 00 a0 00 00 00 2a", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", hex = "8f 00 00 65 00 00 00 a0 00 00 00 2a" },
+  { do = "udp_send", sock = "m", head = "80 00 00 65 00 00 00 a0 00 00 00 2a", hex = "cc*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 2 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+  { do = "expect_file", path = "o.ul", hex = "aa*160 cc*160" },
+]
+
+[[stage.test]]
+name = "R22: CSRCs, a header extension and padding are stepped over"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--out", "o.ul"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "b2 00 00 01 00 00 00 00 00 00 00 2a", hex = "00*8 be de 00 01 00*4 61 62 63 64 00 00 03" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 1 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+  { do = "expect_file", path = "o.ul", content = "abcd" },
+]
+
+[[stage.test]]
+name = "R23: uneven arrival shows as jitter"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 00 00 00 00 00 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 06 40 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 02 00 00 0c 80 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 03 00 00 12 c0 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 04 00 00 19 00 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 05 00 00 1f 40 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 06 00 00 25 80 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 07 00 00 2b c0 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 08 00 00 32 00 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "m", head = "80 00 00 09 00 00 38 40 00 00 00 2a", hex = "ff*160" },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 10 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 60, max = 95 }] } },
+]
+
+[[stage.test]]
+name = "R22: only a BYE for the followed source ends the stream"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 07 81 cb 00 01 00 00 00 07" },
+  { do = "udp_send", sock = "k", hex = "81 cb 00 09 00 00 00 2a" },
+  { do = "pause", ms = 200 },
+  { do = "udp_send", sock = "m", head = "80 00 00 02 00 00 00 a0 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "k", hex = "80 c9 00 01 00 00 00 2a 81 cb 00 01 00 00 00 2a" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 2 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 40 }] } },
+]
+
+[[stage.test]]
+name = "R22: an idle stream ends"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 02 00 00 00 a0 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 2 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+]
+
+[[stage.test]]
+name = "R19: Ctrl-C prints what arrived"
+steps = [
+  { do = "spawn", id = "ua", args = ["recv", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "ua", text = "listening" },
+  { do = "udp_open", sock = "m" },
+  { do = "udp_open", sock = "k", port = "{port2}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "interrupt", id = "ua" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 1 packets, lost 0, out of order 0, jitter "], stdout_between = [{ prefix = "jitter ", min = 0, max = 15 }] } },
+]
+
+[[stage]]
+id = "call"
+title = "Place a call"
+
+[[stage.test]]
+name = "R15 R16: redirected, answered, audio, goodbye"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "60"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", contains = ["\r\nCSeq: 1 INVITE\r\n", "\r\nTo: <sip:bob@127.0.0.1>\r\n", "\r\nContent-Type: application/sdp\r\n", "\r\nMax-Forwards: 70\r\n", "\r\nFrom: <sip:alice@127.0.0.1>;tag=", "\r\nContact: <sip:alice@127.0.0.1:", "\r\nm=audio ", "RTP/AVP 0\r\n", "a=rtpmap:0 PCMU/8000\r\n", "a=sendonly\r\n", "c=IN IP4 127.0.0.1\r\n"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 302 Moved Temporarily\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=r1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "ACK sip:bob@127.0.0.1 SIP/2.0\r\n", contains = ["branch={$br}", "CSeq: 1 ACK", "To: <sip:bob@127.0.0.1>;tag=r1", "Call-ID: {$cid}"] },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 2 INVITE", "Call-ID: {$cid}", "From: {$from}", "To: <sip:bob@127.0.0.1>\r\n"], lacks = ["branch={$br}"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 180 Ringing\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\n\r\n" },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\nContent-Type: application/sdp\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port3} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=recvonly\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 2 ACK", "To: <sip:bob@127.0.0.1>;tag=b1", "Call-ID: {$cid}"], lacks = ["branch={$br}"] },
+  { do = "udp_recv", sock = "rtp", save = "p0", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_recv", sock = "rtp", save = "p1", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_recv", sock = "rtp", save = "p2", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_recv", sock = "rtcp", save = "r", at = [{ offset = 0, hex = "80 c8" }] },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 3 BYE", "To: <sip:bob@127.0.0.1>;tag=b1", "Call-ID: {$cid}"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContent-Length: 0\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout = "redirected to sip:bob@127.0.0.1:{port2}\nanswered by sip:bob@127.0.0.1:{port2}\nsent 3 packets, 480 bytes\ncall ended\n" } },
+]
+
+[[stage.test]]
+name = "R16: a repeated 200 is acknowledged again"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "400"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\nContent-Type: application/sdp\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port3} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=recvonly\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 1 ACK", "To: <sip:bob@127.0.0.1>;tag=b1"], lacks = ["branch={$br}"] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\nContent-Type: application/sdp\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port3} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=recvonly\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 2 BYE"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContent-Length: 0\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["sent 20 packets, 3200 bytes\n", "call ended\n"] } },
+]
+
+[[stage.test]]
+name = "R15: busy is acknowledged and is code 3"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "60"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 486 Busy Here\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "ACK sip:bob@127.0.0.1 SIP/2.0\r\n", contains = ["branch={$br}", "To: <sip:bob@127.0.0.1>;tag=b1"] },
+  { do = "wait", id = "ua", check = { exit = 3, stdout = "", stderr_contains = ["486 Busy Here"] } },
+]
+
+[[stage.test]]
+name = "R16: a second redirect is not followed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "60"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", contains = ["\r\nCSeq: 1 INVITE\r\n", "\r\nTo: <sip:bob@127.0.0.1>\r\n", "\r\nContent-Type: application/sdp\r\n", "\r\nMax-Forwards: 70\r\n", "\r\nFrom: <sip:alice@127.0.0.1>;tag=", "\r\nContact: <sip:alice@127.0.0.1:", "\r\nm=audio ", "RTP/AVP 0\r\n", "a=rtpmap:0 PCMU/8000\r\n", "a=sendonly\r\n", "c=IN IP4 127.0.0.1\r\n"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 302 Moved Temporarily\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=r1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\n\r\n" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "ACK sip:bob@127.0.0.1 SIP/2.0\r\n", contains = ["branch={$br}", "CSeq: 1 ACK", "To: <sip:bob@127.0.0.1>;tag=r1", "Call-ID: {$cid}"] },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 302 Moved Temporarily\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=r2\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\n\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["branch={$br}"] },
+  { do = "wait", id = "ua", check = { exit = 3, stdout = "redirected to sip:bob@127.0.0.1:{port2}\n", stderr_contains = ["302"] } },
+]
+
+[[stage.test]]
+name = "R16: a BYE from the other side stops the audio"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "20000"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\nContent-Type: application/sdp\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port3} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=recvonly\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 1 ACK", "To: <sip:bob@127.0.0.1>;tag=b1"], lacks = ["branch={$br}"] },
+  { do = "udp_recv", sock = "rtp", save = "p0", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_recv", sock = "rtp", save = "p1", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_send", sock = "u", data = "BYE sip:alice@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:{port2};branch=z9hG4bKpeerbye;rport\r\nMax-Forwards: 70\r\nFrom: <sip:bob@127.0.0.1>;tag=b1\r\nTo: {$from}\r\nCall-ID: {$cid}\r\nCSeq: 1 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["CSeq: 1 BYE", "z9hG4bKpeerbye"] },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["answered by ", "call ended\n"] } },
+]
+
+[[stage.test]]
+name = "R19: Ctrl-C hangs up"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "20000"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>\r\nContent-Type: application/sdp\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {port3} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=recvonly\r\n" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", contains = ["CSeq: 1 ACK", "To: <sip:bob@127.0.0.1>;tag=b1"], lacks = ["branch={$br}"] },
+  { do = "udp_recv", sock = "rtp", save = "p0", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "udp_recv", sock = "rtp", save = "p1", len = 172, at = [{ offset = 0, hex = "80 00" }, { offset = 12, hex = "ff ff" }] },
+  { do = "interrupt", id = "ua" },
+  { do = "udp_recv", sock = "u", save = "m", prefix = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "u", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContent-Length: 0\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["call ended\n"] } },
+]
+
+[[stage.test]]
+name = "R14: an unanswered INVITE is retransmitted and then given up"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "20", "--t1", "50"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", within_ms = 1500, contains = ["branch={$br}", "CSeq: 1 INVITE"] },
+  { do = "wait", id = "ua", check = { exit = 4, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R14: ringing stops retransmission, and --ring-timeout ends the wait"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "u", port = "{port2}" },
+  { do = "udp_bind", sock = "rtp", port = "{port3}" },
+  { do = "udp_bind", sock = "rtcp", port = "{port4}" },
+  { do = "spawn", id = "ua", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--silence", "20", "--ring-timeout", "2", "--t1", "200"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "INVITE sip:bob@127.0.0.1 SIP/2.0\r\n", capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 180 Ringing\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=b1\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "udp_expect_silence", sock = "s", ms = 900 },
+  { do = "wait", id = "ua", check = { exit = 4, stdout = "" } },
+]
+
+[[stage]]
+id = "answer"
+title = "Answer the phone"
+
+[[stage.test]]
+name = "R17 R18: register, ring, answer, record, hang up"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}", "--once", "--out", "in.ul"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 180 Ringing\r\n", capture = [{ name = "tt", after = "To: <sip:bob@127.0.0.1>;tag=" }], contains = ["CSeq: 1 INVITE"] },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["To: <sip:bob@127.0.0.1>;tag={$tt}", "CSeq: 1 INVITE", "Content-Type: application/sdp", "Contact: <sip:bob@127.0.0.1:{port2}>", "m=audio {port3} RTP/AVP 0\r\n", "a=recvonly\r\n", "c=IN IP4 127.0.0.1\r\n"] },
+  { do = "udp_send", sock = "c", data = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKk1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_open", sock = "m", port = "{port3}" },
+  { do = "udp_send", sock = "m", head = "80 00 00 01 00 00 00 00 00 00 00 2a", hex = "aa*160" },
+  { do = "pause", ms = 20 },
+  { do = "udp_send", sock = "m", head = "80 00 00 02 00 00 00 a0 00 00 00 2a", hex = "bb*160" },
+  { do = "pause", ms = 20 },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "c", data = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKy1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-1\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["CSeq: 2 BYE"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Expires: 0", "Contact: "], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["registered\n", "received 2 packets, lost 0, out of order 0, jitter "] } },
+  { do = "expect_file", path = "in.ul", hex = "aa*160 bb*160" },
+]
+
+[[stage.test]]
+name = "R17: the 200 is repeated until the ACK"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}", "--t1", "200"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 180 Ringing\r\n", capture = [{ name = "tt", after = "To: <sip:bob@127.0.0.1>;tag=" }], contains = ["CSeq: 1 INVITE"] },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["To: <sip:bob@127.0.0.1>;tag={$tt}", "CSeq: 1 INVITE", "Content-Type: application/sdp", "Contact: <sip:bob@127.0.0.1:{port2}>", "m=audio {port3} RTP/AVP 0\r\n", "a=recvonly\r\n", "c=IN IP4 127.0.0.1\r\n"] },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", within_ms = 1500, contains = ["CSeq: 1 INVITE", "tag={$tt}"] },
+  { do = "udp_send", sock = "c", data = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKk1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_expect_silence", sock = "c", ms = 900 },
+]
+
+[[stage.test]]
+name = "R17: without an ACK the call is dropped, and the next one is taken"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}", "--t1", "20"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "pause", ms = 2000 },
+  { do = "udp_open", sock = "d", port = "{port2}" },
+  { do = "udp_send", sock = "d", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi9;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-9\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "d", save = "m", prefix = "SIP/2.0 180 Ringing\r\n", contains = ["Call-ID: call-9"] },
+]
+
+[[stage.test]]
+name = "R17: busy, unacceptable, unmatched and other requests"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi8;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-8\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 8\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 488 Not Acceptable Here\r\n" },
+  { do = "udp_send", sock = "c", data = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKi8;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag=z\r\nCall-ID: call-8\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-1\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 180 Ringing\r\n", capture = [{ name = "tt", after = "To: <sip:bob@127.0.0.1>;tag=" }], contains = ["CSeq: 1 INVITE"] },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["To: <sip:bob@127.0.0.1>;tag={$tt}", "CSeq: 1 INVITE", "Content-Type: application/sdp", "Contact: <sip:bob@127.0.0.1:{port2}>", "m=audio {port3} RTP/AVP 0\r\n", "a=recvonly\r\n", "c=IN IP4 127.0.0.1\r\n"] },
+  { do = "udp_send", sock = "c", data = "ACK sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKk1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-1\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-2\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 486 Busy Here\r\n" },
+  { do = "udp_send", sock = "c", data = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKy7;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag=wrong\r\nCall-ID: call-1\r\nCSeq: 5 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 481 Call/Transaction Does Not Exist\r\n" },
+  { do = "udp_send", sock = "c", data = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKy8;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-2\r\nCSeq: 5 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 481 Call/Transaction Does Not Exist\r\n" },
+  { do = "udp_send", sock = "c", data = "OPTIONS sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKo1;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n", contains = ["Allow: "] },
+  { do = "udp_send", sock = "c", data = "MESSAGE sip:127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKo2;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=a1\r\nTo: <sip:127.0.0.1>\r\nCall-ID: c1\r\nCSeq: 1 MESSAGE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 501 Not Implemented\r\n" },
+  { do = "udp_send", sock = "c", data = "BYE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7000;branch=z9hG4bKy9;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>;tag={$tt}\r\nCall-ID: call-1\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 200 OK\r\n" },
+  { do = "expect_stdout", id = "ua", data = "received 0 packets, lost 0, out of order 0, jitter 0.0 ms\n" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi3;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-3\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 118\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 180 Ringing\r\n" },
+]
+
+[[stage.test]]
+name = "R4: an offer ends where Content-Length says"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", data = "INVITE sip:bob@127.0.0.1:{port2} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:7200;branch=z9hG4bKi7;rport\r\nMax-Forwards: 70\r\nFrom: <sip:alice@127.0.0.1>;tag=c1\r\nTo: <sip:bob@127.0.0.1>\r\nCall-ID: call-7\r\nCSeq: 1 INVITE\r\nContact: <sip:alice@127.0.0.1:7200>\r\nContent-Type: application/sdp\r\nContent-Length: 63\r\n\r\nv=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=t\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\n" },
+  { do = "udp_recv", sock = "c", save = "m", prefix = "SIP/2.0 488 Not Acceptable Here\r\n" },
+]
+
+[[stage.test]]
+name = "R17: the registration is refreshed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=2\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["CSeq: 2 REGISTER", "Call-ID: {$cid}"], within_ms = 1900 },
+]
+
+[[stage.test]]
+name = "R19: Ctrl-C removes the binding"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}"] },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Contact: <sip:bob@127.0.0.1:{port2}>", "To: <sip:bob@127.0.0.1>"], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\nContact: <sip:bob@127.0.0.1:{port2}>;expires=3600\r\n\r\n" },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "interrupt", id = "ua" },
+  { do = "udp_recv", sock = "s", save = "m", prefix = "REGISTER sip:127.0.0.1 SIP/2.0\r\n", contains = ["Expires: 0", "Contact: "], capture = [{ name = "via", after = "Via: " }, { name = "from", after = "From: " }, { name = "cid", after = "Call-ID: " }, { name = "br", after = "branch=", until = ";" }, { name = "cseq", after = "CSeq: " }] },
+  { do = "udp_send", sock = "s", data = "SIP/2.0 200 OK\r\nVia: {$via}\r\nFrom: {$from}\r\nTo: <sip:bob@127.0.0.1>;tag=srv\r\nCall-ID: {$cid}\r\nCSeq: {$cseq}\r\n\r\n" },
+  { do = "wait", id = "ua", check = { exit = 0 } },
+]
+
+[[stage]]
+id = "call-home"
+title = "The whole phone system"
+
+[[stage.test]]
+name = "R15 R18: register, redirect, answer and carry a file intact"
+steps = [
+  { do = "write_file", path = "sb.toml", content = "[server]\nlisten = \"127.0.0.1:1\"\nrealm = \"127.0.0.1\"\n\n[users]\nalice = \"wonderland\"\nbob = \"builder\"\n" },
+  { do = "write_file", path = "a.ul", content = "0123456789", repeat = 100 },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "sb.toml", "--listen", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "spawn", id = "ua", args = ["answer", "sip:bob@127.0.0.1", "--server", "127.0.0.1:{port}", "--listen", "127.0.0.1:{port2}", "--rtp-port", "{port3}", "--out", "in.ul", "--once"], env = { SWITCHBOARD_PASSWORD = "builder" } },
+  { do = "expect_stdout", id = "ua", data = "registered\n" },
+  { do = "run", args = ["call", "sip:bob@127.0.0.1", "--from", "sip:alice@127.0.0.1", "--server", "127.0.0.1:{port}", "--file", "a.ul"], check = { stdout = "redirected to sip:bob@127.0.0.1:{port2}\nanswered by sip:bob@127.0.0.1:{port2}\nsent 7 packets, 1000 bytes\ncall ended\n" } },
+  { do = "wait", id = "ua", check = { exit = 0, stdout_contains = ["received 7 packets, lost 0, out of order 0, "] } },
+  { do = "expect_file", path = "in.ul", content = "0123456789", repeat = 100 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]

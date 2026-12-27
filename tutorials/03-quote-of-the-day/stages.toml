@@ -1,0 +1,586 @@
+name = "Quote of the day"
+
+[[stage]]
+id = "client"
+title = "Fetch and print a quote"
+
+[[stage.test]]
+name = "R23: --help lists the get command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["get"] } },
+]
+
+[[stage.test]]
+name = "R23: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["qotd"] } },
+]
+
+[[stage.test]]
+name = "R21: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1, R2: CRLF lines are printed with plain newlines"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "Hello\r\nworld\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Hello\nworld\n" } },
+]
+
+[[stage.test]]
+name = "R3: a reply sent in pieces is printed whole"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "Read the er" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "ror message twice.\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Read the error message twice.\n" } },
+]
+
+[[stage.test]]
+name = "R2: a missing final newline is added"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "no newline" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "no newline\n" } },
+]
+
+[[stage.test]]
+name = "R2: control and non-ASCII bytes become question marks"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "1b 5b 32 4a 41 09 00 ff 7e 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?[2JA???~\n" } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Fail cleanly"
+
+[[stage.test]]
+name = "R4: nothing listening is reported with the address"
+steps = [
+  { do = "run", args = ["get", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R5: closing without a quote is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["no quote"] } },
+]
+
+[[stage.test]]
+name = "R6: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R6: the timeout covers the whole reply, not each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "a" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "b" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "c" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R7: a reply of exactly 4096 bytes is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "exchange", conn = "s", send = "abcdefghijklmno\n", expect = "", repeat = 256 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "abcdefghijklmno\n", stdout_repeat = 256 } },
+]
+
+[[stage.test]]
+name = "R7: a longer reply is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "exchange", conn = "s", send = "abcdefghijklmno\n", expect = "", repeat = 256 },
+  { do = "send", conn = "s", data = "x" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R21: a port of 0 is a usage error"
+steps = [
+  { do = "run", args = ["get", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: a timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["get", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "quotes"
+title = "Load the quote file"
+
+[[stage.test]]
+name = "R8: quotes are counted"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { stdout = "quotes: 2\n" } },
+]
+
+[[stage.test]]
+name = "R8: CRLF, empty blocks and padding lines are handled"
+steps = [
+  { do = "write_file", path = "q.txt", content = "%\r\n\r\nA\r\n\r\n%\r\n%\r\n\r\n%\r\nB\r\nstill B\r\n%\r\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { stdout = "quotes: 2\n" } },
+]
+
+[[stage.test]]
+name = "R8: only a % alone on its line separates quotes"
+steps = [
+  { do = "write_file", path = "q.txt", content = "100% sure\n %\n%%\n%\nlast, with no newline" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { stdout = "quotes: 2\n" } },
+]
+
+[[stage.test]]
+name = "R9: a missing file is reported by name"
+steps = [
+  { do = "run", args = ["check", "--quotes", "nope.txt"], check = { exit = 2, stderr_contains = ["nope.txt"] } },
+]
+
+[[stage.test]]
+name = "R21: check needs a quote file"
+steps = [
+  { do = "run", args = ["check"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R10: a tab is reported with its line number"
+steps = [
+  { do = "write_file", path = "q.txt", content = "fine\n\tindented\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { exit = 2, stdout = "", stderr_contains = ["line 2"] } },
+]
+
+[[stage.test]]
+name = "R10: non-ASCII text is reported with its line number"
+steps = [
+  { do = "write_file", path = "q.txt", content = "one\n%\ncaf\u00e9\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { exit = 2, stdout = "", stderr_contains = ["line 3"] } },
+]
+
+[[stage.test]]
+name = "R12: a file of separators has no quotes"
+steps = [
+  { do = "write_file", path = "q.txt", content = "%\n\n%\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { exit = 2, stdout = "", stderr_contains = ["no quotes"] } },
+]
+
+[[stage.test]]
+name = "R11: a quote of 511 wire bytes is accepted"
+steps = [
+  { do = "write_file", path = "q.txt", content = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { stdout = "quotes: 1\n" } },
+]
+
+[[stage.test]]
+name = "R11: a quote of 512 wire bytes is refused"
+steps = [
+  { do = "write_file", path = "q.txt", content = "ok\n%\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { exit = 2, stdout = "", stderr_contains = ["quote 2"] } },
+]
+
+[[stage.test]]
+name = "R11: every line costs two extra bytes"
+steps = [
+  { do = "write_file", path = "q.txt", content = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" },
+  { do = "run", args = ["check", "--quotes", "q.txt"], check = { exit = 2, stdout = "", stderr_contains = ["quote 1"] } },
+]
+
+[[stage]]
+id = "serve"
+title = "Serve quotes in order"
+
+[[stage.test]]
+name = "R15: each connection gets the next quote, then EOF"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "First.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8, R15: leading spaces and inner blank lines are sent unchanged"
+steps = [
+  { do = "write_file", path = "q.txt", content = "\n  indented\n\n -- someone\n\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "  indented\r\n\r\n -- someone\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R13: a bad quote file stops the server"
+steps = [
+  { do = "write_file", path = "q.txt", content = "%\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--quotes", "q.txt"], check = { exit = 2, stderr_contains = ["no quotes"] } },
+]
+
+[[stage.test]]
+name = "R4: a port already in use is reported"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}", "--quotes", "q.txt"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "discard"
+title = "Discard what the client sends"
+
+[[stage.test]]
+name = "R16: a client that speaks first still gets the quote"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET /quote HTTP/1.1\r\n\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R16: data sent after the quote is accepted"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "send", conn = "a", data = "thanks\r\n" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "bye\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R16: a client that half-closes first still gets the quote"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: a client that never closes is dropped after --linger"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage]]
+id = "threads"
+title = "Serve clients at the same time"
+
+[[stage.test]]
+name = "R18: idle clients do not delay the others"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "30"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "First.\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "limits"
+title = "Bound the work"
+
+[[stage.test]]
+name = "R19: a connection over the limit gets nothing and uses no quote"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "30", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "d" },
+  { do = "expect", conn = "d", data = "First.\r\n" },
+  { do = "expect_eof", conn = "d" },
+]
+
+[[stage.test]]
+name = "R17: --linger limits the whole drain, not each read"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "1", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 600 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "Second line one.\r\nSecond line two.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R21: a limit of 0 connections is a usage error"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--max-connections", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: a linger of 0 is a usage error"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R21: the file supplies settings"
+steps = [
+  { do = "write_file", path = "one.txt", content = "one\n" },
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "three.txt", content = "a\n%\nb\n%\nc\n" },
+  { do = "write_file", path = "qotd.toml", content = "[server]\nquotes = \"two.txt\"\nport = {port}\n" },
+  { do = "run", args = ["check", "--config", "qotd.toml"], check = { stdout = "quotes: 2\n" } },
+]
+
+[[stage.test]]
+name = "R21: QOTD_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "one.txt", content = "one\n" },
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "three.txt", content = "a\n%\nb\n%\nc\n" },
+  { do = "write_file", path = "qotd.toml", content = "[server]\nquotes = \"two.txt\"\nport = {port}\n" },
+  { do = "run", args = ["check"], env = { QOTD_CONFIG = "qotd.toml" }, check = { stdout = "quotes: 2\n" } },
+]
+
+[[stage.test]]
+name = "R21: the environment beats the file"
+steps = [
+  { do = "write_file", path = "one.txt", content = "one\n" },
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "three.txt", content = "a\n%\nb\n%\nc\n" },
+  { do = "write_file", path = "qotd.toml", content = "[server]\nquotes = \"two.txt\"\nport = {port}\n" },
+  { do = "run", args = ["check", "--config", "qotd.toml"], env = { QOTD_QUOTES = "three.txt" }, check = { stdout = "quotes: 3\n" } },
+]
+
+[[stage.test]]
+name = "R21: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "one.txt", content = "one\n" },
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "three.txt", content = "a\n%\nb\n%\nc\n" },
+  { do = "write_file", path = "qotd.toml", content = "[server]\nquotes = \"two.txt\"\nport = {port}\n" },
+  { do = "run", args = ["check", "--config", "qotd.toml", "--quotes", "one.txt"], env = { QOTD_QUOTES = "three.txt" }, check = { stdout = "quotes: 1\n" } },
+]
+
+[[stage.test]]
+name = "R21: serve takes its port and quotes from the file"
+steps = [
+  { do = "write_file", path = "one.txt", content = "one\n" },
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "three.txt", content = "a\n%\nb\n%\nc\n" },
+  { do = "write_file", path = "qotd.toml", content = "[server]\nquotes = \"two.txt\"\nport = {port}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "qotd.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: get takes its port from the [client] table"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "hi\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R21: get reads QOTD_PORT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get"], env = { QOTD_PORT = "{port}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "hi\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R21: an invalid environment value is a usage error"
+steps = [
+  { do = "run", args = ["get"], env = { QOTD_PORT = "seventeen" }, check = { exit = 2, stderr_contains = ["seventeen"] } },
+]
+
+[[stage.test]]
+name = "R21: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "bad.toml", content = "[server]\ncolour = \"red\"\n" },
+  { do = "run", args = ["check", "--config", "bad.toml", "--quotes", "two.txt"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R21: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "bad.toml", content = "[sevrer]\nport = 1\n" },
+  { do = "run", args = ["check", "--config", "bad.toml", "--quotes", "two.txt"], check = { exit = 2, stderr_contains = ["sevrer"] } },
+]
+
+[[stage.test]]
+name = "R21: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "bad.toml", content = "[server]\nlinger = 0\n" },
+  { do = "run", args = ["check", "--config", "bad.toml", "--quotes", "two.txt"], check = { exit = 2, stderr_contains = ["linger"] } },
+]
+
+[[stage.test]]
+name = "R21: a value of the wrong type is refused"
+steps = [
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "write_file", path = "bad.toml", content = "[server]\nport = \"high\"\n" },
+  { do = "run", args = ["check", "--config", "bad.toml", "--quotes", "two.txt"], check = { exit = 2, stderr_contains = ["port"] } },
+]
+
+[[stage.test]]
+name = "R21: a named file that is missing is an error"
+steps = [
+  { do = "write_file", path = "two.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "run", args = ["check", "--config", "nope.toml", "--quotes", "two.txt"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R14, R22: Ctrl-C exits 0 with nothing on stdout"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "", stderr_contains = ["listening on 127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R22: an idle client does not keep the server running"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = {  } },
+]
+
+[[stage.test]]
+name = "R22: a client that already closed is not waited for"
+steps = [
+  { do = "write_file", path = "q.txt", content = "First.\n%\nSecond line one.\nSecond line two.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--quotes", "q.txt", "--linger", "30"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "First.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = {  } },
+]
+
+[[stage.test]]
+name = "R14, R21, R22: serve accepts port 0 and stops while idle"
+steps = [
+  { do = "write_file", path = "q.txt", content = "one\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "0", "--quotes", "q.txt"] },
+  { do = "pause", ms = 1000 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_contains = ["listening on 127.0.0.1:"] } },
+]

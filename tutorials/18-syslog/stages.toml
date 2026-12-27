@@ -1,0 +1,746 @@
+# Stages for tutorial 18. Each test starts in an empty directory.
+name = "Syslog sender and collector"
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "send"
+title = "Send one message in a datagram"
+
+[[stage.test]]
+name = "R1: --help lists both commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["send", "collect"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["syslogr"] } },
+]
+
+[[stage.test]]
+name = "R2: one datagram, one message, with a mark before the text"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "web1", "--app-name", "shop", "--procid", "7", "--timestamp", "2026-12-26T09:00:00Z", "hello world"], check = { stdout = "" } },
+  { do = "udp_expect", sock = "c", data = "<13>1 2026-12-26T09:00:00Z web1 shop 7 - - \uFEFFhello world" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R2: text beyond ASCII, a msgid, and a nil timestamp"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "-", "--app-name", "-", "--procid", "-", "--msgid", "ID47", "--timestamp", "-", "café"] },
+  { do = "udp_expect", sock = "c", data = "<13>1 - - - - ID47 - \uFEFFcafé" },
+]
+
+[[stage.test]]
+name = "R2: an empty message has no msg part"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", ""] },
+  { do = "udp_expect", sock = "c", data = "<13>1 - h a 1 - -" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "header"
+title = "Fill in and check the header"
+
+[[stage.test]]
+name = "R3: facility and severity make the priority"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--facility", "local4", "--severity", "notice", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<165>1 - h a 1 - - \uFEFFx" },
+  { do = "run", args = ["send", "--port", "{port}", "--facility", "kern", "--severity", "emerg", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<0>1 - h a 1 - - \uFEFFx" },
+  { do = "run", args = ["send", "--port", "{port}", "--facility", "local7", "--severity", "debug", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<191>1 - h a 1 - - \uFEFFx" },
+  { do = "run", args = ["send", "--port", "{port}", "--facility", "clock", "--severity", "warning", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<124>1 - h a 1 - - \uFEFFx" },
+]
+
+[[stage.test]]
+name = "R4: the current time in UTC with six digits after the point"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "x"] },
+  # "<13>1 " then YYYY-MM-DDTHH:MM:SS.ffffffZ then " h a 1 - - ", the mark and "x"
+  { do = "udp_recv", sock = "c", save = "m", len = 48, at = [
+    { offset = 0, hex = "3c 31 33 3e 31 20 32 30" },
+    { offset = 10, hex = "2d" },
+    { offset = 13, hex = "2d" },
+    { offset = 16, hex = "54" },
+    { offset = 19, hex = "3a" },
+    { offset = 22, hex = "3a" },
+    { offset = 25, hex = "2e" },
+    { offset = 32, hex = "5a 20 68 20 61 20 31 20 2d 20 2d 20 ef bb bf 78" },
+  ] },
+]
+
+[[stage.test]]
+name = "R4: the app name is syslogr when none is given"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<13>1 - h syslogr 1 - - \uFEFFx" },
+]
+
+[[stage.test]]
+name = "R5: bad names are usage errors and send nothing"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--facility", "local8", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--severity", "error", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "two words", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--app-name", "", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--app-name", "café", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--msgid", "123456789012345678901234567890123", "x"], check = { exit = 2 } },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R5: timestamps are checked, and a good one is sent as given"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--timestamp", "2026-02-29T09:00:00Z", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--timestamp", "2026-12-26t09:00:00Z", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--timestamp", "2026-12-26T09:00:00.1234567Z", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--timestamp", "2026-12-26T23:59:60Z", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--timestamp", "2026-12-26T09:00:00", "x"], check = { exit = 2 } },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "2028-02-29T23:59:59.5-07:00", "x"] },
+  { do = "udp_expect", sock = "c", data = "<13>1 2028-02-29T23:59:59.5-07:00 h a 1 - - \uFEFFx" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "structured"
+title = "Add structured data"
+
+[[stage.test]]
+name = "R6: elements keep the order given, and a repeated ID adds to one"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "--sd", "order@32473 id=1017", "--sd", "flag@32473", "--sd", "order@32473 total=9.50", "--sd", "order@32473 id=1018", "paid"] },
+  { do = "udp_expect", sock = "c", data = "<13>1 - h a 1 - [order@32473 id=\"1017\" total=\"9.50\" id=\"1018\"][flag@32473] \uFEFFpaid" },
+]
+
+[[stage.test]]
+name = "R6: quotes, backslashes and brackets in values are escaped"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "--sd", 'x@1 v=a "b" [c] \d = e', "--sd", "x@1 empty=", ""] },
+  { do = "udp_expect", sock = "c", data = '<13>1 - h a 1 - [x@1 v="a \"b\" [c\] \\d = e" empty=""]' },
+]
+
+[[stage.test]]
+name = "R6: bad identifiers and names are usage errors"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "a=b", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "x@1 noequals", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "x@1 =v", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "x@1 a b=v", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "{port}", "--sd", "123456789012345678901234567890123", "x"], check = { exit = 2 } },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "collect"
+title = "Receive datagrams and write them safely"
+
+[[stage.test]]
+name = "R7: the address is logged, and a message is written as received"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--format", "raw"] },
+  { do = "await_stderr", id = "col", text = "listening on udp 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - \uFEFFcafé" },
+  { do = "expect_stdout", id = "col", data = "<13>1 - - - - - - \uFEFFcafé\n" },
+  { do = "udp_send", sock = "s", data = "second" },
+  { do = "expect_stdout", id = "col", data = "second\n" },
+]
+
+[[stage.test]]
+name = "R7: a port in use is exit status 1"
+steps = [
+  { do = "udp_bind", sock = "busy" },
+  { do = "run", args = ["collect", "--port", "{port}", "--transport", "udp"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R8: control characters and bad bytes are escaped, one line each"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--format", "raw"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "a\nb\tc\r\u001b[2J\u009b\u007f\u0000d" },
+  { do = "expect_stdout", id = "col", data = "a#012b#011c#015#033[2J#233#177#000d\n" },
+  { do = "udp_send", sock = "s", hex = "61 ff 62 c3 63 c0 af" },
+  { do = "expect_stdout", id = "col", data = "a#377b#303c#300#257\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "parse"
+title = "Take the header apart"
+
+[[stage.test]]
+name = "R9: each field in its place"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<34>1 2026-12-26T09:00:00.000123Z web1.example.com su - ID47 - \uFEFFfailed for alice" },
+  { do = "expect_stdout", id = "col", data = "auth.crit 2026-12-26T09:00:00.000123Z web1.example.com su - ID47 - failed for alice\n" },
+  { do = "udp_send", sock = "s", data = "<0>1 - - - - - -" },
+  { do = "expect_stdout", id = "col", data = "kern.emerg - - - - - -\n" },
+  { do = "udp_send", sock = "s", data = "<191>1 2028-02-29T23:59:59+05:30 h a p m - no mark  two spaces" },
+  { do = "expect_stdout", id = "col", data = "local7.debug 2028-02-29T23:59:59+05:30 h a p m - no mark  two spaces\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - " },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - -\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - one\ntwo" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - one#012two\n" },
+]
+
+[[stage.test]]
+name = "R10: a bad priority or version is invalid, and collecting goes on"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "hello\n" },
+  { do = "expect_stdout", id = "col", data = "invalid hello#012\n" },
+  { do = "udp_send", sock = "s", data = "<192>1 - - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <192>1 - - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<013>1 - - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <013>1 - - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>2 - - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>2 - - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<34>Oct 11 22:14:15 mymachine su: failed" },
+  { do = "expect_stdout", id = "col", data = "invalid <34>Oct 11 22:14:15 mymachine su: failed\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - ok" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - ok\n" },
+]
+
+[[stage.test]]
+name = "R10: missing fields, double spaces and bad timestamps are invalid"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 -  - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 -  - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 2026-02-29T09:00:00Z - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 2026-02-29T09:00:00Z - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 2026-12-26T24:00:00Z - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 2026-12-26T24:00:00Z - - - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - 1234567890123456789012345678901234567890123456789 - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - 1234567890123456789012345678901234567890123456789 - - - x\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - héllo - - - - x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - héllo - - - - x\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "json"
+title = "Parse structured data and write JSON"
+
+[[stage.test]]
+name = "R11: structured data is shown as received in text output"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = '<165>1 - - evntslog - ID47 [a@1 k="\" \\ \] \n" k="[2\]"][b@1] text' },
+  { do = "expect_stdout", id = "col", data = "local4.notice - - evntslog - ID47 [a@1 k=\"\\\" \\\\ \\] \\n\" k=\"[2\\]\"][b@1] text\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - [a@1] [b@1]" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - [a@1] [b@1]\n" },
+]
+
+[[stage.test]]
+name = "R10: broken structured data is invalid"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - [a@1][a@1]" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [a@1][a@1]\n" },
+  { do = "udp_send", sock = "s", data = '<13>1 - - - - - [a@1 k="v]"] x' },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [a@1 k=\"v]\"] x\n" },
+  { do = "udp_send", sock = "s", data = '<13>1 - - - - - [a@1 k="v' },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [a@1 k=\"v\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - [ a@1]" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [ a@1]\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - [a@1]x" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [a@1]x\n" },
+  { do = "udp_send", sock = "s", hex = "3c 31 33 3e 31 20 2d 20 2d 20 2d 20 2d 20 2d 20 5b 61 20 6b 3d 22 ff 22 5d" },
+  { do = "expect_stdout", id = "col", data = "invalid <13>1 - - - - - [a k=\"#377\"]\n" },
+]
+
+[[stage.test]]
+name = "R11: JSON has every field, with values unescaped"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--format", "json"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = '<165>1 2026-12-26T09:00:00Z web1 shop - ORDER [order@32473 id="1017" note="a \"b\" \\ \] \n" id="2"][flag@32473] ' },
+  { do = "expect_stdout", id = "col", data = '''{"facility":"local4","severity":"notice","timestamp":"2026-12-26T09:00:00Z","hostname":"web1","app_name":"shop","procid":null,"msgid":"ORDER","structured_data":[{"id":"order@32473","params":[{"name":"id","value":"1017"},{"name":"note","value":"a \"b\" \\ ] \\n"},{"name":"id","value":"2"}]},{"id":"flag@32473","params":[]}],"msg":""}''' },
+  { do = "expect_stdout", id = "col", data = "\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - \uFEFFone\ntwo" },
+  { do = "expect_stdout", id = "col", data = '''{"facility":"user","severity":"notice","timestamp":null,"hostname":null,"app_name":null,"procid":null,"msgid":null,"structured_data":[],"msg":"one\ntwo"}''' },
+  { do = "expect_stdout", id = "col", data = "\n" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - -" },
+  { do = "expect_stdout", id = "col", data = '''{"facility":"user","severity":"notice","timestamp":null,"hostname":null,"app_name":null,"procid":null,"msgid":null,"structured_data":[],"msg":null}''' },
+  { do = "expect_stdout", id = "col", data = "\n" },
+  { do = "udp_send", sock = "s", hex = "62 61 64 ff" },
+  { do = "expect_stdout", id = "col", data = "{\"invalid\":\"bad\uFFFD\"}\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "tcp-send"
+title = "Send over TCP, one message or a stream of lines"
+
+[[stage.test]]
+name = "R12: octet counting is the default"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["send", "--transport", "tcp", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "café"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "26 <13>1 - h a 1 - - \uFEFFcafé" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: LF framing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["send", "--transport", "tcp", "--framing", "lf", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "hi"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "<13>1 - h a 1 - - \uFEFFhi\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: octet counting carries a line feed, LF framing refuses it"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["send", "--transport", "tcp", "--framing", "lf", "--port", "{port}", "a\nb"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--transport", "tcp", "--framing", "lf", "--port", "{port}", "--sd", "x@1 v=a\nb", "ok"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--transport", "tcp", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "a\nb"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "24 <13>1 - h a 1 - - \uFEFFa\nb" },
+]
+
+[[stage.test]]
+name = "R13: each line of input is one message, all on one connection"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "snd", args = ["send", "--transport", "tcp", "--framing", "lf", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-"], stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "stdin_send", id = "snd", data = "one\r\n\n" },
+  { do = "expect", conn = "c", data = "<13>1 - h a 1 - - \uFEFFone\n" },
+  { do = "stdin_send", id = "snd", data = "tw" },
+  { do = "pause", ms = 200 },
+  { do = "stdin_send", id = "snd", data = "o\n" },
+  { do = "expect", conn = "c", data = "<13>1 - h a 1 - - \uFEFFtwo\n" },
+  { do = "stdin_send", id = "snd", hex = "61 ff 62 0a" },
+  { do = "expect", conn = "c", hex = "3c 31 33 3e 31 20 2d 20 68 20 61 20 31 20 2d 20 2d 20 61 ff 62 0a" },
+  { do = "stdin_send", id = "snd", data = "no newline at the end" },
+  { do = "stdin_close", id = "snd" },
+  { do = "expect", conn = "c", data = "<13>1 - h a 1 - - \uFEFFno newline at the end\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "snd" },
+]
+
+[[stage.test]]
+name = "R13: lines over UDP are one datagram each"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-"], stdin = "one\ntwo\n" },
+  { do = "udp_expect", sock = "c", data = "<13>1 - h a 1 - - \uFEFFone" },
+  { do = "udp_expect", sock = "c", data = "<13>1 - h a 1 - - \uFEFFtwo" },
+]
+
+[[stage.test]]
+name = "R22: nothing listening is exit status 1, naming the address"
+steps = [
+  { do = "run", args = ["send", "--transport", "tcp", "--port", "{port}", "x"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R22: a collector that does not answer times out"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["send", "--transport", "tcp", "--port", "{port}", "--timeout", "1", "x"], check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "tcp-collect"
+title = "Collect from TCP connections"
+
+[[stage.test]]
+name = "R7: both transports listen on the same port"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - by udp" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - by udp\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "24 <13>1 - - - - - - by tcp" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - by tcp\n" },
+]
+
+[[stage.test]]
+name = "R7: a TCP port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["collect", "--port", "{port}", "--transport", "tcp"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R14: a counted frame split across reads, and several in one"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--transport", "tcp"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "2" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "0 <13>1 - -" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = " - - - - ok" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - ok\n" },
+  { do = "send", conn = "a", data = "19 <13>1 - - - - - - a19 <13>1 - - - - - - b21 <13>1 - - - - - - c\nd" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - a\nuser.notice - - - - - - b\nuser.notice - - - - - - c#012d\n" },
+]
+
+[[stage.test]]
+name = "R14: the count is in bytes"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "26 <13>1 - - - - - - \uFEFFcafé19 <13>1 - - - - - - z" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - café\nuser.notice - - - - - - z\n" },
+]
+
+[[stage.test]]
+name = "R15: LF framing, mixed with counted frames"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - lf\n<13>1 - - - - - - crlf\r\n\r\n\n19 <13>1 - - - - - - n\n<13>1 - - - - " },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - lf\nuser.notice - - - - - - crlf\nuser.notice - - - - - - n\n" },
+  { do = "send", conn = "a", data = "- - split\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - split\n" },
+]
+
+[[stage.test]]
+name = "R16: a framing error closes that connection only"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "good" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "19 <13>1 - - - - - - khello\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - k\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "019 " },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "18<" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "1234567890" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "good", data = "<13>1 - - - - - - still here\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - still here\n" },
+]
+
+[[stage.test]]
+name = "R16: an unfinished frame is discarded"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "40 <13>1 - - - - - - half" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "<13>1 - - - - - - half" },
+  { do = "shutdown_write", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "<13>1 - - - - - - whole\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - whole\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "limits"
+title = "Bound every message and every connection"
+
+[[stage.test]]
+name = "R17: the sender cuts a long message at a character boundary"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  # 23 bytes before the text, so 457 remain: 228 two-byte characters and half of one more
+  { do = "run", args = ["send", "--port", "{port}", "--max-size", "480", "--hostname", "h", "--app-name", "a", "--procid", "1", "--msgid", "cut", "--timestamp", "-"], stdin_repeat = 1, stdin = "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n" },
+  { do = "udp_recv", sock = "c", save = "m", len = 479, at = [
+    { offset = 0, hex = "3c 31 33 3e 31 20 2d 20 68 20 61 20 31 20 63 75 74 20 2d 20 ef bb bf c3 a9" },
+    { offset = 477, hex = "c3 a9" },
+  ] },
+]
+
+[[stage.test]]
+name = "R17: a header that cannot fit is a usage error"
+steps = [
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--port", "{port}", "--max-size", "480", "--sd", "x@1 v=123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890", "x"], check = { exit = 2 } },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R17: the collector cuts long frames and carries on"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--max-size", "480", "--format", "raw"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  # a count of 1000, of which 480 are kept
+  { do = "send", conn = "a", data = "1000 " },
+  { do = "send", conn = "a", data = "aaaaaaaaaa", repeat = 100 },
+  { do = "expect_stdout", id = "col", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" },
+  { do = "send", conn = "a", data = "<13>1 " },
+  { do = "send", conn = "a", data = "bbbbbbbbbb", repeat = 200 },
+  { do = "send", conn = "a", data = "\n5 after" },
+  { do = "expect_stdout", id = "col", data = "<13>1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n" },
+  { do = "expect_stdout", id = "col", data = "after\n" },
+]
+
+[[stage.test]]
+name = "R17: a long datagram is cut too"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--max-size", "480", "--format", "raw"] },
+  { do = "await_stderr", id = "col", text = "listening on udp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "c", repeat = 900 },
+  { do = "expect_stdout", id = "col", data = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n" },
+  { do = "udp_send", sock = "s", data = "next" },
+  { do = "expect_stdout", id = "col", data = "next\n" },
+]
+
+[[stage.test]]
+name = "R18: a connection over the limit is closed, and a place is freed"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--max-clients", "1"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - a\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - a\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "<13>1 - - - - - - c\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - c\n" },
+]
+
+[[stage.test]]
+name = "R18: an idle connection is closed, however busy it looks"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--idle-timeout", "2"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "100 " },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 1200 },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R18: every complete message restarts the idle time"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--idle-timeout", "2"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - one\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - one\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - two\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - two\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "many"
+title = "Many senders, a file and a filter"
+
+[[stage.test]]
+name = "R19: a connection stuck mid-frame delays nobody"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "20 <13>1" },
+  { do = "connect", conn = "quick" },
+  { do = "send", conn = "quick", data = "<13>1 - - - - - - quick\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - quick\n" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - datagram" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - datagram\n" },
+  { do = "send", conn = "slow", data = " - - - - - - ok" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - ok\n" },
+]
+
+[[stage.test]]
+name = "R20: --output appends to a file"
+steps = [
+  { do = "write_file", path = "log.txt", content = "kept\n" },
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--output", "log.txt"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - one\n" },
+  { do = "pause", ms = 500 },
+  { do = "expect_file", path = "log.txt", content = "kept\nuser.notice - - - - - - one\n" },
+]
+
+[[stage.test]]
+name = "R20: a file that cannot be opened is exit status 1"
+steps = [
+  { do = "make_dir", path = "d" },
+  { do = "run", args = ["collect", "--port", "{port}", "--output", "d"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R20: --min-severity keeps the worse ones, and invalid messages"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}", "--min-severity", "warning"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "<14>1 - - - - - - info\n<13>1 - - - - - - notice\n<12>1 - - - - - - warning\n<8>1 - - - - - - emerg\n<15>1 - - - - - - debug\n<999>\n<11>1 - - - - - - err\n" },
+  { do = "expect_stdout", id = "col", data = "user.warning - - - - - - warning\nuser.emerg - - - - - - emerg\ninvalid <999>\nuser.err - - - - - - err\n" },
+]
+
+[[stage.test]]
+name = "R19: the sender and the collector work together"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "run", args = ["send", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "--sd", "x@1 v=]", "udp"] },
+  { do = "expect_stdout", id = "col", data = "user.notice - h a 1 - [x@1 v=\"\\]\"] udp\n" },
+  { do = "run", args = ["send", "--transport", "tcp", "--port", "{port}", "--hostname", "h", "--app-name", "a", "--procid", "1", "--timestamp", "-", "tcp\nframed"] },
+  { do = "expect_stdout", id = "col", data = "user.notice - h a 1 - - tcp#012framed\n" },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "shutdown"
+title = "Stop on Ctrl-C without losing anything"
+
+[[stage.test]]
+name = "R21: Ctrl-C stops an idle collector"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - x\n" },
+  { do = "interrupt", id = "col" },
+  { do = "wait", id = "col" },
+]
+
+[[stage.test]]
+name = "R21: open connections, one mid-frame, do not hold it up"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"] },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "idle" },
+  { do = "connect", conn = "half" },
+  { do = "send", conn = "half", data = "100 <13>1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "<13>1 - - - - - - last\n" },
+  { do = "expect_stdout", id = "col", data = "user.notice - - - - - - last\n" },
+  { do = "interrupt", id = "col" },
+  { do = "wait", id = "col", check = { stdout = "user.notice - - - - - - last\n" } },
+]
+
+# ---------------------------------------------------------------------------
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R23: the file sets what flags do not"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[send]\nport = {port}\nfacility = \"local0\"\nseverity = \"info\"\nhostname = \"web1\"\napp_name = \"shop\"\nmsgid = \"ORDER\"\n" },
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--config", "s.toml", "--procid", "1", "--timestamp", "-", "x"] },
+  { do = "udp_expect", sock = "c", data = "<134>1 - web1 shop 1 ORDER - \uFEFFx" },
+]
+
+[[stage.test]]
+name = "R23: flags beat the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[send]\nport = {port}\nhostname = \"file\"\napp_name = \"file\"\nmsgid = \"file\"\n" },
+  { do = "udp_bind", sock = "c" },
+  { do = "run", args = ["send", "--procid", "1", "--timestamp", "-", "--msgid", "flag", "x"], env = { SYSLOGR_CONFIG = "s.toml", SYSLOGR_APP_NAME = "env", SYSLOGR_MSGID = "env" } },
+  { do = "udp_expect", sock = "c", data = "<13>1 - file env 1 flag - \uFEFFx" },
+]
+
+[[stage.test]]
+name = "R23: the collector has its own table"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[send]\nport = 1\n\n[collect]\nport = {port}\ntransport = \"udp\"\nformat = \"raw\"\n" },
+  { do = "spawn", id = "col", args = ["collect", "--config", "s.toml"] },
+  { do = "await_stderr", id = "col", text = "listening on udp 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "s" },
+  { do = "udp_send", sock = "s", data = "<13>1 - - - - - - x" },
+  { do = "expect_stdout", id = "col", data = "<13>1 - - - - - - x\n" },
+]
+
+[[stage.test]]
+name = "R23: bad files and values are exit status 2"
+steps = [
+  { do = "write_file", path = "key.toml", content = "[collect]\nporte = 1\n" },
+  { do = "write_file", path = "table.toml", content = "[server]\nport = 1\n" },
+  { do = "write_file", path = "value.toml", content = "[collect]\nmax_size = 10\n" },
+  { do = "write_file", path = "name.toml", content = "[send]\nfacility = \"local9\"\n" },
+  { do = "run", args = ["collect", "--config", "key.toml"], check = { exit = 2, stderr_contains = ["key.toml"] } },
+  { do = "run", args = ["collect", "--config", "table.toml"], check = { exit = 2 } },
+  { do = "run", args = ["collect", "--config", "value.toml"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--config", "name.toml", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--config", "missing.toml", "x"], check = { exit = 2, stderr_contains = ["missing.toml"] } },
+  { do = "run", args = ["send", "--max-size", "479", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "--port", "0", "x"], check = { exit = 2 } },
+  { do = "run", args = ["send", "x"], env = { SYSLOGR_TRANSPORT = "both" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: a connection is logged with its address"
+steps = [
+  { do = "spawn", id = "col", args = ["collect", "--port", "{port}"], env = { RUST_LOG = "debug" } },
+  { do = "await_stderr", id = "col", text = "listening on tcp" },
+  { do = "connect", conn = "a" },
+  { do = "await_stderr", id = "col", text = "127.0.0.1:" },
+  { do = "send", conn = "a", data = "\u001b[2Jboo\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "interrupt", id = "col" },
+  { do = "wait", id = "col", check = { stdout = "" } },
+]

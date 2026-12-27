@@ -1,0 +1,1278 @@
+name = "Modbus TCP simulator and client"
+
+[[stage]]
+id = "frame"
+title = "Read holding registers"
+
+[[stage.test]]
+name = "R1: --version and --help work"
+steps = [
+  { do = "run", args = ["--version"], check = { exit = 0 } },
+  { do = "run", args = ["serve", "--help"], check = { exit = 0, stdout_contains = ["--listen"] } },
+]
+
+[[stage.test]]
+name = "R2 R3 R4: a read of an empty table answers zeros"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 07 01 03 04 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R3: the transaction and unit identifiers are copied"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "be ef 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "be ef 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 00 00 06 ff 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 00 00 05 ff 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R2: a request split across reads is answered once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 07 00 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "06 01 03 00" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", hex = "00 00 01" },
+  { do = "expect", conn = "a", hex = "00 07 00 00 00 05 01 03 02 00 00" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+]
+
+[[stage.test]]
+name = "R2: two requests in one write get two responses in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01 00 02 00 00 00 06 01 03 00 00 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00 00 02 00 00 00 07 01 03 04 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R1: a silent connection does not block others"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R4: the largest read, 125 registers"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 7d" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 fd 01 03 fa 00*250" },
+]
+
+[[stage]]
+id = "exceptions"
+title = "Say what is wrong"
+
+[[stage.test]]
+name = "R8: an unsupported function gets exception 01"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 02 01 07" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 87 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 05 01 2b 0e 01 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 ab 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 02 01 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 80 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 83 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R8: a bad quantity gets exception 03"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 7e" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 ff ff" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R8: a PDU that is too short or too long gets exception 03"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 02 01 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 04 01 03 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 07 01 03 00 00 00 01 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R8: an address past the end of the table gets exception 02"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 03 e7 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 03 e7 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 03 e8 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 ff ff 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R8: the quantity is checked before the address"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 ff ff 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 ff ff 00 7e" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 03" },
+]
+
+[[stage]]
+id = "config"
+title = "Load a device from a file"
+
+[[stage.test]]
+name = "R4 R13: holding and input registers start from the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "listen = \"127.0.0.1:{port}\"\n\n[sizes]\nholding_registers = 200\ninput_registers = 30\n\n[[init]]\ntable = \"holding\"\naddress = 107\nvalues = [555, 0, 100]\n\n[[init]]\ntable = \"input\"\naddress = 8\nvalues = [10]\n\n[[init]]\ntable = \"input\"\naddress = 10\ntype = \"f32\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 12\ntype = \"f32\"\nword_order = \"low-first\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 14\ntype = \"i16\"\nvalues = [-2]\n\n[[init]]\ntable = \"input\"\naddress = 15\ntype = \"u32\"\nvalues = [70000, 1]\n\n[[init]]\ntable = \"input\"\naddress = 19\ntype = \"i32\"\nword_order = \"low-first\"\nvalues = [-2]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 6b 00 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 09 01 03 06 02 2b 00 00 00 64" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 08 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 0a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 08 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R13: typed values in both word orders"
+steps = [
+  { do = "write_file", path = "s.toml", content = "listen = \"127.0.0.1:{port}\"\n\n[sizes]\nholding_registers = 200\ninput_registers = 30\n\n[[init]]\ntable = \"holding\"\naddress = 107\nvalues = [555, 0, 100]\n\n[[init]]\ntable = \"input\"\naddress = 8\nvalues = [10]\n\n[[init]]\ntable = \"input\"\naddress = 10\ntype = \"f32\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 12\ntype = \"f32\"\nword_order = \"low-first\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 14\ntype = \"i16\"\nvalues = [-2]\n\n[[init]]\ntable = \"input\"\naddress = 15\ntype = \"u32\"\nvalues = [70000, 1]\n\n[[init]]\ntable = \"input\"\naddress = 19\ntype = \"i32\"\nword_order = \"low-first\"\nvalues = [-2]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 0a 00 04" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 0b 01 04 08 41 ac 00 00 00 00 41 ac" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 0e 00 07" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 11 01 04 0e ff fe 00 01 11 70 00 00 00 01 ff fe ff ff" },
+]
+
+[[stage.test]]
+name = "R8 R13: table sizes come from the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "listen = \"127.0.0.1:{port}\"\n\n[sizes]\nholding_registers = 200\ninput_registers = 30\n\n[[init]]\ntable = \"holding\"\naddress = 107\nvalues = [555, 0, 100]\n\n[[init]]\ntable = \"input\"\naddress = 8\nvalues = [10]\n\n[[init]]\ntable = \"input\"\naddress = 10\ntype = \"f32\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 12\ntype = \"f32\"\nword_order = \"low-first\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 14\ntype = \"i16\"\nvalues = [-2]\n\n[[init]]\ntable = \"input\"\naddress = 15\ntype = \"u32\"\nvalues = [70000, 1]\n\n[[init]]\ntable = \"input\"\naddress = 19\ntype = \"i32\"\nword_order = \"low-first\"\nvalues = [-2]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 c7 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 c8 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 1d 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 1d 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 84 02" },
+]
+
+[[stage.test]]
+name = "R13: a later init entry overwrites an earlier one"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[init]]\ntable = \"holding\"\naddress = 0\nvalues = [1, 2, 3]\n[[init]]\ntable = \"holding\"\naddress = 1\nvalues = [9]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 09 01 03 06 00 01 00 09 00 03" },
+]
+
+[[stage.test]]
+name = "R24: flags beat the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "listen = \"127.0.0.1:{port3}\"\nunit = 7\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml", "--unit", "3"], env = { SLUICE_LISTEN = "127.0.0.1:{port}", SLUICE_UNIT = "5" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 03 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 03 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R24: the environment can name the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "listen = \"127.0.0.1:{port}\"\n\n[sizes]\nholding_registers = 200\ninput_registers = 30\n\n[[init]]\ntable = \"holding\"\naddress = 107\nvalues = [555, 0, 100]\n\n[[init]]\ntable = \"input\"\naddress = 8\nvalues = [10]\n\n[[init]]\ntable = \"input\"\naddress = 10\ntype = \"f32\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 12\ntype = \"f32\"\nword_order = \"low-first\"\nvalues = [21.5]\n\n[[init]]\ntable = \"input\"\naddress = 14\ntype = \"i16\"\nvalues = [-2]\n\n[[init]]\ntable = \"input\"\naddress = 15\ntype = \"u32\"\nvalues = [70000, 1]\n\n[[init]]\ntable = \"input\"\naddress = 19\ntype = \"i32\"\nword_order = \"low-first\"\nvalues = [-2]\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { SLUICE_CONFIG = "s.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 08 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 0a" },
+]
+
+[[stage.test]]
+name = "R24: a broken configuration file is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "nonsense = 1\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "max_connections = 0\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "unit = 248\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[sizes]\ncoils = 65537\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "missing.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: init entries that cannot work are refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[sizes]\nholding_registers = 4\n[[init]]\ntable = \"holding\"\naddress = 3\nvalues = [1, 2]\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[init]]\ntable = \"coil\"\naddress = 0\ntype = \"u16\"\nvalues = [1]\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[init]]\ntable = \"coil\"\naddress = 0\nvalues = [2]\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[init]]\ntable = \"holding\"\naddress = 0\nvalues = [65536]\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[init]]\ntable = \"holding\"\naddress = 0\ntype = \"i16\"\nvalues = [40000]\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "bits"
+title = "Coils and discrete inputs"
+
+[[stage.test]]
+name = "R5: the coil example of the specification"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[init]]\ntable = \"coil\"\naddress = 19\nvalues = [1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1]\n[[init]]\ntable = \"discrete\"\naddress = 196\nvalues = [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 13 00 13" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 01 03 cd 6b 05" },
+]
+
+[[stage.test]]
+name = "R5: the discrete input example of the specification"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[init]]\ntable = \"coil\"\naddress = 19\nvalues = [1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1]\n[[init]]\ntable = \"discrete\"\naddress = 196\nvalues = [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 c4 00 16" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 02 03 ac db 35" },
+]
+
+[[stage.test]]
+name = "R5: unused bits are zero, and reads can start anywhere"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[init]]\ntable = \"coil\"\naddress = 0\nvalues = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 03 00 08" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 ff" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 03 00 09" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 01 02 ff 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 0e 00 05" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 02 01 00" },
+]
+
+[[stage.test]]
+name = "R5 R8: limits for bit reads"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[sizes]\ncoils = 2500\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 07 d0" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 fd 01 01 fa 00*250" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 07 d1" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 81 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 81 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 82 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 09 c3 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 81 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 04 a1 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 82 02" },
+]
+
+[[stage]]
+id = "writes"
+title = "Write coils and registers"
+
+[[stage.test]]
+name = "R6: write one register and read it on another connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 06 00 01 00 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 06 00 01 00 03" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 07 01 03 04 00 00 00 03" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 04 00 01 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 04 02 00 00" },
+]
+
+[[stage.test]]
+name = "R6: write one coil on and off"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 00 ac ff 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 05 00 ac ff 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 ac 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 ac 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 02 01 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 00 ac 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 05 00 ac 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 ac 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 00" },
+]
+
+[[stage.test]]
+name = "R6 R8: an illegal coil value changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 00 00 ff 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 05 00 00 ff 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 85 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 00 00 ff ff" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 85 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 ff ff 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 85 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 05 03 e8 ff 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 85 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 06 03 e8 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 86 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 01" },
+]
+
+[[stage.test]]
+name = "R6: write several coils"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 09 01 0f 00 13 00 0a 02 cd 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 0f 00 13 00 0a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 13 00 0a" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 01 02 cd 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 12 00 0c" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 01 02 9a 03" },
+]
+
+[[stage.test]]
+name = "R6: unused bits of the last byte are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 0f 00 00 00 03 01 ff" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 0f 00 00 00 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 07" },
+]
+
+[[stage.test]]
+name = "R6: write several registers"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0b 01 10 00 01 00 02 04 00 0a 01 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 10 00 01 00 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 04" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 0b 01 03 08 00 00 00 0a 01 02 00 00" },
+]
+
+[[stage.test]]
+name = "R6 R8: a bad multiple write changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 07 01 10 00 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 90 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0a 01 10 00 00 00 02 03 00 0a 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 90 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0a 01 10 00 00 00 02 04 00 0a 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 90 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 07 01 10 00 00 00 7c 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 90 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0b 01 10 03 e7 00 02 04 00 01 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 90 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 0f 00 00 00 09 01 ff" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 8f 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 07 01 0f 00 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 8f 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 0f 03 e7 00 02 01 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 8f 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 03 e7 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 03 e7 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 01 01 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 07 01 03 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 00 00 00 09" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 01 02 00 00" },
+]
+
+[[stage.test]]
+name = "R6: the largest writes"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[sizes]\ncoils = 2000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 fd 01 10 00 00 00 7b f6 00*246" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 10 00 00 00 7b" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 fd 01 0f 00 00 07 b0 f6 ff*246" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 0f 00 00 07 b0" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 01 07 a8 00 10" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 01 02 ff 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 fe 01 0f 00 00 07 b1 f7 ff*247" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 8f 03" },
+]
+
+[[stage]]
+id = "masks"
+title = "Change and exchange registers"
+
+[[stage.test]]
+name = "R7: mask write keeps and sets chosen bits"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 06 00 04 00 12" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 06 00 04 00 12" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 16 00 04 00 f2 00 25" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 08 01 16 00 04 00 f2 00 25" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 04 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 17" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 16 00 04 00 00 ab cd" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 08 01 16 00 04 00 00 ab cd" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 04 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 ab cd" },
+]
+
+[[stage.test]]
+name = "R7 R8: mask write errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 08 01 16 03 e8 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 96 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 16 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 96 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R7: the read/write example of the specification"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[init]]\ntable = \"holding\"\naddress = 3\nvalues = [254, 2765, 1, 3, 13, 255]\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 11 01 17 00 03 00 06 00 0e 00 03 06 00 ff 00 ff 00 ff" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 0f 01 17 0c 00 fe 0a cd 00 01 00 03 00 0d 00 ff" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 0e 00 03" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 09 01 03 06 00 ff 00 ff 00 ff" },
+]
+
+[[stage.test]]
+name = "R7: the write happens before the read"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0d 01 17 00 00 00 03 00 01 00 01 02 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 09 01 17 06 00 00 12 34 00 00" },
+]
+
+[[stage.test]]
+name = "R7 R8: a failed read/write writes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0d 01 17 03 e8 00 01 00 00 00 01 02 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0d 01 17 00 00 00 00 00 00 00 01 02 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0d 01 17 00 00 00 7e 00 00 00 01 02 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0b 01 17 00 00 00 01 00 00 00 7a 00" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0f 01 17 00 00 00 01 00 00 00 01 04 12 34 56 78" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 03" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 0d 01 17 00 00 00 01 03 e8 00 01 02 12 34" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 97 02" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage]]
+id = "framing"
+title = "Guard the frame"
+
+[[stage.test]]
+name = "R9: the server answers its own unit, 0 and 255"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--unit", "17"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 11 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 11 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 00 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 00 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 ff 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 ff 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 01 83 0b" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 02 09 07" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 09 87 0b" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 09 06 00 00 00 05" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 03 09 86 0b" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 11 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 11 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R10: another protocol identifier is discarded"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 07 00 01 00 06 01 06 00 00 00 05" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 08 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 08 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R10: a discarded frame and a good one in one write"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 01 00 00 06 01 03 00 00 00 01 00 02 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 02 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R10: a length below 2 closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 08 00 00 00 01" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 08 00 00 00 00" },
+  { do = "expect_eof", conn = "b", within_ms = 2000 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R10: a length above 254 closes the connection without waiting for the body"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 09 00 00 00 ff" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 09 00 00 ff ff" },
+  { do = "expect_eof", conn = "b", within_ms = 2000 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 fd 01 10 00 00 00 7b f6 00*246" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 06 01 10 00 00 00 7b" },
+]
+
+[[stage.test]]
+name = "R2: a connection that ends partway through a request is dropped quietly"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 06 00 00" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R11: a silent connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "expect_eof", conn = "a", within_ms = 4000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00" },
+  { do = "expect_eof", conn = "b", within_ms = 4000 },
+]
+
+[[stage]]
+id = "connections"
+title = "Many clients, and a clean stop"
+
+[[stage.test]]
+name = "R12: the longest-unused connection makes room"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "expect_eof", conn = "b", within_ms = 2000 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R12: a connection that never asked anything goes first"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R12: a connection that closed frees its place"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+]
+
+[[stage.test]]
+name = "R25: Ctrl-C closes the connections and exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R1: a port that is taken is a runtime failure"
+steps = [
+  { do = "listen", id = "busy" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}"], check = { exit = 1, stderr_contains = ["sluice:"] } },
+]
+
+[[stage]]
+id = "signals"
+title = "Values that move"
+
+[[stage.test]]
+name = "R14: a ramp steps up and a toggle flips"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[signal]]\ntable = \"input\"\naddress = 0\nkind = \"ramp\"\nmin = 200\nmax = 210\nstep = 5\nevery_ms = 1000\n\n[[signal]]\ntable = \"discrete\"\naddress = 3\nkind = \"toggle\"\nevery_ms = 1000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 c8" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 03 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 02 01 00" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 cd" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 03 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 02 01 01" },
+  { do = "pause", ms = 1000 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 d2" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 02 00 03 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 04 01 02 01 00" },
+  { do = "pause", ms = 1000 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 04 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 04 02 00 c8" },
+]
+
+[[stage.test]]
+name = "R14: a ramp overwrites what a client wrote"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[signal]]\ntable = \"holding\"\naddress = 2\nkind = \"ramp\"\nmin = 10\nmax = 100\nstep = 10\nevery_ms = 1000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 06 00 02 00 63" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 06 01 06 00 02 00 63" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 02 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 63" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 02 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 14" },
+]
+
+[[stage.test]]
+name = "R14 R24: signals that cannot work are refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"coil\"\naddress = 0\nkind = \"ramp\"\nmin = 0\nmax = 1\nstep = 1\nevery_ms = 100\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"input\"\naddress = 0\nkind = \"toggle\"\nevery_ms = 100\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"input\"\naddress = 0\nkind = \"ramp\"\nmin = 5\nmax = 4\nstep = 1\nevery_ms = 100\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"input\"\naddress = 0\nkind = \"ramp\"\nmin = 0\nmax = 4\nstep = 0\nevery_ms = 100\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"coil\"\naddress = 1000\nkind = \"toggle\"\nevery_ms = 100\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "bad.toml", content = "[[signal]]\ntable = \"coil\"\naddress = 0\nkind = \"toggle\"\nevery_ms = 1\n" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "bad.toml"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "read"
+title = "The client reads"
+
+[[stage.test]]
+name = "R15 R16: read holding registers"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "107", "3", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 6b 00 03" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 09 01 03 06 02 2b 00 00 00 64" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "107 555\n108 0\n109 100\n" } },
+]
+
+[[stage.test]]
+name = "R16: read coils, discrete inputs and input registers"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "coils", "19", "10", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 01 00 13 00 0a" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 01 01 02 cd 01" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "19 1\n20 0\n21 1\n22 1\n23 0\n24 0\n25 1\n26 1\n27 1\n28 0\n" } },
+  { do = "spawn", id = "cli", args = ["read", "discrete", "7", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 02 00 07 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 04 01 02 01 01" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "7 1\n" } },
+  { do = "spawn", id = "cli", args = ["read", "input", "8", "--unit", "255", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 ff 04 00 08 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 ff 04 02 ff fe" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "8 65534\n" } },
+]
+
+[[stage.test]]
+name = "R16: signed and 32-bit values"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "input", "14", "2", "--type", "i16", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 04 00 0e 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 04 04 ff fe 00 07" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "14 -2\n15 7\n" } },
+  { do = "spawn", id = "cli", args = ["read", "input", "10", "--type", "f32", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 04 00 0a 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 04 04 41 ac 00 00" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "10 21.5\n" } },
+  { do = "spawn", id = "cli", args = ["read", "holding", "10", "2", "--type", "i32", "--word-order", "low-first", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 0a 00 04" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 0b 01 03 08 ff fe ff ff 11 70 00 01" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "10 -2\n12 70000\n" } },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--type", "u32", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 01 11 70" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 70000\n" } },
+]
+
+[[stage.test]]
+name = "R15 R17: a long read is split"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "130", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 7d" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 fd 01 03 fa 00*250" },
+  { do = "expect", conn = "s", hex = "00 02 00 00 00 06 01 03 00 7d 00 05" },
+  { do = "send", conn = "s", hex = "00 02 00 00 00 0d 01 03 0a 00 00 00 00 00 00 00 00 00 09" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 0\n1 0\n2 0\n3 0\n4 0\n5 0\n6 0\n7 0\n8 0\n9 0\n10 0\n11 0\n12 0\n13 0\n14 0\n15 0\n16 0\n17 0\n18 0\n19 0\n20 0\n21 0\n22 0\n23 0\n24 0\n25 0\n26 0\n27 0\n28 0\n29 0\n30 0\n31 0\n32 0\n33 0\n34 0\n35 0\n36 0\n37 0\n38 0\n39 0\n40 0\n41 0\n42 0\n43 0\n44 0\n45 0\n46 0\n47 0\n48 0\n49 0\n50 0\n51 0\n52 0\n53 0\n54 0\n55 0\n56 0\n57 0\n58 0\n59 0\n60 0\n61 0\n62 0\n63 0\n64 0\n65 0\n66 0\n67 0\n68 0\n69 0\n70 0\n71 0\n72 0\n73 0\n74 0\n75 0\n76 0\n77 0\n78 0\n79 0\n80 0\n81 0\n82 0\n83 0\n84 0\n85 0\n86 0\n87 0\n88 0\n89 0\n90 0\n91 0\n92 0\n93 0\n94 0\n95 0\n96 0\n97 0\n98 0\n99 0\n100 0\n101 0\n102 0\n103 0\n104 0\n105 0\n106 0\n107 0\n108 0\n109 0\n110 0\n111 0\n112 0\n113 0\n114 0\n115 0\n116 0\n117 0\n118 0\n119 0\n120 0\n121 0\n122 0\n123 0\n124 0\n125 0\n126 0\n127 0\n128 0\n129 9\n" } },
+]
+
+[[stage.test]]
+name = "R17: a split does not cut a 32-bit value in two"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "input", "0", "63", "--type", "u32", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 04 00 00 00 7c" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 fb 01 04 f8 00*248" },
+  { do = "expect", conn = "s", hex = "00 02 00 00 00 06 01 04 00 7c 00 02" },
+  { do = "send", conn = "s", hex = "00 02 00 00 00 07 01 04 04 00 01 00 00" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 0\n2 0\n4 0\n6 0\n8 0\n10 0\n12 0\n14 0\n16 0\n18 0\n20 0\n22 0\n24 0\n26 0\n28 0\n30 0\n32 0\n34 0\n36 0\n38 0\n40 0\n42 0\n44 0\n46 0\n48 0\n50 0\n52 0\n54 0\n56 0\n58 0\n60 0\n62 0\n64 0\n66 0\n68 0\n70 0\n72 0\n74 0\n76 0\n78 0\n80 0\n82 0\n84 0\n86 0\n88 0\n90 0\n92 0\n94 0\n96 0\n98 0\n100 0\n102 0\n104 0\n106 0\n108 0\n110 0\n112 0\n114 0\n116 0\n118 0\n120 0\n122 0\n124 65536\n" } },
+]
+
+[[stage.test]]
+name = "R21: a response to another transaction is ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "03 84 00 00 00 05 01 03 02 00 63" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 01 03 02 00 05" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 5\n" } },
+]
+
+[[stage.test]]
+name = "R21: a response split across reads"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", hex = "00 00 05 01 03" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", hex = "02 00 2a" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 42\n" } },
+]
+
+[[stage.test]]
+name = "R21: a response with another protocol is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 01 00 05 01 03 02 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: a response with another unit is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 02 03 02 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: a response with another function is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 01 04 02 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: a response with a wrong byte count is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 00 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: a response with data shorter than its byte count is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 04 01 03 02 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: a response with an impossible length is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 ff ff 01 03" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: the server closing early is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 01" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R21: silence, or only unrelated messages, times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--timeout", "1", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", hex = "03 84 00 00 00 05 01 03 02 00 63" },
+  { do = "pause", ms = 700 },
+  { do = "expect_eof", conn = "s", within_ms = 600 },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R23: an exception is reported and exits 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "2000", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 07 d0 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["sluice: exception 02 (illegal data address)"] } },
+]
+
+[[stage.test]]
+name = "R23: a split read that fails halfway prints nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "126", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 7d" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 fd 01 03 fa 00*250" },
+  { do = "expect", conn = "s", hex = "00 02 00 00 00 06 01 03 00 7d 00 01" },
+  { do = "send", conn = "s", hex = "00 02 00 00 00 03 01 83 04" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["sluice: exception 04"] } },
+]
+
+[[stage.test]]
+name = "R21: a server that is not there"
+steps = [
+  { do = "run", args = ["read", "holding", "0", "--server", "127.0.0.1:{port}"], check = { exit = 1, stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R24: settings from a file and the environment"
+steps = [
+  { do = "write_file", path = "c.toml", content = "server = \"127.0.0.1:{port2}\"\nunit = 9\ntimeout = 2\nmax_connections = 4\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["read", "holding", "0", "--config", "c.toml"], env = { SLUICE_SERVER = "127.0.0.1:{port}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 09 03 00 00 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 09 03 02 00 01" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 1\n" } },
+]
+
+[[stage.test]]
+name = "R16 R24: usage errors send nothing"
+steps = [
+  { do = "run", args = ["read", "holding", "65535", "2", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "holding", "65535", "--type", "u32", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "holding", "0", "0", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "coil", "0", "--type", "u16", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "discrete", "0", "--word-order", "low-first", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "relays", "0", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "holding", "65536", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["read", "holding", "0", "--unit", "256", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "write"
+title = "The client writes"
+
+[[stage.test]]
+name = "R18: one coil and one register"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["write", "coil", "172", "1", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 05 00 ac ff 00" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 05 00 ac ff 00" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "coil", "172", "0", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 05 00 ac 00 00" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 05 00 ac 00 00" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "3", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 00 03" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 00 03" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "0xbeef", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 be ef" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 be ef" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "-2", "--type", "i16", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 ff fe" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 ff fe" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: several values"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["write", "coil", "19", "1", "0", "1", "1", "0", "0", "1", "1", "1", "0", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 09 01 0f 00 13 00 0a 02 cd 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 0f 00 13 00 0a" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "10", "258", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 0b 01 10 00 01 00 02 04 00 0a 01 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 10 00 01 00 02" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: 32-bit values"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["write", "holding", "10", "21.5", "--type", "f32", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 0b 01 10 00 0a 00 02 04 41 ac 00 00" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 10 00 0a 00 02" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "10", "-2", "70000", "--type", "i32", "--word-order", "low-first", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 0f 01 10 00 0a 00 04 08 ff fe ff ff 11 70 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 10 00 0a 00 04" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: mask"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["mask", "4", "0xf2", "0x25", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 08 01 16 00 04 00 f2 00 25" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 08 01 16 00 04 00 f2 00 25" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: readwrite prints what was read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["readwrite", "3", "2", "14", "255", "0x00ff", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 0f 01 17 00 03 00 02 00 0e 00 02 04 00 ff 00 ff" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 17 04 00 fe 0a cd" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "3 254\n4 2765\n" } },
+]
+
+[[stage.test]]
+name = "R20: raw prints the response PDU"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["raw", "03", "00", "6b", "00", "01", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 6b 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 05 01 03 02 02 2b" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "03 02 02 2b\n" } },
+  { do = "spawn", id = "cli", args = ["raw", "07", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 02 01 07" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 03 01 87 01" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "87 01\n" } },
+]
+
+[[stage.test]]
+name = "R21: a write echo that differs is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "3", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 00 03" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 06 00 01 00 04" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["sluice:"] } },
+  { do = "spawn", id = "cli", args = ["write", "holding", "1", "3", "4", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 0b 01 10 00 01 00 02 04 00 03 00 04" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 06 01 10 00 01 00 01" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R23: a refused write"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["write", "holding", "2000", "1", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 06 07 d0 00 01" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 03 01 86 02" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["sluice: exception 02 (illegal data address)"] } },
+]
+
+[[stage.test]]
+name = "R18 R24: values that cannot be sent are usage errors"
+steps = [
+  { do = "run", args = ["write", "coil", "0", "2", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "0", "65536", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "0", "-1", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "0", "32768", "--type", "i16", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "discrete", "0", "1", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "65535", "1", "2", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "0", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["write", "holding", "0", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["raw", "0300", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["raw", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "--server", "127.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "watch"
+title = "Watch a device"
+
+[[stage.test]]
+name = "R15 R22: only changes are printed after the first poll"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["watch", "holding", "0", "2", "--interval", "50", "--polls", "4", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 01 00 02" },
+  { do = "expect", conn = "s", hex = "00 02 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 02 00 00 00 07 01 03 04 00 01 00 03" },
+  { do = "expect", conn = "s", hex = "00 03 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 03 00 00 00 07 01 03 04 00 01 00 03" },
+  { do = "expect", conn = "s", hex = "00 04 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 04 00 00 00 07 01 03 04 00 04 00 03" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 1\n1 2\n1 3\n0 4\n" } },
+]
+
+[[stage.test]]
+name = "R22: output appears at once, and Ctrl-C exits 0"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["watch", "holding", "0", "2", "--interval", "60000", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 07 00 08" },
+  { do = "expect_stdout", id = "cli", data = "0 7\n1 8\n" },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R22: a closed connection is opened again"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["watch", "holding", "0", "2", "--interval", "200", "--polls", "2", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 01 00 02" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "recv", conn = "t", save = "req", len = 12, at = [{ offset = 2, hex = "00 00 00 06 01 03 00 00 00 02" }] },
+  { do = "send", conn = "t", hex = "00 01 00 00 00 07 01 03 04 00 01 00 05", copy = [{ saved = "req", from = 0, len = 2, to = 0 }] },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "0 1\n1 2\n1 5\n" } },
+]
+
+[[stage.test]]
+name = "R22: two failures in a row give up"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["watch", "holding", "0", "2", "--interval", "200", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 07 01 03 04 00 01 00 02" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "recv", conn = "t", save = "req", len = 12, at = [{ offset = 2, hex = "00 00 00 06 01 03 00 00 00 02" }] },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["sluice:"] } },
+]
+
+[[stage.test]]
+name = "R22 R23: an exception ends the watch"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["watch", "holding", "0", "2", "--interval", "50", "--server", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "00 01 00 00 00 06 01 03 00 00 00 02" },
+  { do = "send", conn = "s", hex = "00 01 00 00 00 03 01 83 02" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["sluice: exception 02"] } },
+]
+
+[[stage.test]]
+name = "R14 R22: watch against your own server"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[[signal]]\ntable = \"input\"\naddress = 0\nkind = \"ramp\"\nmin = 1\nmax = 9\nstep = 1\nevery_ms = 600\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--listen", "127.0.0.1:{port}", "--config", "s.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 00 06 01 03 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 01 00 00 00 05 01 03 02 00 00" },
+  { do = "run", args = ["watch", "input", "0", "--interval", "1000", "--polls", "2", "--server", "127.0.0.1:{port}"], check = { exit = 0, stdout_ordered = ["0 ", "\n0 "] } },
+]

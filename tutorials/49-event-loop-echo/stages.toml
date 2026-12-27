@@ -1,0 +1,661 @@
+name = "Event-loop echo server"
+
+[[stage]]
+id = "cli"
+title = "Parse the command line"
+
+[[stage.test]]
+name = "R1: --help lists both subcommands"
+steps = [
+  { do = "run", args = ["--help"], check = { exit = 0, stdout_contains = ["serve", "swarm"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { exit = 0, stdout_contains = ["gyre"] } },
+]
+
+[[stage.test]]
+name = "R1: a missing or unknown subcommand is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+  { do = "run", args = ["bogus"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: values out of range are usage errors"
+steps = [
+  { do = "run", args = ["serve", "--port", "70000"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--buffer", "63"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-conns", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--idle-timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["swarm", "--port", "0"], check = { exit = 2 } },
+  { do = "run", args = ["swarm", "--connections", "0"], check = { exit = 2 } },
+  { do = "run", args = ["swarm", "--rounds", "0"], check = { exit = 2 } },
+  { do = "run", args = ["swarm", "--size", "33554433"], check = { exit = 2 } },
+  { do = "run", args = ["swarm", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "listen"
+title = "Wait for events"
+
+[[stage.test]]
+name = "R2: logs the address it listens on, and says nothing to a silent client"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "a" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R2: keeps accepting"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "pause", ms = 200 },
+  { do = "expect_silence", conn = "c", ms = 200 },
+]
+
+[[stage.test]]
+name = "R3: a taken address is an error that names it"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "echo"
+title = "Echo many connections"
+
+[[stage.test]]
+name = "R4: bytes come back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hello\n" },
+  { do = "expect", conn = "a", data = "hello\n" },
+]
+
+[[stage.test]]
+name = "R4: a part is echoed before the rest is sent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hel" },
+  { do = "expect", conn = "a", data = "hel" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "lo\n" },
+  { do = "expect", conn = "a", data = "lo\n" },
+]
+
+[[stage.test]]
+name = "R4: bytes that are not text"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 ff fe 0d 0a 80" },
+  { do = "expect", conn = "a", hex = "00 ff fe 0d 0a 80" },
+]
+
+[[stage.test]]
+name = "R5: several clients at once, in any order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "third\n" },
+  { do = "expect", conn = "c", data = "third\n" },
+  { do = "send", conn = "a", data = "first\n" },
+  { do = "expect", conn = "a", data = "first\n" },
+  { do = "send", conn = "b", data = "second\n" },
+  { do = "expect", conn = "b", data = "second\n" },
+  { do = "send", conn = "c", data = "again\n" },
+  { do = "expect", conn = "c", data = "again\n" },
+]
+
+[[stage.test]]
+name = "R5: a silent client does not delay another"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "hi\n" },
+  { do = "expect", conn = "b", data = "hi\n" },
+]
+
+[[stage.test]]
+name = "R6: a half-close gets everything back, then EOF"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "last words\n" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "last words\n" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R7: a client that leaves does not stop the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "unread\n" },
+  { do = "pause", ms = 100 },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "still here\n" },
+  { do = "expect", conn = "c", data = "still here\n" },
+]
+
+[[stage]]
+id = "partial"
+title = "Keep what the socket would not take"
+
+[[stage.test]]
+name = "R8: a large exchange arrives intact"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "exchange", conn = "a", send = "0123456789abcdef", expect = "0123456789abcdef", repeat = 262144 },
+]
+
+[[stage.test]]
+name = "R8: a reader that starts late loses nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "transfer", from = "a", to = "a", data = "0123456789abcde\n", repeat = 524288, delay_ms = 700 },
+]
+
+[[stage.test]]
+name = "R8: two large streams do not mix"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "race", parts = [{ conn = "a", send = "aaaaaaaaaaaaaaa\n", repeat = 131072, expect = "aaaaaaaaaaaaaaa\n" }, { conn = "b", send = "bbbbbbbbbbbbbbb\n", repeat = 131072, expect = "bbbbbbbbbbbbbbb\n" }] },
+]
+
+[[stage]]
+id = "backpressure"
+title = "Stop reading when full"
+
+[[stage.test]]
+name = "R9: a client that does not read is held back, not buffered without end"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 1000 },
+  { do = "drain", conn = "a" },
+]
+
+[[stage.test]]
+name = "R9: a held client delays nobody else"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 1000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "hi\n" },
+  { do = "expect", conn = "b", data = "hi\n" },
+  { do = "drain", conn = "a" },
+  { do = "send", conn = "a", data = "after\n" },
+  { do = "expect", conn = "a", data = "after\n" },
+]
+
+[[stage.test]]
+name = "R8, R9: the smallest buffer still moves everything"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--buffer", "64"] },
+  { do = "connect", conn = "a" },
+  { do = "exchange", conn = "a", send = "0123456789abcdef", expect = "0123456789abcdef", repeat = 16384 },
+]
+
+[[stage]]
+id = "halfclose"
+title = "Finish what is waiting"
+
+[[stage.test]]
+name = "R6: EOF with data waiting still sends all of it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 1000 },
+  { do = "shutdown_write", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "drain", conn = "a" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R6: EOF read while bytes still wait"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--buffer", "1048576"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 500 },
+  { do = "shutdown_write", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "drain", conn = "a" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R7: a reset with data waiting closes only that connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 1000 },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "fine\n" },
+  { do = "expect", conn = "b", data = "fine\n" },
+]
+
+[[stage]]
+id = "limit"
+title = "Cap the number of connections"
+
+[[stage.test]]
+name = "R10: one connection too many is closed at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-conns", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "b\n" },
+  { do = "expect", conn = "b", data = "b\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c", within_ms = 3000 },
+  { do = "await_stderr", id = "srv", text = "connection limit" },
+  { do = "send", conn = "a", data = "still\n" },
+  { do = "expect", conn = "a", data = "still\n" },
+]
+
+[[stage.test]]
+name = "R10: a closed connection frees its slot"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-conns", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "b\n" },
+  { do = "expect", conn = "b", data = "b\n" },
+]
+
+[[stage]]
+id = "idle"
+title = "Close what has gone quiet"
+
+[[stage.test]]
+name = "R12: an idle connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_silence", conn = "a", ms = 500 },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+  { do = "await_stderr", id = "srv", text = "idle timeout" },
+]
+
+[[stage.test]]
+name = "R12: every byte restarts the timer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1\n" },
+  { do = "expect", conn = "a", data = "1\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "2\n" },
+  { do = "expect", conn = "a", data = "2\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "3\n" },
+  { do = "expect", conn = "a", data = "3\n" },
+]
+
+[[stage.test]]
+name = "R12: a second connection has its own timer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 600 },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+  { do = "send", conn = "b", data = "b\n" },
+  { do = "expect", conn = "b", data = "b\n" },
+]
+
+[[stage.test]]
+name = "R12: a client that never reads is dropped"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1", "--max-conns", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 300 },
+  { do = "pause", ms = 2500 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "mine now\n" },
+  { do = "expect", conn = "b", data = "mine now\n" },
+]
+
+[[stage]]
+id = "swarm"
+title = "Connect without blocking"
+
+[[stage.test]]
+name = "R15, R17: one message to your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "5"], check = { exit = 0, stdout_ordered = ["connections: 1 ok, 0 failed\n", "bytes: 5 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R15: sends the pattern, then half-closes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "5"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcde" },
+  { do = "send", conn = "s", data = "abcde" },
+  { do = "expect_eof", conn = "s", within_ms = 3000 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sw", check = { exit = 0, stdout_ordered = ["connections: 1 ok, 0 failed\n", "bytes: 5 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R15: the pattern wraps after z, and the echo may come in parts"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "30"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "send", conn = "s", data = "abcdefg" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "hijklmnopqrstuvwxyzabcd" },
+  { do = "expect_eof", conn = "s", within_ms = 3000 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sw", check = { exit = 0, stdout_ordered = ["connections: 1 ok, 0 failed\n", "bytes: 30 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage]]
+id = "rounds"
+title = "Many connections, many rounds"
+
+[[stage.test]]
+name = "R15: each round waits for the last one's echo"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "3", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "expect_silence", conn = "s", ms = 200 },
+  { do = "send", conn = "s", data = "abcd" },
+  { do = "expect", conn = "s", data = "bcde" },
+  { do = "send", conn = "s", data = "bcde" },
+  { do = "expect", conn = "s", data = "cdef" },
+  { do = "send", conn = "s", data = "cdef" },
+  { do = "expect_eof", conn = "s", within_ms = 3000 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sw", check = { exit = 0, stdout_ordered = ["connections: 1 ok, 0 failed\n", "bytes: 12 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R14: all connections are in progress at once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "3", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "x", on = "l" },
+  { do = "recv", conn = "x", save = "x", len = 4 },
+  { do = "accept", conn = "y", on = "l" },
+  { do = "recv", conn = "y", save = "y", len = 4 },
+  { do = "accept", conn = "z", on = "l" },
+  { do = "recv", conn = "z", save = "z", len = 4 },
+  { do = "send", conn = "x", data = "----", copy = [{ saved = "x", from = 0, len = 4, to = 0 }] },
+  { do = "send", conn = "y", data = "----", copy = [{ saved = "y", from = 0, len = 4, to = 0 }] },
+  { do = "send", conn = "z", data = "----", copy = [{ saved = "z", from = 0, len = 4, to = 0 }] },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "close", conn = "x" },
+  { do = "expect_eof", conn = "y", within_ms = 3000 },
+  { do = "close", conn = "y" },
+  { do = "expect_eof", conn = "z", within_ms = 3000 },
+  { do = "close", conn = "z" },
+  { do = "wait", id = "sw", check = { exit = 0, stdout_ordered = ["connections: 3 ok, 0 failed\n", "bytes: 12 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R15: each connection has its own pattern"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "2", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "x", on = "l" },
+  { do = "expect", conn = "x", data = "abcd" },
+  { do = "accept", conn = "y", on = "l" },
+  { do = "expect", conn = "y", data = "bcde" },
+  { do = "send", conn = "x", data = "abcd" },
+  { do = "send", conn = "y", data = "bcde" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "close", conn = "x" },
+  { do = "expect_eof", conn = "y", within_ms = 3000 },
+  { do = "close", conn = "y" },
+  { do = "wait", id = "sw", check = { exit = 0, stdout_ordered = ["connections: 2 ok, 0 failed\n", "bytes: 8 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R14, R17: a hundred connections against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["swarm", "--port", "{port}", "--connections", "100", "--rounds", "20", "--size", "1000"], check = { exit = 0, stdout_ordered = ["connections: 100 ok, 0 failed\n", "bytes: 2000000 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R15: a message far bigger than the server's buffer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--buffer", "1024"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["swarm", "--port", "{port}", "--connections", "4", "--rounds", "2", "--size", "1048576"], check = { exit = 0, stdout_ordered = ["connections: 4 ok, 0 failed\n", "bytes: 8388608 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R15: a message too big for any socket buffer is read while it is sent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--buffer", "1024"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "33554432"], check = { exit = 0, stdout_ordered = ["connections: 1 ok, 0 failed\n", "bytes: 33554432 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage]]
+id = "failures"
+title = "Report what went wrong"
+
+[[stage.test]]
+name = "R16: a refused connection"
+steps = [
+  { do = "run", args = ["swarm", "--port", "{port}", "--connections", "3"], check = { exit = 1, stdout_ordered = ["connections: 0 ok, 3 failed\n", "bytes: 0 echoed\n", "elapsed: ", " ms\n"], stderr_contains = ["connection 0", "127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R16: a connection that is never answered times out"
+steps = [
+  { do = "stall", id = "dead" },
+  { do = "run", args = ["swarm", "--port", "{port}", "--timeout", "1", "--connections", "1", "--rounds", "1", "--size", "4"], check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 0 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R16: a server that never replies times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--timeout", "1", "--connections", "1", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 0 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R16: a wrong byte"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "send", conn = "s", data = "abcX" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 0 echoed\n", "elapsed: ", " ms\n"], stderr_contains = ["connection 0"] } },
+]
+
+[[stage.test]]
+name = "R16: EOF before the echo is complete"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "2", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "send", conn = "s", data = "abcd" },
+  { do = "expect", conn = "s", data = "bcde" },
+  { do = "send", conn = "s", data = "bc" },
+  { do = "pause", ms = 100 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 4 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R16: an extra byte"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "send", conn = "s", data = "abcd!" },
+  { do = "pause", ms = 100 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 4 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R16: one failure does not stop the others"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "2", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "x", on = "l" },
+  { do = "recv", conn = "x", save = "x", len = 4 },
+  { do = "accept", conn = "y", on = "l" },
+  { do = "recv", conn = "y", save = "y", len = 4 },
+  { do = "send", conn = "y", data = "????" },
+  { do = "close", conn = "y" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "x", data = "----", copy = [{ saved = "x", from = 0, len = 4, to = 0 }] },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "close", conn = "x" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 1 ok, 1 failed\n", "bytes: 4 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R18: the server reads its table"
+steps = [
+  { do = "write_file", path = "gyre.toml", content = "[server]\nport = {port}\nmax_conns = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "gyre.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b", within_ms = 3000 },
+]
+
+[[stage.test]]
+name = "R18: the environment can name the file"
+steps = [
+  { do = "write_file", path = "gyre.toml", content = "[server]\nport = {port}\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { GYRE_CONFIG = "gyre.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+]
+
+[[stage.test]]
+name = "R18: the environment beats the file"
+steps = [
+  { do = "write_file", path = "gyre.toml", content = "[server]\nport = {port2}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "gyre.toml"], env = { GYRE_PORT = "{port}" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+]
+
+[[stage.test]]
+name = "R18: a flag beats the environment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { GYRE_PORT = "{port2}" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+]
+
+[[stage.test]]
+name = "R18: swarm reads its table"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "write_file", path = "gyre.toml", content = "[swarm]\nport = {port}\nconnections = 2\nrounds = 3\nsize = 5\n" },
+  { do = "run", args = ["swarm", "--config", "gyre.toml"], check = { exit = 0, stdout_ordered = ["connections: 2 ok, 0 failed\n", "bytes: 30 echoed\n", "elapsed: ", " ms\n"] } },
+]
+
+[[stage.test]]
+name = "R18: a bad file is a usage error that names it"
+steps = [
+  { do = "write_file", path = "gyre.toml", content = "[server]\nprot = 7\n" },
+  { do = "run", args = ["serve", "--config", "gyre.toml"], check = { exit = 2, stderr_contains = ["gyre.toml"] } },
+  { do = "write_file", path = "small.toml", content = "[server]\nbuffer = 1\n" },
+  { do = "run", args = ["serve", "--config", "small.toml"], check = { exit = 2, stderr_contains = ["small.toml"] } },
+  { do = "run", args = ["serve", "--config", "absent.toml"], check = { exit = 2, stderr_contains = ["absent.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly"
+
+[[stage.test]]
+name = "R19: Ctrl-C exits 0 and says what was done"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hello\n" },
+  { do = "expect", conn = "a", data = "hello\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0, stderr_contains = ["served 1 connections, echoed 6 bytes"] } },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R19: a client that is not reading does not keep the server alive"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "abcdefghijk", limit = 67108864, ms = 300 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R20: an interrupted swarm still reports"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sw", args = ["swarm", "--port", "{port}", "--connections", "1", "--rounds", "1", "--size", "4"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "abcd" },
+  { do = "interrupt", id = "sw" },
+  { do = "wait", id = "sw", check = { exit = 1, stdout_ordered = ["connections: 0 ok, 1 failed\n", "bytes: 0 echoed\n", "elapsed: ", " ms\n"] } },
+]

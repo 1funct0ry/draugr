@@ -1,0 +1,1109 @@
+name = "STUN client and server"
+
+[[stage]]
+id = "header"
+title = "Read the header"
+
+[[stage.test]]
+name = "R1: a bare Binding request"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 0, stdout = "Binding request\ntransaction 000102030405060708090a0b\n" } },
+]
+
+[[stage.test]]
+name = "R1: the four classes"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\n" } },
+  { do = "run", args = ["decode"], stdin = "00 11 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae\n", check = { exit = 0, stdout = "Binding indication\ntransaction b7e7a701bc34d686fa87dfae\n" } },
+  { do = "run", args = ["decode"], stdin = "01 01 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\n" } },
+  { do = "run", args = ["decode"], stdin = "01 11 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae\n", check = { exit = 0, stdout = "Binding error response\ntransaction b7e7a701bc34d686fa87dfae\n" } },
+]
+
+[[stage.test]]
+name = "R1: another method is printed by number"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 03 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 0, stdout = "method 0x003 request\ntransaction 000102030405060708090a0b\n" } },
+  { do = "run", args = ["decode"], stdin = "01 13 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 0, stdout = "method 0x003 error response\ntransaction 000102030405060708090a0b\n" } },
+]
+
+[[stage.test]]
+name = "R1: an RFC 3489 message has a 32 digit transaction ID"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 0, stdout = "Binding request (RFC 3489)\ntransaction 0c0d0e0f000102030405060708090a0b\n" } },
+]
+
+[[stage.test]]
+name = "R1: whitespace between hex pairs does not matter"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00010000 2112A442\n\n  000102030405\t060708090a0b\n", check = { exit = 0, stdout = "Binding request\ntransaction 000102030405060708090a0b\n" } },
+]
+
+[[stage.test]]
+name = "R2: too short"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 21 12 a4 42\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: top type bits set"
+steps = [
+  { do = "run", args = ["decode"], stdin = "40 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "80 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: length does not match"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 04 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 00 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: length not a multiple of four"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 02 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: not hex"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 zz", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 0", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: longer than 2048 bytes"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 07 f0 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 89 99 07 ec 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "attributes"
+title = "Walk the attributes"
+
+[[stage.test]]
+name = "R3: text attributes and their padding"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 24 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 10 53 54 55 4e 20 74 65 73 74 20 63 6c 69 65 6e 74 00 06 00 09 65 76 74 6a 3a 68 36 76 59 20 20 20\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"STUN test client\"\nUSERNAME \"evtj:h6vY\"\n" } },
+]
+
+[[stage.test]]
+name = "R3: every padding length"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 24 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 01 61 ff ff ff 80 22 00 02 61 62 ff ff 80 22 00 03 61 62 63 ff 80 22 00 04 61 62 63 64 80 22 00 00\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"a\"\nSOFTWARE \"ab\"\nSOFTWARE \"abc\"\nSOFTWARE \"abcd\"\nSOFTWARE \"\"\n" } },
+]
+
+[[stage.test]]
+name = "R3: unknown types show their length"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 1c 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 24 00 04 6e 00 01 ff 80 29 00 08 00 00 00 00 00 00 00 00 7f ff 00 02 61 62 00 00\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\n0x0024 (4 bytes)\n0x8029 (8 bytes)\n0x7fff (2 bytes)\n" } },
+]
+
+[[stage.test]]
+name = "R3: an error code and a list of types"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 11 00 28 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 06 00 02 7f ff 00 03 00 00\n", check = { exit = 0, stdout = "Binding error response\ntransaction b7e7a701bc34d686fa87dfae\nERROR-CODE 420 \"Unknown Attribute\"\nUNKNOWN-ATTRIBUTES 0x0002 0x7fff 0x0003\n" } },
+]
+
+[[stage.test]]
+name = "R3: text is quoted safely"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 10 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 0a 61 1b 5b 32 4a 22 5c 0a c3 a9 00 00\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"a\\x1b[2J\\x22\\x5c\\x0a\\xc3\\xa9\"\n" } },
+]
+
+[[stage.test]]
+name = "R2: an attribute runs past the end"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 00 08 61 62 63 64\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "00 01 00 04 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 ff fc\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage.test]]
+name = "R2: impossible known attributes"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 11 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 03 00 00 04 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 11 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 04 00 00 07 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 11 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 04 00 00 04 64\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 11 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 0a 00 03 00 02 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "addresses"
+title = "Decode addresses"
+
+[[stage.test]]
+name = "R4: MAPPED-ADDRESS, IPv4"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 01 00 0c 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 01 00 08 00 01 80 55 c0 00 02 01\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nMAPPED-ADDRESS 192.0.2.1:32853\n" } },
+]
+
+[[stage.test]]
+name = "R4: XOR-MAPPED-ADDRESS from RFC 5769, IPv4"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 01 00 1c 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 0b 74 65 73 74 20 76 65 63 74 6f 72 20 00 20 00 08 00 01 a1 47 e1 12 a6 43\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"test vector\"\nXOR-MAPPED-ADDRESS 192.0.2.1:32853\n" } },
+]
+
+[[stage.test]]
+name = "R4: XOR-MAPPED-ADDRESS from RFC 5769, IPv6"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 01 00 18 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 20 00 14 00 02 a1 47 01 13 a9 fa a5 d3 f1 79 bc 25 f4 b5 be d2 b9 d9\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nXOR-MAPPED-ADDRESS [2001:db8:1234:5678:11:2233:4455:6677]:32853\n" } },
+]
+
+[[stage.test]]
+name = "R4: MAPPED-ADDRESS, IPv6"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 01 00 18 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 01 00 14 00 02 80 55 20 01 0d b8 12 34 56 78 00 11 22 33 44 55 66 77\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nMAPPED-ADDRESS [2001:db8:1234:5678:11:2233:4455:6677]:32853\n" } },
+]
+
+[[stage.test]]
+name = "R2: bad address family or size"
+steps = [
+  { do = "run", args = ["decode"], stdin = "01 01 00 0c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 08 00 03 00 01 7f 00 00 01\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 01 00 0c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 02 00 01 7f 00 00 01\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 14 00 01 00 01 20 01 0d b8 12 34 56 78 00 11 22 33 44 55 66 77\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "01 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 02 00 01 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "fingerprint"
+title = "Check the fingerprint"
+
+[[stage.test]]
+name = "R5: a correct FINGERPRINT"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04 6e 8e 9f 89\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"glimpse\"\nFINGERPRINT ok\n" } },
+]
+
+[[stage.test]]
+name = "R5: one flipped bit is bad"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04 6e 8e 9f 88\n", check = { exit = 1, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"glimpse\"\nFINGERPRINT bad\n", stderr_contains = ["check failed"] } },
+]
+
+[[stage.test]]
+name = "R5: a changed byte is noticed"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 07 47 6c 69 6d 70 73 65 00 80 28 00 04 6e 8e 9f 89\n", check = { exit = 1, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"Glimpse\"\nFINGERPRINT bad\n", stderr_contains = ["check failed"] } },
+]
+
+[[stage.test]]
+name = "R5: FINGERPRINT must be last"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 28 00 04 fd f6 ae 02 80 22 00 07 67 6c 69 6d 70 73 65 00\n", check = { exit = 1, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nFINGERPRINT bad\nSOFTWARE \"glimpse\"\n", stderr_contains = ["check failed"] } },
+]
+
+[[stage.test]]
+name = "R2: FINGERPRINT of the wrong size"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 28 00 02 00 00 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "server"
+title = "Answer a Binding request over UDP"
+
+[[stage.test]]
+name = "R7,R8: the response holds your address"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R8: the transaction ID is copied, and asking twice works"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R8: FINGERPRINT in, FINGERPRINT out"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 00 07 68 61 72 6e 65 73 73 00 80 28 00 04 97 b1 2b 49" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 20 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04 81 4f 10 49" },
+]
+
+[[stage.test]]
+name = "R8: --software changes or removes SOFTWARE"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--software", "abc"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 03 61 62 63 00" },
+  { do = "spawn", id = "two", args = ["serve", "--port", "{port2}", "--software", ""] },
+  { do = "await_stderr", id = "two", text = "listening on" },
+  { do = "udp_open", sock = "d", port = "{port2}" },
+  { do = "udp_send", sock = "d", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_recv", sock = "d", save = "r", len = 32, at = [{ offset = 0, hex = "01 01 00 0c 21 12 a4 42" }] },
+]
+
+[[stage.test]]
+name = "R7: a port in use is an error"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["glimpse:"] } },
+]
+
+[[stage.test]]
+name = "R14: Ctrl-C stops the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage]]
+id = "rules"
+title = "Discard, refuse and serve old clients"
+
+[[stage.test]]
+name = "R9: malformed datagrams get silence"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 04 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_send", sock = "c", hex = "c0 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 00 08 61 62 63 64" },
+  { do = "udp_send", sock = "c", hex = "00 01 07 f0 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 89 99 07 ec 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R9: a wrong FINGERPRINT gets silence"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 28 00 04 5b 0f f6 fd" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 28 00 04 5b 0f f6 fc 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R9: indications, responses and other methods get silence"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 11 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 0c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43" },
+  { do = "udp_send", sock = "c", hex = "01 11 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 0f 00 00 04 00 42 61 64 20 52 65 71 75 65 73 74 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R10: an unknown required attribute gets 420"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 7f ff 00 02 61 62 00 00" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 02 7f ff 00 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R10: each unknown type once, in order, with FINGERPRINT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 28 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 24 00 04 61 62 63 64 80 29 00 01 78 00 00 00 00 03 00 04 00 00 00 06 00 24 00 04 61 62 63 64 80 28 00 04 e7 84 33 eb" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 38 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 04 00 24 00 03 80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04 38 a1 be 34" },
+]
+
+[[stage.test]]
+name = "R10: unknown optional attributes are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 10 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 29 00 08 00 00 00 00 00 00 00 00 ff ff 00 00" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R10: an indication is never answered, even then"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 11 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 7f ff 00 02 61 62 00 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R11: an RFC 3489 client gets MAPPED-ADDRESS"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 08 00 01 6a 2e 7f 00 00 01 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R11: its CHANGE-REQUEST is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 08 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b 00 03 00 04 00 00 00 06" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 30 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 02 00 03 00 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage]]
+id = "client"
+title = "Ask a server"
+
+[[stage.test]]
+name = "R16,R17: the request, and the address printed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }, { offset = 20, hex = "80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 1c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 22 00 04 66 61 6b 65 80 28 00 04 55 02 90 39", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 40, at = 44, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R16: each query has a new transaction ID"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 c1 4f 1b ba", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "two", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }], differs = { saved = "req", offset = 8, len = 12 } },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47", copy = [{ saved = "two", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R16: --software empty leaves only FINGERPRINT"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--software", ""] },
+  { do = "udp_recv", sock = "s", save = "req", len = 28, at = [{ offset = 0, hex = "00 01 00 08 21 12 a4 42" }], verify = [{ hash = "crc32", over = 20, at = 24, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 c1 4f 1b ba", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R18: MAPPED-ADDRESS from an old server"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 9c 40 cb 00 71 05", copy = [{ saved = "req", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R18: XOR-MAPPED-ADDRESS wins over MAPPED-ADDRESS"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 20 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 00 01 0a 00 00 01 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 fe 40 2d b0", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 44, at = 48, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R18: another transaction is ignored"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 01 00 08 00 01 00 01 0a 00 00 01" },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 c1 4f 1b ba", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R18: a wrong FINGERPRINT, an echo and junk are ignored"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 00 01 0a 00 00 01 80 28 00 04 f5 97 1d c4", copy = [{ saved = "req", from = 8, len = 12, to = 8 }] },
+  { do = "udp_replay", sock = "s", saved = "req" },
+  { do = "udp_send", sock = "s", data = "junk" },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 c1 4f 1b ba", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R19: an error response"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 11 00 2c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 02 80 22 00 00 80 28 00 04 8b 80 9b fb", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 56, at = 60, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["error 420: Unknown Attribute"] } },
+]
+
+[[stage.test]]
+name = "R19: the reason cannot control the terminal"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 11 00 18 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 09 00 00 05 00 61 1b 5b 32 4a 00 00 00 80 28 00 04 17 30 e7 5c", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 36, at = 40, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["error 500: a\\x1b[2J"] } },
+]
+
+[[stage.test]]
+name = "R19: an error without ERROR-CODE, or an unknown required attribute, fails"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 11 00 10 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 80 22 00 01 78 00 00 00 80 28 00 04 3a 6d 86 14", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 28, at = 32, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 18 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 7f ff 00 00 80 28 00 04 8c cc d4 a8", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 36, at = 40, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 10 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 80 22 00 01 78 00 00 00 80 28 00 04 64 19 2d 41", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 28, at = 32, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+]
+
+[[stage.test]]
+name = "R17: against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "run", args = ["query", "--port", "{port}", "--bind", "127.0.0.1:27183"], check = { stdout = "127.0.0.1:27183\n" } },
+]
+
+[[stage]]
+id = "retransmit"
+title = "Retransmit and give up"
+
+[[stage.test]]
+name = "R20: the same bytes, three times, with doubling waits"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--rto", "400", "--rc", "3", "--rm", "4"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_expect_silence", sock = "s", ms = 250 },
+  { do = "udp_recv", sock = "s", save = "b", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }], same = { saved = "req", offset = 0, len = 40 }, within_ms = 600 },
+  { do = "udp_expect_silence", sock = "s", ms = 550 },
+  { do = "udp_recv", sock = "s", save = "c", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }], same = { saved = "req", offset = 0, len = 40 }, within_ms = 800 },
+  { do = "udp_expect_silence", sock = "s", ms = 1000 },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["no response from 127.0.0.1:{port} after 3 requests"] } },
+]
+
+[[stage.test]]
+name = "R20: an answer to the second send is accepted"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--rto", "200"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }], same = { saved = "req", offset = 0, len = 40 } },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 80 28 00 04 c1 4f 1b ba", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R20: ignored datagrams do not restart the clock"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--rto", "400", "--rc", "2", "--rm", "1"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "pause", ms = 250 },
+  { do = "udp_send", sock = "s", data = "junk" },
+  { do = "udp_recv", sock = "s", save = "b", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }], verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }], same = { saved = "req", offset = 0, len = 40 }, within_ms = 450 },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["after 2 requests"] } },
+]
+
+[[stage.test]]
+name = "R20: nothing listening fails at once"
+steps = [
+  { do = "run", args = ["query", "--port", "{port}", "--rto", "60000"], check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+]
+
+[[stage]]
+id = "tcp"
+title = "STUN over TCP"
+
+[[stage.test]]
+name = "R7,R12: a request over TCP"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+]
+
+[[stage.test]]
+name = "R12: a request in three pieces"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 21 12 a4 42 00 01 02" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+]
+
+[[stage.test]]
+name = "R12: a body split across reads"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "07 68 61 72 6e 65 73 73" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 80 28 00 04 97 b1 2b 49" },
+  { do = "recv", conn = "a", save = "f", len = 52, at = [{ offset = 0, hex = "01 01 00 20 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 44, hex = "80 28 00 04" }] },
+]
+
+[[stage.test]]
+name = "R12: two requests in one write"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 00 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+]
+
+[[stage.test]]
+name = "R12: discarded messages leave the connection open"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 11 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 28 00 04 5b 0f f6 fd 00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 22 00 08 61 62 63 64" },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+]
+
+[[stage.test]]
+name = "R12: a header with top bits set closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "c0 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R12: a header with length not a multiple of four closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 03 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R12: a header with too long closes the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 0f a0 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "expect_eof", conn = "a", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R14: Ctrl-C with a connection open"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R21: the client reads a response split in two"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--transport", "tcp"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "recv", conn = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }] },
+  { do = "send", conn = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01", copy = [{ saved = "req", from = 8, len = 12, to = 8 }] },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", hex = "bd 52 ea 12 d5 47 80 22 00 04 66 61 6b 65" },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R21: the connection closes early"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--transport", "tcp"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "recv", conn = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }] },
+  { do = "send", conn = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00", copy = [{ saved = "req", from = 8, len = 12, to = 8 }] },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+]
+
+[[stage.test]]
+name = "R21: --timeout limits the wait"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--transport", "tcp", "--timeout", "500"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "recv", conn = "s", save = "req", len = 40, at = [{ offset = 0, hex = "00 01 00 14 21 12 a4 42" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["glimpse:"] } },
+]
+
+[[stage.test]]
+name = "R21: nothing listening"
+steps = [
+  { do = "run", args = ["query", "--transport", "tcp", "--port", "{port}"], check = { exit = 1, stderr_contains = ["glimpse:"] } },
+]
+
+[[stage.test]]
+name = "R17,R21: against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "run", args = ["query", "--transport", "tcp", "--port", "{port}"], check = { stdout_contains = ["127.0.0.1:"] } },
+]
+
+[[stage]]
+id = "integrity"
+title = "Check message integrity"
+
+[[stage.test]]
+name = "R6: the RFC 5769 request"
+steps = [
+  { do = "run", args = ["decode", "--password", "VOkJxbRl1RmTxUk/WvJxBt"], stdin = "00 01 00 58 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 10 53 54 55 4e 20 74 65 73 74 20 63 6c 69 65 6e 74 00 24 00 04 6e 00 01 ff 80 29 00 08 93 2f f9 b1 51 26 3b 36 00 06 00 09 65 76 74 6a 3a 68 36 76 59 20 20 20 00 08 00 14 9a ea a7 0c bf d8 cb 56 78 1e f2 b5 b2 d3 f2 49 c1 b5 71 a2 80 28 00 04 e5 7a 3b cf\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"STUN test client\"\n0x0024 (4 bytes)\n0x8029 (8 bytes)\nUSERNAME \"evtj:h6vY\"\nMESSAGE-INTEGRITY ok\nFINGERPRINT ok\n" } },
+]
+
+[[stage.test]]
+name = "R6: the RFC 5769 IPv4 and IPv6 responses"
+steps = [
+  { do = "run", args = ["decode", "--password", "VOkJxbRl1RmTxUk/WvJxBt"], stdin = "01 01 00 3c 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 0b 74 65 73 74 20 76 65 63 74 6f 72 20 00 20 00 08 00 01 a1 47 e1 12 a6 43 00 08 00 14 2b 91 f5 99 fd 9e 90 c3 8c 74 89 f9 2a f9 ba 53 f0 6b e7 d7 80 28 00 04 c0 7d 4c 96\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"test vector\"\nXOR-MAPPED-ADDRESS 192.0.2.1:32853\nMESSAGE-INTEGRITY ok\nFINGERPRINT ok\n" } },
+  { do = "run", args = ["decode", "--password", "VOkJxbRl1RmTxUk/WvJxBt"], stdin = "01 01 00 48 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 0b 74 65 73 74 20 76 65 63 74 6f 72 20 00 20 00 14 00 02 a1 47 01 13 a9 fa a5 d3 f1 79 bc 25 f4 b5 be d2 b9 d9 00 08 00 14 a3 82 95 4e 4b e6 7b f1 17 84 c9 7c 82 92 c2 75 bf e3 ed 41 80 28 00 04 c8 fb 0b 4c\n", check = { exit = 0, stdout = "Binding success response\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"test vector\"\nXOR-MAPPED-ADDRESS [2001:db8:1234:5678:11:2233:4455:6677]:32853\nMESSAGE-INTEGRITY ok\nFINGERPRINT ok\n" } },
+]
+
+[[stage.test]]
+name = "R6: a wrong password is bad"
+steps = [
+  { do = "run", args = ["decode", "--password", "nope"], stdin = "00 01 00 58 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 10 53 54 55 4e 20 74 65 73 74 20 63 6c 69 65 6e 74 00 24 00 04 6e 00 01 ff 80 29 00 08 93 2f f9 b1 51 26 3b 36 00 06 00 09 65 76 74 6a 3a 68 36 76 59 20 20 20 00 08 00 14 9a ea a7 0c bf d8 cb 56 78 1e f2 b5 b2 d3 f2 49 c1 b5 71 a2 80 28 00 04 e5 7a 3b cf\n", check = { exit = 1, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"STUN test client\"\n0x0024 (4 bytes)\n0x8029 (8 bytes)\nUSERNAME \"evtj:h6vY\"\nMESSAGE-INTEGRITY bad\nFINGERPRINT ok\n", stderr_contains = ["check failed"] } },
+]
+
+[[stage.test]]
+name = "R6: without a password nothing is checked"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 58 21 12 a4 42 b7 e7 a7 01 bc 34 d6 86 fa 87 df ae 80 22 00 10 53 54 55 4e 20 74 65 73 74 20 63 6c 69 65 6e 74 00 24 00 04 6e 00 01 ff 80 29 00 08 93 2f f9 b1 51 26 3b 36 00 06 00 09 65 76 74 6a 3a 68 36 76 59 20 20 20 00 08 00 14 9a ea a7 0c bf d8 cb 56 78 1e f2 b5 b2 d3 f2 49 c1 b5 71 a2 80 28 00 04 e5 7a 3b cf\n", check = { exit = 0, stdout = "Binding request\ntransaction b7e7a701bc34d686fa87dfae\nSOFTWARE \"STUN test client\"\n0x0024 (4 bytes)\n0x8029 (8 bytes)\nUSERNAME \"evtj:h6vY\"\nMESSAGE-INTEGRITY not checked\nFINGERPRINT ok\n" } },
+]
+
+[[stage.test]]
+name = "R6: both kinds in one message"
+steps = [
+  { do = "run", args = ["decode", "--password", "secret"], stdin = "00 01 00 50 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 29 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78 00 1c 00 20 84 36 57 29 34 4b 40 4b 5e 05 4d 95 25 34 8c 9e b1 cf 90 32 08 48 9f 50 27 b0 fd 61 be 12 1c 58 80 28 00 04 17 09 c9 c0\n", check = { exit = 0, stdout = "Binding request\ntransaction 000102030405060708090a0b\nUSERNAME \"alice\"\nMESSAGE-INTEGRITY ok\nMESSAGE-INTEGRITY-SHA256 ok\nFINGERPRINT ok\n" } },
+]
+
+[[stage.test]]
+name = "R6: the password can come from the environment"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 50 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 29 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78 00 1c 00 20 84 36 57 29 34 4b 40 4b 5e 05 4d 95 25 34 8c 9e b1 cf 90 32 08 48 9f 50 27 b0 fd 61 be 12 1c 58 80 28 00 04 17 09 c9 c0\n", check = { exit = 0, stdout = "Binding request\ntransaction 000102030405060708090a0b\nUSERNAME \"alice\"\nMESSAGE-INTEGRITY ok\nMESSAGE-INTEGRITY-SHA256 ok\nFINGERPRINT ok\n" }, env = { GLIMPSE_PASSWORD = "secret" } },
+]
+
+[[stage.test]]
+name = "R2: integrity attributes of the wrong size"
+steps = [
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 08 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+  { do = "run", args = ["decode"], stdin = "00 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 1c 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n", check = { exit = 1, stdout = "", stderr_contains = ["invalid message"] } },
+]
+
+[[stage]]
+id = "auth"
+title = "Short-term credentials"
+
+[[stage.test]]
+name = "R15: SHA-256 in, SHA-256 out"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 1c 00 20 9f 96 90 de 73 b5 da dd 60 cb 15 05 1d 6b 87 45 79 48 86 bb 41 04 c2 18 7e 4e 08 6f f8 dc 48 20" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 3c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 00 1c 00 20 f6 0a 5a 05 e7 2c af 8b f6 51 54 1f 52 be 19 c9 4d 78 ac 12 52 0c 40 6c 90 b5 57 a4 a6 32 9d 02" },
+]
+
+[[stage.test]]
+name = "R15: SHA-1 in, SHA-1 out"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 29 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 00 08 00 14 4f f5 43 56 ce 88 49 f8 fb b6 35 1f f5 79 a2 4d 0d e1 48 76" },
+]
+
+[[stage.test]]
+name = "R15: with both, only SHA-256 comes back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 50 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 29 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78 00 1c 00 20 84 36 57 29 34 4b 40 4b 5e 05 4d 95 25 34 8c 9e b1 cf 90 32 08 48 9f 50 27 b0 fd 61 be 12 1c 58 80 28 00 04 17 09 c9 c0" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 44 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 00 1c 00 20 f6 0a 5a 05 e7 2c af 8b f6 51 54 1f 52 be 19 c9 4d 78 ac 12 52 0c 40 6c 90 b5 57 a4 a6 32 9d 02 80 28 00 04 80 ea 4f 23" },
+]
+
+[[stage.test]]
+name = "R15: only the SHA-256 value is checked when both are there"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 48 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 28 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78 00 1c 00 20 9d be b3 f0 e5 42 b9 30 e0 f1 7b 40 c3 3d c4 f1 7a be 87 7a 9e 2b ba e8 33 c2 fe 4e 90 d1 3b d1" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 3c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 00 1c 00 20 f6 0a 5a 05 e7 2c af 8b f6 51 54 1f 52 be 19 c9 4d 78 ac 12 52 0c 40 6c 90 b5 57 a4 a6 32 9d 02" },
+]
+
+[[stage.test]]
+name = "R15: missing USERNAME or integrity gets 400"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 20 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 0f 00 00 04 00 42 61 64 20 52 65 71 75 65 73 74 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 0c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 20 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 0f 00 00 04 00 42 61 64 20 52 65 71 75 65 73 74 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 1c 00 20 33 d5 69 07 d3 4d 78 09 c6 93 b9 a3 38 ca 55 e8 11 ee 04 7b 5a fe 8a fa 01 2e 21 91 31 8b 76 3c" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 20 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 0f 00 00 04 00 42 61 64 20 52 65 71 75 65 73 74 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 08 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 80 28 00 04 5b 0f f6 fc" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 28 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 0f 00 00 04 00 42 61 64 20 52 65 71 75 65 73 74 00 80 22 00 07 67 6c 69 6d 70 73 65 00 80 28 00 04 00 d3 d9 4c" },
+]
+
+[[stage.test]]
+name = "R15: wrong user or password gets 401"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 2c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 03 62 6f 62 00 00 1c 00 20 d8 a3 99 f9 e7 36 73 f8 41 68 24 95 4b 70 88 89 1c d6 d9 a9 3c c7 ff 82 ff ae 55 5a b4 4b 39 a6" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 13 00 00 04 01 55 6e 61 75 74 68 65 6e 74 69 63 61 74 65 64 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 1c 00 20 53 e0 67 88 e0 c1 88 88 7c 59 a1 cc fd bc 1c 92 b5 67 92 5e 71 e5 cd c7 ee 08 92 0b e2 9a 45 c9" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 13 00 00 04 01 55 6e 61 75 74 68 65 6e 74 69 63 61 74 65 64 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 28 9a 95 6a d3 2f 55 f7 b1 cb b5 f6 88 11 17 c2 6b 9c 38 e8" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 24 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 13 00 00 04 01 55 6e 61 75 74 68 65 6e 74 69 63 61 74 65 64 00 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R15: attributes after the integrity value are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 2c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 08 00 14 29 8c fd fd 20 05 f5 50 b5 70 b2 be 7b cb d6 d2 54 13 00 78 7f ff 00 02 7a 7a 00 00" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00 00 08 00 14 4f f5 43 56 ce 88 49 f8 fb b6 35 1f f5 79 a2 4d 0d e1 48 76" },
+]
+
+[[stage.test]]
+name = "R15: a 420 is signed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 38 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 7f ff 00 01 61 00 00 00 00 1c 00 20 bc 1b de 05 ce 36 ef 7e 0b 1d 11 be f3 45 a7 3d 27 81 5e 85 6d 79 fc 7c 21 83 1e ba 6b a7 50 92" },
+  { do = "udp_expect", sock = "c", hex = "01 11 00 54 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 09 00 15 00 00 04 14 55 6e 6b 6e 6f 77 6e 20 41 74 74 72 69 62 75 74 65 00 00 00 00 0a 00 02 7f ff 00 00 80 22 00 07 67 6c 69 6d 70 73 65 00 00 1c 00 20 27 21 06 95 4d a5 42 60 71 79 cb c3 58 fe b9 00 1c 62 ac 92 be a4 88 83 b4 2d a7 54 f7 d2 45 a7" },
+]
+
+[[stage.test]]
+name = "R15: a bad indication gets silence"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 11 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 1c 00 20 3f 4c 5c cd 2f 37 8c cc f3 35 2b b1 48 14 27 2e 98 62 7a 2a 89 95 2b 36 63 80 70 d7 1a a2 ac 83" },
+  { do = "udp_send", sock = "c", hex = "00 11 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R8: without credentials the server ignores them"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 30 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 06 00 05 61 6c 69 63 65 00 00 00 00 1c 00 20 9f 96 90 de 73 b5 da dd 60 cb 15 05 1d 6b 87 45 79 48 86 bb 41 04 c2 18 7e 4e 08 6f f8 dc 48 20" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" },
+]
+
+[[stage.test]]
+name = "R16: the request carries both integrity values"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 112, at = [{ offset = 0, hex = "00 01 00 5c 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha1", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "sha256", key = "secret", over = 68, at = 72, patch = [{ offset = 2, hex = "00 54" }] }, { hash = "crc32", over = 104, at = 108, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 1c 00 20 9c cc 35 ef ee b4 b2 2e 77 f6 f2 41 2a 47 3d 68 df 4f 94 37 07 6a 1c 5d d8 8e e0 03 da 52 0f a0 80 28 00 04 c9 c7 70 e9", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R16: --integrity picks one"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret", "--integrity", "sha256"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 88, at = [{ offset = 0, hex = "00 01 00 44 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha256", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 3c" }] }, { hash = "crc32", over = 80, at = 84, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 1c 00 20 9c cc 35 ef ee b4 b2 2e 77 f6 f2 41 2a 47 3d 68 df 4f 94 37 07 6a 1c 5d d8 8e e0 03 da 52 0f a0 80 28 00 04 c9 c7 70 e9", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret", "--integrity", "sha1"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 76, at = [{ offset = 0, hex = "00 01 00 38 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha1", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 2c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 08 00 14 0a 46 0b 36 2c 7b 3e d1 1a bb 0d 2c a8 2e 19 0c 02 ff 41 75 80 28 00 04 24 f1 35 c2", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha1", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 24" }] }, { hash = "crc32", over = 56, at = 60, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R22: a forged response is ignored"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 112, at = [{ offset = 0, hex = "00 01 00 5c 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha1", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "sha256", key = "secret", over = 68, at = 72, patch = [{ offset = 2, hex = "00 54" }] }, { hash = "crc32", over = 104, at = 108, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 00 01 0a 00 00 01 00 1c 00 20 6b c6 aa 2c 0a 4f dc c7 8b ed d1 f5 43 79 38 74 ac db f1 12 3a 3e 5f f7 51 ad 30 b1 64 1a 5d 11 80 28 00 04 89 8c 08 a5", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "wrong", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 14 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 00 02 0a 00 00 02 80 28 00 04 2b 3e 36 ae", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 1c 00 20 9c cc 35 ef ee b4 b2 2e 77 f6 f2 41 2a 47 3d 68 df 4f 94 37 07 6a 1c 5d d8 8e e0 03 da 52 0f a0 80 28 00 04 c9 c7 70 e9", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R22: a kind that was not sent is ignored"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret", "--integrity", "sha256"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 88, at = [{ offset = 0, hex = "00 01 00 44 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha256", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 3c" }] }, { hash = "crc32", over = 80, at = 84, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 2c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 08 00 01 00 01 0a 00 00 01 00 08 00 14 b5 29 d9 49 92 74 ef 69 d8 b5 da 46 4c 6e a8 77 1e cc 0c 7b 80 28 00 04 0a 21 a5 dc", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha1", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 24" }] }, { hash = "crc32", over = 56, at = 60, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 1c 00 20 9c cc 35 ef ee b4 b2 2e 77 f6 f2 41 2a 47 3d 68 df 4f 94 37 07 6a 1c 5d d8 8e e0 03 da 52 0f a0 80 28 00 04 c9 c7 70 e9", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "secret", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "203.0.113.5:40000\n" } },
+]
+
+[[stage.test]]
+name = "R22: only forgeries means the check failed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret", "--rto", "100", "--rc", "2", "--rm", "2"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 112, at = [{ offset = 0, hex = "00 01 00 5c 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha1", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "sha256", key = "secret", over = 68, at = 72, patch = [{ offset = 2, hex = "00 54" }] }, { hash = "crc32", over = 104, at = 108, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 38 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47 00 1c 00 20 28 ef 63 ef ac 9f 7a 57 4c 8c 2a 94 21 ba 5f 79 06 c9 1d 80 b3 d7 14 44 e9 c5 6d e3 b1 5e 3c 22 80 28 00 04 6f 0a 3f 29", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "sha256", key = "wrong", over = 32, at = 36, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "crc32", over = 68, at = 72, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["integrity check failed"] } },
+]
+
+[[stage.test]]
+name = "R19,R22: an unsigned 401 is believed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "spawn", id = "q", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "udp_recv", sock = "s", save = "req", len = 112, at = [{ offset = 0, hex = "00 01 00 5c 21 12 a4 42" }, { offset = 32, hex = "00 06 00 05 61 6c 69 63 65 00 00 00" }], verify = [{ hash = "sha1", key = "secret", over = 44, at = 48, patch = [{ offset = 2, hex = "00 30" }] }, { hash = "sha256", key = "secret", over = 68, at = 72, patch = [{ offset = 2, hex = "00 54" }] }, { hash = "crc32", over = 104, at = 108, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 11 00 20 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 13 00 00 04 01 55 6e 61 75 74 68 65 6e 74 69 63 61 74 65 64 00 80 28 00 04 0b 02 a4 50", copy = [{ saved = "req", from = 8, len = 12, to = 8 }], sign = [{ hash = "crc32", over = 44, at = 48, xor = "53 54 55 4e" }] },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["error 401: Unauthenticated"] } },
+]
+
+[[stage.test]]
+name = "R15,R22: against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--username", "alice", "--password", "secret"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "run", args = ["query", "--port", "{port}", "--username", "alice", "--password", "secret"], check = { stdout_contains = ["127.0.0.1:"] } },
+  { do = "run", args = ["query", "--transport", "tcp", "--port", "{port}", "--username", "alice", "--password", "secret", "--integrity", "sha1"], check = { stdout_contains = ["127.0.0.1:"] } },
+  { do = "run", args = ["query", "--port", "{port}", "--username", "alice", "--password", "wrong"], check = { exit = 1, stderr_contains = ["error 401"] } },
+]
+
+[[stage]]
+id = "probe"
+title = "Probe how you are mapped"
+
+[[stage.test]]
+name = "R23: the same address from both"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "t", port = "{port2}" },
+  { do = "spawn", id = "q", args = ["probe", "127.0.0.1:{port}", "127.0.0.1:{port2}", "--bind", "127.0.0.1:27183"] },
+  { do = "udp_recv", sock = "s", save = "x", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47", copy = [{ saved = "x", from = 8, len = 12, to = 8 }] },
+  { do = "udp_recv", sock = "t", save = "y", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "t", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47", copy = [{ saved = "y", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "local 127.0.0.1:27183\nmapped 203.0.113.5:40000 from 127.0.0.1:{port}\nmapped 203.0.113.5:40000 from 127.0.0.1:{port2}\nmapping: endpoint-independent\n" } },
+]
+
+[[stage.test]]
+name = "R23: a different port"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "t", port = "{port2}" },
+  { do = "spawn", id = "q", args = ["probe", "127.0.0.1:{port}", "127.0.0.1:{port2}", "--bind", "127.0.0.1:27183"] },
+  { do = "udp_recv", sock = "s", save = "x", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47", copy = [{ saved = "x", from = 8, len = 12, to = 8 }] },
+  { do = "udp_recv", sock = "t", save = "y", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "t", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 53 ea 12 d5 47", copy = [{ saved = "y", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "local 127.0.0.1:27183\nmapped 203.0.113.5:40000 from 127.0.0.1:{port}\nmapped 203.0.113.5:40001 from 127.0.0.1:{port2}\nmapping: endpoint-dependent\n" } },
+]
+
+[[stage.test]]
+name = "R23: your own address"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "t", port = "{port2}" },
+  { do = "spawn", id = "q", args = ["probe", "127.0.0.1:{port}", "127.0.0.1:{port2}", "--bind", "127.0.0.1:27183"] },
+  { do = "udp_recv", sock = "s", save = "x", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 4b 3d 5e 12 a4 43", copy = [{ saved = "x", from = 8, len = 12, to = 8 }] },
+  { do = "udp_recv", sock = "t", save = "y", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "t", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 4b 3d 5e 12 a4 43", copy = [{ saved = "y", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 0, stdout = "local 127.0.0.1:27183\nmapped 127.0.0.1:27183 from 127.0.0.1:{port}\nmapped 127.0.0.1:27183 from 127.0.0.1:{port2}\nmapping: no NAT\n" } },
+]
+
+[[stage.test]]
+name = "R23: two real servers, one socket"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "spawn", id = "two", args = ["serve", "--port", "{port2}"] },
+  { do = "await_stderr", id = "two", text = "listening on" },
+  { do = "run", args = ["probe", "127.0.0.1:{port}", "localhost:{port2}"], check = { stdout_contains = ["mapping: no NAT"] } },
+]
+
+[[stage.test]]
+name = "R24: the second server never answers"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port}" },
+  { do = "udp_bind", sock = "t", port = "{port2}" },
+  { do = "spawn", id = "q", args = ["probe", "127.0.0.1:{port}", "127.0.0.1:{port2}", "--bind", "127.0.0.1:27183", "--rto", "100", "--rc", "2", "--rm", "2"] },
+  { do = "udp_recv", sock = "s", save = "x", len = 40, verify = [{ hash = "crc32", over = 32, at = 36, xor = "53 54 55 4e" }] },
+  { do = "udp_send", sock = "s", hex = "01 01 00 0c 21 12 a4 42 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 08 00 01 bd 52 ea 12 d5 47", copy = [{ saved = "x", from = 8, len = 12, to = 8 }] },
+  { do = "wait", id = "q", check = { exit = 1, stderr_contains = ["no response from 127.0.0.1:{port2} after 2 requests"] } },
+]
+
+[[stage]]
+id = "finish"
+title = "Configuration, limits and help"
+
+[[stage.test]]
+name = "R25: the file is used"
+steps = [
+  { do = "write_file", path = "g.toml", content = "port = {port2}\nsoftware = \"from-file\"\nmax_connections = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/g.toml"] },
+  { do = "await_stderr", id = "srv", text = "{port2}" },
+  { do = "udp_open", sock = "c", port = "{port2}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 1c 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 09 66 72 6f 6d 2d 66 69 6c 65 00 00 00" },
+]
+
+[[stage.test]]
+name = "R25: flags beat the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "g.toml", content = "port = {port2}\nsoftware = \"from-file\"\nmax_connections = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { GLIMPSE_CONFIG = "{dir}/g.toml", GLIMPSE_PORT = "{port3}", GLIMPSE_SOFTWARE = "env" } },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}", from = "27182" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "udp_expect", sock = "c", hex = "01 01 00 14 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01 4b 3c 5e 12 a4 43 80 22 00 03 65 6e 76 00" },
+]
+
+[[stage.test]]
+name = "R25: unknown keys and bad values"
+steps = [
+  { do = "write_file", path = "g.toml", content = "colour = 1\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/g.toml"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--config", "{dir}/missing.toml"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--port", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--rc", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--rto", "5"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--transport", "sctp"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query"], check = { exit = 2, stdout = "" }, env = { GLIMPSE_PORT = "70000" } },
+  { do = "run", args = ["serve", "--software", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R25: a user name needs a password"
+steps = [
+  { do = "run", args = ["serve", "--username", "alice"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--password", "x"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["query", "--username", "al\u00efce", "--password", "x"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R26: help and version"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["glimpse"] } },
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "query", "probe", "decode"] } },
+  { do = "run", args = ["query", "--help"], check = { stdout_contains = ["--transport", "--rto"] } },
+]
+
+[[stage.test]]
+name = "R13: connections past the limit are closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-connections", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b", within_ms = 2000 },
+  { do = "send", conn = "a", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "a", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "00 01 00 00 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b" },
+  { do = "recv", conn = "c", save = "r", len = 44, at = [{ offset = 0, hex = "01 01 00 18 21 12 a4 42 00 01 02 03 04 05 06 07 08 09 0a 0b 00 20 00 08 00 01" }, { offset = 28, hex = "5e 12 a4 43 80 22 00 07 67 6c 69 6d 70 73 65 00" }] },
+]
+
+[[stage.test]]
+name = "R13: an idle connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+]
+
+[[stage.test]]
+name = "R13: a trickled message does not keep it open"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 01" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", hex = "00 00" },
+  { do = "expect_eof", conn = "a", within_ms = 700 },
+]

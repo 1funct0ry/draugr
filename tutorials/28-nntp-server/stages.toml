@@ -1,0 +1,1878 @@
+# Stages for tutorial 28. Each test starts in an empty directory.
+name = "NNTP server"
+
+[[stage]]
+id = "greet"
+title = "Parse the command line, listen, greet and say goodbye"
+
+[[stage.test]]
+name = "R1: --help lists the three commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "group", "remove"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["gazette"] } },
+]
+
+[[stage.test]]
+name = "R2: the listening address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: a spool that is a file is exit status 1"
+steps = [
+  { do = "write_file", path = "spool", content = "x" },
+  { do = "run", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R3: every connection is greeted, and QUIT closes it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "205 Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "quit\r\n" },
+  { do = "expect", conn = "b", data = "205 Closing connection\r\n" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R3: the default host name is localhost"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 localhost gazette ready, posting allowed\r\n" },
+]
+
+[[stage]]
+id = "commands"
+title = "Read command lines of any shape"
+
+[[stage.test]]
+name = "R4: CAPABILITIES, with and without a keyword"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "CAPABILITIES\r\n" },
+  { do = "expect", conn = "a", data = "101 Capability list follows\r\nVERSION 2\r\nREADER\r\nPOST\r\nNEWNEWS\r\nHDR\r\nOVER MSGID\r\nLIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS\r\nIMPLEMENTATION gazette\r\n.\r\n" },
+  { do = "send", conn = "a", data = "capabilities AUTOUPDATE\r\n" },
+  { do = "expect", conn = "a", data = "101 Capability list follows\r\nVERSION 2\r\nREADER\r\nPOST\r\nNEWNEWS\r\nHDR\r\nOVER MSGID\r\nLIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS\r\nIMPLEMENTATION gazette\r\n.\r\n" },
+  { do = "send", conn = "a", data = "CAPABILITIES 123\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "CAPABILITIES one two\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R4: MODE READER"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "send", conn = "a", data = "mode\treader\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE STREAM\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "MODE\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R4: DATE and HELP"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "DATE\r\n" },
+  { do = "expect_line", conn = "a", prefix = "111 20" },
+  { do = "send", conn = "a", data = "HELP\r\n" },
+  { do = "expect", conn = "a", data = "100 Help text follows\r\n" },
+  { do = "expect_until", conn = "a", until = "\r\n.\r\n", contains = ["ARTICLE", "POST"] },
+  { do = "send", conn = "a", data = "DATE now\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R5: unknown commands"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MAIL\r\n" },
+  { do = "expect", conn = "a", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "a", data = "IHAVE <a@b>\r\n" },
+  { do = "expect", conn = "a", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "a", data = "AUTHINFO USER x\r\n" },
+  { do = "expect", conn = "a", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "a", data = "DATES\r\n" },
+  { do = "expect", conn = "a", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R5: bare LF, bare CR, NUL and bad UTF-8 are one bad line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "DATE\nDATE\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "DATE\rDATE\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", hex = "44 41 54 45 20 00 0d 0a" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", hex = "44 41 54 45 20 ff 0d 0a" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a line of 512 bytes is accepted, 513 is not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER" },
+  { do = "send", conn = "a", data = " ", repeat = 499 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER" },
+  { do = "send", conn = "a", data = " ", repeat = 500 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a very long line gets exactly one reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "a", repeat = 100000 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R5: one command split across three sends"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE R" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "EADER\r" },
+  { do = "expect_silence", conn = "a", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R5: several commands in one send, nothing after QUIT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\nMAIL\r\nQUIT\r\nMAIL\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n500 Unknown command\r\n205 Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "clients"
+title = "Serve many readers, but not too many"
+
+[[stage.test]]
+name = "R6: a second client is served while the first is idle"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "MODE READER\r\n" },
+  { do = "expect", conn = "b", data = "200 Posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R6: a half-sent line holds nobody up"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE REA" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "MODE READER\r\n" },
+  { do = "expect", conn = "b", data = "200 Posting allowed\r\n" },
+  { do = "send", conn = "a", data = "DER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R6: one too many gets 400, and a free place is reused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--max-clients", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "400 Server busy, try again later\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "205 Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+]
+
+[[stage]]
+id = "groups"
+title = "Create groups and list them"
+
+[[stage.test]]
+name = "R7: group add and group list"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "run", args = ["group", "list", "--spool", "spool"], check = { stdout = "local.chat\t0\t1\t0\tn\t\nmisc.test\t0\t1\t0\ty\tGeneral testing\n" } },
+]
+
+[[stage.test]]
+name = "R7: an existing group is exit status 1"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc.test"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R7: bad names are exit status 2 and create nothing"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "Misc.test"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc..test"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", ".misc"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc."], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "../escape"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "a/b"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "a b"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], check = { exit = 2 } },
+  { do = "run", args = ["group", "list", "--spool", "spool"], check = { stdout = "" } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "comp.lang.c++"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "x_y-z.1"] },
+]
+
+[[stage.test]]
+name = "R7: a description with a TAB or a line break is exit status 2"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "a\tb", "misc.test"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "a\nb", "misc.test"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "misc.test"], check = { exit = 2 } },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "misc.test"] },
+]
+
+[[stage.test]]
+name = "R8: LIST and LIST ACTIVE"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "list active\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R8: LIST NEWSGROUPS leaves out groups without a description"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST NEWSGROUPS\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.test\tGeneral testing\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R8: an empty server has an empty list"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R8: unsupported and unknown LIST forms"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE.TIMES\r\n" },
+  { do = "expect", conn = "a", data = "503 Not supported\r\n" },
+  { do = "send", conn = "a", data = "LIST DISTRIB.PATS\r\n" },
+  { do = "expect", conn = "a", data = "503 Not supported\r\n" },
+  { do = "send", conn = "a", data = "LIST MOTD\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST OVERVIEW.FMT x\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R19: group add is refused while the server runs"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "run", args = ["group", "add", "--spool", "spool", "alt.late"], check = { exit = 1 } },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+]
+
+[[stage]]
+id = "select"
+title = "Select a group and know where you are"
+
+[[stage.test]]
+name = "R9: GROUP on an empty group, and an unknown one"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "group misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "GROUP no.such.group\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "GROUP MISC.TEST\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "GROUP ../../etc\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "GROUP\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "GROUP a b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R9: LISTGROUP"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP local.chat 1-\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 local.chat\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP no.such.group\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test x-\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R10: with no group selected"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "HEAD 1\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "BODY\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "STAT 1\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "LAST\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+]
+
+[[stage.test]]
+name = "R10: with an empty group selected"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "LAST\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE 1\r\n" },
+  { do = "expect", conn = "a", data = "423 No article with that number\r\n" },
+  { do = "send", conn = "a", data = "GROUP nope\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+]
+
+[[stage.test]]
+name = "R10: unknown ids and malformed arguments"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE <nobody@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "430 No such article\r\n" },
+  { do = "send", conn = "a", data = "STAT <nobody@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "430 No such article\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE <>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE <a@b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE a@b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE -1\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE 12345678901234567\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "HEAD 1 2\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEXT 1\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage]]
+id = "post"
+title = "Accept a posted article"
+
+[[stage.test]]
+name = "R11: an article is accepted, counted and found by id"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+  { do = "send", conn = "a", data = "STAT <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "223 0 <a1@example.com>\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nmisc.test 1 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n1\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R11: numbers go up in order of arrival"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R13: commands and dots inside an article are text"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nQUIT\r\n...\r\n..\r\nDATE\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R11: an article split at awkward places"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\nHello.\r\n." },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\r" },
+  { do = "expect_silence", conn = "a", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+]
+
+[[stage.test]]
+name = "R11: POST, the article and the next command in one send"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\nGROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n240 Article received\r\n211 1 1 1 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R11: nothing is stored when the client leaves half way"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nhalf\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "b", data = "STAT <a1@example.com>\r\n" },
+  { do = "expect", conn = "b", data = "430 No such article\r\n" },
+]
+
+[[stage]]
+id = "read"
+title = "Send articles back"
+
+[[stage.test]]
+name = "R10, R13: ARTICLE sends the stored article, dot-stuffed"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE 1\r\n" },
+  { do = "expect", conn = "a", data = "220 1 <a1@example.com>\r\nPath: news.example.com!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nXref: news.example.com misc.test:1\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R10: HEAD, BODY and STAT of the current article"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+  { do = "send", conn = "a", data = "HEAD\r\n" },
+  { do = "expect", conn = "a", data = "221 1 <a1@example.com>\r\nPath: news.example.com!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nXref: news.example.com misc.test:1\r\n.\r\n" },
+  { do = "send", conn = "a", data = "BODY\r\n" },
+  { do = "expect", conn = "a", data = "222 1 <a1@example.com>\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R10: by message-id the number is 0, and no group is needed"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "BODY <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "222 0 <a1@example.com>\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+]
+
+[[stage.test]]
+name = "R10: an empty body"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "BODY <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "222 0 <a1@example.com>\r\n.\r\n" },
+  { do = "send", conn = "a", data = "ARTICLE <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "220 0 <a1@example.com>\r\nPath: news.example.com!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nXref: news.example.com misc.test:1\r\n\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R11: missing Message-ID, Date and Injection-Date are added"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: bare\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+  { do = "send", conn = "a", data = "HEAD\r\n" },
+  { do = "expect_line", conn = "a", prefix = "221 1 <", contains = ["@news.example.com>"], save = "id" },
+  { do = "expect_until", conn = "a", until = "\r\n.\r\n", contains = ["Path: news.example.com!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: bare\r\n", "\r\nMessage-ID: <", "@news.example.com>\r\n", "\r\nDate: ", " +0000\r\n", "\r\nInjection-Date: ", "\r\nXref: news.example.com misc.test:1\r\n.\r\n"] },
+]
+
+[[stage.test]]
+name = "R11: generated message-ids differ"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: bare\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: bare\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect_line", conn = "a", prefix = "223 1 <", save = "first" },
+  { do = "send", conn = "a", data = "STAT 2\r\n" },
+  { do = "expect_line", conn = "a", prefix = "223 2 <", differs_from = "first" },
+]
+
+[[stage.test]]
+name = "R11: the client's Path is prefixed, everything else is kept"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nPath: client.example!not-for-mail\r\nNewsgroups: misc.test\r\nSubject: a long\r\n\tsubject\r\nMessage-ID: <f@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nX-Extra: caf\u00e9\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "HEAD <f@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "221 0 <f@example.com>\r\nPath: news.example.com!client.example!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: a long\r\n\tsubject\r\nMessage-ID: <f@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nX-Extra: caf\u00e9\r\nXref: news.example.com misc.test:1\r\n.\r\n" },
+]
+
+[[stage]]
+id = "walk"
+title = "Move through a group"
+
+[[stage.test]]
+name = "R10: NEXT and LAST move and stop at the ends"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "LAST\r\n" },
+  { do = "expect", conn = "a", data = "422 No previous article\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "421 No next article\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "LAST\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a number moves the current article, a message-id does not"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "STAT 2\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "STAT <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "223 0 <a1@example.com>\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "STAT 9\r\n" },
+  { do = "expect", conn = "a", data = "423 No article with that number\r\n" },
+  { do = "send", conn = "a", data = "STAT 0\r\n" },
+  { do = "expect", conn = "a", data = "423 No article with that number\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "STAT 0000000001\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R9: GROUP again goes back to the first article"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+  { do = "send", conn = "a", data = "GROUP nope\r\n" },
+  { do = "expect", conn = "a", data = "411 No such newsgroup\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R9: LISTGROUP ranges"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "NEXT\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a2@example.com>\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 2\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 2-\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 1-1\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n1\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 2-1\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 7-\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP misc.test 1-9999999999999999\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n1\r\n2\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a cross-posted article has a number in each group"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "alt.cross"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test, alt.cross,misc.test\r\nSubject: both\r\nMessage-ID: <a3@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP alt.cross\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 alt.cross\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a3@example.com>\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "STAT 2\r\n" },
+  { do = "expect", conn = "a", data = "223 2 <a3@example.com>\r\n" },
+  { do = "send", conn = "a", data = "HEAD\r\n" },
+  { do = "expect_until", conn = "a", until = "\r\n.\r\n", contains = ["\r\nXref: news.example.com misc.test:2 alt.cross:1\r\n"] },
+]
+
+[[stage]]
+id = "validate"
+title = "Refuse bad articles without losing your place"
+
+[[stage.test]]
+name = "R12: missing mandatory headers"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "Newsgroups: misc.test\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: missing From\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: missing Newsgroups\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: missing Subject\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: \t \r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: missing Subject\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: header syntax"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "no colon here\r\nFrom: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "Bad Name: x\r\nFrom: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nX-A:nospace\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = " continued\r\nFrom: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "\r\nbody only\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad header\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: repeated and forbidden headers"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nsubject: again\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: repeated header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nFrom: b@example.com\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: repeated header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nXref: x misc.test:9\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: forbidden header\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nInjection-Info: x\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: forbidden header\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: newsgroups"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: no.such\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: unknown group\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: misc.test,no.such\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: unknown group\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: local.chat\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: group is read-only\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: misc.test,,alt.x\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Newsgroups\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: ../x\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Newsgroups\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\nNewsgroups: g0,g1,g2,g3,g4,g5,g6,g7,g8,g9,g10\r\nSubject: s\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Newsgroups\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: bad and duplicate message-ids"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nMessage-ID: abc@d\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Message-ID\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nMessage-ID: <no-at-sign>\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Message-ID\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\nMessage-ID: <a b@c>\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: bad Message-ID\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: duplicate Message-ID\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: bytes an article may not hold"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\na\nb\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: illegal byte\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\na\rb\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: illegal byte\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\n" },
+  { do = "send", conn = "a", hex = "61 00 62 0d 0a 2e 0d 0a" },
+  { do = "expect", conn = "a", data = "441 Posting failed: illegal byte\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: line length, 998 bytes is allowed and 999 is not"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: line too long\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\n.......................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R12: an article over the size limit is read to the end"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--max-article-bytes", "1024"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@example.com\r\nNewsgroups: misc.test\r\nSubject: s\r\n\r\n" },
+  { do = "send", conn = "a", data = "0123456789012345678901234567890123456789012345\r\n", repeat = 5000 },
+  { do = "send", conn = "a", data = ".\r\n" },
+  { do = "expect", conn = "a", data = "441 Posting failed: article too large\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage]]
+id = "over"
+title = "Summarise articles with OVER"
+
+[[stage.test]]
+name = "R14: LIST OVERVIEW.FMT"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST OVERVIEW.FMT\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nSubject:\r\nFrom:\r\nDate:\r\nMessage-ID:\r\nReferences:\r\n:bytes\r\n:lines\r\nXref:full\r\n.\r\n" },
+  { do = "send", conn = "a", data = "list overview.fmt\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nSubject:\r\nFrom:\r\nDate:\r\nMessage-ID:\r\nReferences:\r\n:bytes\r\n:lines\r\nXref:full\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R14: OVER by range, by current article and by id"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "OVER 1-2\r\n" },
+  { do = "expect", conn = "a", data = "224 Overview follows\r\n1\tFirst post\talice@example.com\tSat, 26 Dec 2026 09:00:00 +0000\t<a1@example.com>\t\t239\t2\tXref: news.example.com misc.test:1\r\n2\tRe: First post\tbob@example.org\tSat, 26 Dec 2026 09:05:00 +0000\t<a2@example.com>\t<a1@example.com>\t256\t1\tXref: news.example.com misc.test:2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "over 2-\r\n" },
+  { do = "expect", conn = "a", data = "224 Overview follows\r\n2\tRe: First post\tbob@example.org\tSat, 26 Dec 2026 09:05:00 +0000\t<a2@example.com>\t<a1@example.com>\t256\t1\tXref: news.example.com misc.test:2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "OVER\r\n" },
+  { do = "expect", conn = "a", data = "224 Overview follows\r\n1\tFirst post\talice@example.com\tSat, 26 Dec 2026 09:00:00 +0000\t<a1@example.com>\t\t239\t2\tXref: news.example.com misc.test:1\r\n.\r\n" },
+  { do = "send", conn = "a", data = "OVER <a2@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "224 Overview follows\r\n0\tRe: First post\tbob@example.org\tSat, 26 Dec 2026 09:05:00 +0000\t<a2@example.com>\t<a1@example.com>\t256\t1\tXref: news.example.com misc.test:2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "STAT\r\n" },
+  { do = "expect", conn = "a", data = "223 1 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R14: OVER failures"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "OVER\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "OVER 1-\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "OVER <no@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "430 No such article\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "OVER\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "OVER 1-\r\n" },
+  { do = "expect", conn = "a", data = "423 No articles in that range\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "OVER 2-1\r\n" },
+  { do = "expect", conn = "a", data = "423 No articles in that range\r\n" },
+  { do = "send", conn = "a", data = "OVER a\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "OVER 1 2\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R14: folding is removed and TABs become spaces"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: tab\there and\r\n a fold\r\nMessage-ID: <f@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "OVER <f@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "224 Overview follows\r\n" },
+  { do = "expect_line", conn = "a", prefix = "0\ttab here and a fold\talice@example.com\t", suffix = "\tXref: news.example.com misc.test:1" },
+  { do = "expect", conn = "a", data = ".\r\n" },
+]
+
+[[stage]]
+id = "hdr"
+title = "Fetch one header with HDR"
+
+[[stage.test]]
+name = "R15: HDR by range, current article and id"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "HDR Subject 1-2\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 First post\r\n2 Re: First post\r\n.\r\n" },
+  { do = "send", conn = "a", data = "hdr subject\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 First post\r\n.\r\n" },
+  { do = "send", conn = "a", data = "HDR References 1-\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 \r\n2 <a1@example.com>\r\n.\r\n" },
+  { do = "send", conn = "a", data = "HDR Xref <a2@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n0 news.example.com misc.test:2\r\n.\r\n" },
+  { do = "send", conn = "a", data = "HDR X-Nothing 1\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 \r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R15: metadata is computed, not copied"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "HDR :lines 1-\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 2\r\n2 1\r\n.\r\n" },
+  { do = "send", conn = "a", data = "HDR :bytes 1-2\r\n" },
+  { do = "expect", conn = "a", data = "225 Headers follow\r\n1 239\r\n2 256\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R15: HDR failures"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "HDR\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "HDR Subject\r\n" },
+  { do = "expect", conn = "a", data = "412 No newsgroup selected\r\n" },
+  { do = "send", conn = "a", data = "HDR :size 1\r\n" },
+  { do = "expect", conn = "a", data = "503 Not supported\r\n" },
+  { do = "send", conn = "a", data = "HDR Sub:ject 1\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "HDR Subject <no@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "430 No such article\r\n" },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 0 1 0 misc.test\r\n" },
+  { do = "send", conn = "a", data = "HDR Subject\r\n" },
+  { do = "expect", conn = "a", data = "420 Current article number is invalid\r\n" },
+  { do = "send", conn = "a", data = "HDR Subject 1-\r\n" },
+  { do = "expect", conn = "a", data = "423 No articles in that range\r\n" },
+]
+
+[[stage.test]]
+name = "R15: LIST HEADERS"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST HEADERS\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n:\r\n:bytes\r\n:lines\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST HEADERS MSGID\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n:\r\n:bytes\r\n:lines\r\n.\r\n" },
+  { do = "send", conn = "a", data = "list headers range\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n:\r\n:bytes\r\n:lines\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST HEADERS ALL\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage]]
+id = "news"
+title = "Find what is new: wildmats, NEWGROUPS and NEWNEWS"
+
+[[stage.test]]
+name = "R16: wildmats"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc.jobs"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "local.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE misc.*\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.jobs 0 1 y\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE *.test\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.test 0 1 y\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE misc.*,!*.test\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.jobs 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE *,!misc.*,*.jobs\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nlocal.test 0 1 y\r\nmisc.jobs 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE misc.?est\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE misc\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST NEWSGROUPS misc.*\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.test\tGeneral testing\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST NEWSGROUPS local.*\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R16: bad wildmats"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a[bc]\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a\\b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE !a\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a,,b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a,\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "LIST ACTIVE a!b\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R16: NEWGROUPS"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "NEWGROUPS 19700101 000000 GMT\r\n" },
+  { do = "expect", conn = "a", data = "231 New groups follow\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWGROUPS 700101 000000\r\n" },
+  { do = "expect", conn = "a", data = "231 New groups follow\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWGROUPS 20990101 000000 GMT\r\n" },
+  { do = "expect", conn = "a", data = "231 New groups follow\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R16: NEWNEWS selects by group and time"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "alt.cross"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test,alt.cross\r\nSubject: First post\r\nMessage-ID: <a3@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: alt.cross\r\nSubject: First post\r\nMessage-ID: <a4@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 19700101 000000 GMT\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n<a1@example.com>\r\n<a3@example.com>\r\n<a4@example.com>\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS misc.* 19700101 000000\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n<a1@example.com>\r\n<a3@example.com>\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS *,!misc.* 19700101 000000 gmt\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n<a3@example.com>\r\n<a4@example.com>\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20990101 000000 GMT\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n.\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS none.* 19700101 000000\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R16: bad dates and times"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20260230 000000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20261301 000000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 2026011 000000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20260101 240000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20260101 0000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20260101 000000 UTC\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20260101\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWGROUPS 20260101\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWGROUPS yesterday 000000\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "a", data = "NEWNEWS * 20240229 235960\r\n" },
+  { do = "expect", conn = "a", data = "230 New articles follow\r\n.\r\n" },
+]
+
+[[stage]]
+id = "persist"
+title = "Survive restarts, and remove articles safely"
+
+[[stage.test]]
+name = "R17: groups, articles and numbers survive a restart"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "run", args = ["group", "list", "--spool", "spool"], check = { stdout = "local.chat\t0\t1\t0\tn\t\nmisc.test\t2\t1\t2\ty\tGeneral testing\n" } },
+  { do = "spawn", id = "srv2", args = ["serve", "--port", "{port2}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "b", data = "ARTICLE 1\r\n" },
+  { do = "expect", conn = "b", data = "220 1 <a1@example.com>\r\nPath: news.example.com!not-for-mail\r\nFrom: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\nXref: news.example.com misc.test:1\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "send", conn = "b", data = "NEWNEWS * 19700101 000000\r\n" },
+  { do = "expect", conn = "b", data = "230 New articles follow\r\n<a1@example.com>\r\n<a2@example.com>\r\n.\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "b", data = "441 Posting failed: duplicate Message-ID\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a3@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "b", data = "240 Article received\r\n" },
+  { do = "send", conn = "b", data = "STAT 3\r\n" },
+  { do = "expect", conn = "b", data = "223 3 <a3@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R19: remove is refused while the server runs"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "run", args = ["remove", "--spool", "spool", "<a1@example.com>"], check = { exit = 1 } },
+  { do = "send", conn = "a", data = "STAT <a1@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "223 0 <a1@example.com>\r\n" },
+]
+
+[[stage.test]]
+name = "R18: remove leaves a gap, and the number is not used again"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a3@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "run", args = ["remove", "--spool", "spool", "<a2@example.com>"] },
+  { do = "run", args = ["group", "list", "--spool", "spool"], check = { stdout = "local.chat\t0\t1\t0\tn\t\nmisc.test\t2\t1\t3\ty\tGeneral testing\n" } },
+  { do = "spawn", id = "srv2", args = ["serve", "--port", "{port2}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 2 1 3 misc.test\r\n" },
+  { do = "send", conn = "b", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "b", data = "211 2 1 3 misc.test\r\n1\r\n3\r\n.\r\n" },
+  { do = "send", conn = "b", data = "NEXT\r\n" },
+  { do = "expect", conn = "b", data = "223 3 <a3@example.com>\r\n" },
+  { do = "send", conn = "b", data = "LAST\r\n" },
+  { do = "expect", conn = "b", data = "223 1 <a1@example.com>\r\n" },
+  { do = "send", conn = "b", data = "STAT 2\r\n" },
+  { do = "expect", conn = "b", data = "423 No article with that number\r\n" },
+  { do = "send", conn = "b", data = "STAT <a2@example.com>\r\n" },
+  { do = "expect", conn = "b", data = "430 No such article\r\n" },
+]
+
+[[stage.test]]
+name = "R18: removing the newest article does not free its number"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "run", args = ["remove", "--spool", "spool", "<a2@example.com>"] },
+  { do = "spawn", id = "srv2", args = ["serve", "--port", "{port2}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 1 1 2 misc.test\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a3@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "b", data = "240 Article received\r\n" },
+  { do = "send", conn = "b", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "b", data = "211 2 1 3 misc.test\r\n1\r\n3\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R18: an emptied group"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nHi Alice.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "run", args = ["remove", "--spool", "spool", "<a1@example.com>"] },
+  { do = "run", args = ["remove", "--spool", "spool", "<a2@example.com>"] },
+  { do = "spawn", id = "srv2", args = ["serve", "--port", "{port2}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 0 3 2 misc.test\r\n" },
+  { do = "send", conn = "b", data = "STAT\r\n" },
+  { do = "expect", conn = "b", data = "420 Current article number is invalid\r\n" },
+]
+
+[[stage.test]]
+name = "R18: unknown and malformed ids"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc.test"] },
+  { do = "run", args = ["remove", "--spool", "spool", "<no@example.com>"], check = { exit = 1 } },
+  { do = "run", args = ["remove", "--spool", "spool", "no@example.com"], check = { exit = 2 } },
+  { do = "run", args = ["remove", "--spool", "spool", "<../../x@y>"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "harden"
+title = "Post at once, time out and shut down"
+
+[[stage.test]]
+name = "R20: two articles at once get two numbers"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "race", parts = [{ conn = "a", send = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n", expect = "240 Article received\r\n" }, { conn = "b", send = "From: bob@example.org\r\nNewsgroups: misc.test\r\nSubject: Re: First post\r\nReferences: <a1@example.com>\r\nMessage-ID: <a2@example.com>\r\nDate: Sat, 26 Dec 2026 09:05:00 +0000\r\n\r\nx\r\n.\r\n", expect = "240 Article received\r\n" }] },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n" },
+  { do = "send", conn = "a", data = "LISTGROUP\r\n" },
+  { do = "expect", conn = "a", data = "211 2 1 2 misc.test\r\n1\r\n2\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R20: the same article twice at once is stored once"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "race", parts = [{ conn = "a", send = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n", lines = 1 }, { conn = "b", send = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nx\r\n.\r\n", lines = 1 }] },
+  { do = "send", conn = "a", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "a", data = "211 1 1 1 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a slow poster holds nobody up"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "From: alice@example.com\r\nNewsgroups: misc.test\r\nSubject: First post\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\nHello, news.\r\n..signature\r\n.\r\n" },
+  { do = "expect", conn = "b", data = "240 Article received\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 1 1 1 misc.test\r\n" },
+  { do = "send", conn = "a", data = "Newsgroups: misc.test\r\nSubject: slow\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "240 Article received\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 2 1 2 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R21: an idle session is closed without a reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: each command restarts the clock"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: an abandoned POST times out and stores nothing"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "340 Send article\r\n" },
+  { do = "send", conn = "a", data = "From: a@b\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "GROUP misc.test\r\n" },
+  { do = "expect", conn = "b", data = "211 0 1 0 misc.test\r\n" },
+]
+
+[[stage.test]]
+name = "R21: Ctrl-C closes sessions and exits with status 0"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "200 Posting allowed\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "200 news.example.com gazette ready, posting allowed\r\n" },
+  { do = "send", conn = "b", data = "POST\r\n" },
+  { do = "expect", conn = "b", data = "340 Send article\r\n" },
+  { do = "send", conn = "b", data = "From: a@b\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file, environment and read-only mode"
+
+[[stage.test]]
+name = "R22: settings from a file"
+steps = [
+  { do = "write_file", path = "g.toml", content = "port = {port}\nhostname = \"file.example.com\"\nspool = \"from-file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "g.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 file.example.com gazette ready, posting allowed\r\n" },
+  { do = "expect_dir", path = ".", entries = ["from-file", "g.toml"] },
+]
+
+[[stage.test]]
+name = "R22: environment beats the file, a flag beats both"
+steps = [
+  { do = "write_file", path = "g.toml", content = "port = {port}\nhostname = \"file.example.com\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "g.toml"], env = { GAZETTE_HOSTNAME = "env.example.com" } },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "200 env.example.com gazette ready, posting allowed\r\n" },
+  { do = "spawn", id = "srv2", args = ["serve", "--config", "g.toml", "--port", "{port2}", "--spool", "other", "--hostname", "flag.example.com"], env = { GAZETTE_HOSTNAME = "env.example.com", GAZETTE_PORT = "{port}" } },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "200 flag.example.com gazette ready, posting allowed\r\n" },
+]
+
+[[stage.test]]
+name = "R22: GAZETTE_CONFIG names the file, for every command"
+steps = [
+  { do = "write_file", path = "g.toml", content = "spool = \"from-file\"\n" },
+  { do = "run", args = ["group", "add", "misc.test"], env = { GAZETTE_CONFIG = "g.toml" } },
+  { do = "run", args = ["group", "list", "--spool", "from-file"], check = { stdout = "misc.test\t0\t1\t0\ty\t\n" } },
+]
+
+[[stage.test]]
+name = "R22: bad configuration is exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--config", "missing.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "g.toml", content = "colour = 1\n" },
+  { do = "run", args = ["serve", "--config", "g.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "g.toml", content = "max_clients = 0\n" },
+  { do = "run", args = ["group", "list", "--config", "g.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "g.toml", content = "port = \"x\"\n" },
+  { do = "run", args = ["serve", "--config", "g.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R22: bad flags and environment values are exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-article-bytes", "10"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--hostname", "a b"], check = { exit = 2 } },
+  { do = "run", args = ["serve"], env = { GAZETTE_PORT = "none" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R23: --read-only"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "--description", "General testing", "misc.test"] },
+  { do = "run", args = ["group", "add", "--spool", "spool", "--read-only", "local.chat"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool", "--read-only"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "201 news.example.com gazette ready, posting prohibited\r\n" },
+  { do = "send", conn = "a", data = "POST\r\n" },
+  { do = "expect", conn = "a", data = "440 Posting not permitted\r\n" },
+  { do = "send", conn = "a", data = "MODE READER\r\n" },
+  { do = "expect", conn = "a", data = "201 Posting prohibited\r\n" },
+  { do = "send", conn = "a", data = "CAPABILITIES\r\n" },
+  { do = "expect", conn = "a", data = "101 Capability list follows\r\nVERSION 2\r\nREADER\r\nNEWNEWS\r\nHDR\r\nOVER MSGID\r\nLIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS\r\nIMPLEMENTATION gazette\r\n.\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nlocal.chat 0 1 n\r\nmisc.test 0 1 y\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R23: read-only from the environment leaves group add alone"
+steps = [
+  { do = "run", args = ["group", "add", "--spool", "spool", "misc.test"], env = { GAZETTE_READ_ONLY = "true" } },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "news.example.com", "--spool", "spool"], env = { GAZETTE_READ_ONLY = "true" } },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "201 news.example.com gazette ready, posting prohibited\r\n" },
+  { do = "send", conn = "a", data = "LIST\r\n" },
+  { do = "expect", conn = "a", data = "215 List follows\r\nmisc.test 0 1 y\r\n.\r\n" },
+]

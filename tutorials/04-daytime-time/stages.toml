@@ -1,0 +1,965 @@
+name = "Daytime and Time"
+
+[[stage]]
+id = "daytime"
+title = "Ask a Daytime server"
+
+[[stage.test]]
+name = "R26: --help lists the daytime command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["daytime"] } },
+]
+
+[[stage.test]]
+name = "R26: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["tod"] } },
+]
+
+[[stage.test]]
+name = "R24: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1, R2: a CRLF line is printed with a plain newline"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Friday, December 25, 2026 09:00:00-UTC\n" } },
+]
+
+[[stage.test]]
+name = "R3: a reply sent in pieces is printed whole"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "Friday, Dec" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "ember\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Friday, December\n" } },
+]
+
+[[stage.test]]
+name = "R2: control and non-ASCII bytes become question marks"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "1b 5b 32 4a 41 09 00 ff 7e 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?[2JA???~\n" } },
+]
+
+[[stage.test]]
+name = "R2: a missing final newline is added"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "no newline" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "no newline\n" } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Fail cleanly"
+
+[[stage.test]]
+name = "R4: nothing listening is reported with the address"
+steps = [
+  { do = "run", args = ["daytime", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R5: closing without a reply is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["no daytime"] } },
+]
+
+[[stage.test]]
+name = "R6: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R6: the timeout covers the whole reply, not each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "a" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "b" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "c" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R7: a reply of exactly 1024 bytes is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "exchange", conn = "s", send = "abcdefghijklmno\n", expect = "", repeat = 64 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "abcdefghijklmno\n", stdout_repeat = 64 } },
+]
+
+[[stage.test]]
+name = "R7: a longer reply is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "exchange", conn = "s", send = "abcdefghijklmno\n", expect = "", repeat = 64 },
+  { do = "send", conn = "s", data = "x" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R24: a port of 0 is a usage error"
+steps = [
+  { do = "run", args = ["daytime", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: a timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["daytime", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "time"
+title = "Decode four bytes"
+
+[[stage.test]]
+name = "R26: --help lists the time command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["time"] } },
+]
+
+[[stage.test]]
+name = "R8: four bytes become a date"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8 af 10" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: the client does not wait for the close"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8 af 10" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R3, R8: four bytes arriving in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "d8 af" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "10" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: bytes after the fourth are ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8 af 10 99 99" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: Unix time zero"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "83 aa 7e 80" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "1970-01-01T00:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: the last second before the wrap"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ff ff ff ff" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2036-02-07T06:28:15Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: zero means 2036"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "00 00 00 00" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2036-02-07T06:28:16Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: the lowest value read as before 2036"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "80 00 00 00" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "1968-01-20T03:14:08Z\n" } },
+]
+
+[[stage.test]]
+name = "R8: the highest value read as after 2036"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "7f ff ff ff" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2104-02-26T09:42:23Z\n" } },
+]
+
+[[stage.test]]
+name = "R9: a short reply is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["expected 4 bytes"] } },
+]
+
+[[stage.test]]
+name = "R9: no reply is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["expected 4 bytes"] } },
+]
+
+[[stage.test]]
+name = "R6: a partial reply times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["time", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R4: nothing listening is reported with the address"
+steps = [
+  { do = "run", args = ["time", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "udp-client"
+title = "Ask over UDP"
+
+[[stage.test]]
+name = "R10, R8: time over UDP sends an empty datagram"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", hex = "ee d8 af 10" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R10, R2: daytime over UDP"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["daytime", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "Friday, December 25, 2026 09:00:00-UTC\n" } },
+]
+
+[[stage.test]]
+name = "R9: a 3-byte datagram is refused"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", hex = "ee d8 af" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["expected 4 bytes"] } },
+]
+
+[[stage.test]]
+name = "R9: a 5-byte datagram is refused"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", hex = "ee d8 af 10 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["expected 4 bytes"] } },
+]
+
+[[stage.test]]
+name = "R5: an empty daytime datagram is an error"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["daytime", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", data = "" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["no daytime"] } },
+]
+
+[[stage.test]]
+name = "R7: a datagram of exactly 1024 bytes is accepted"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["daytime", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" },
+  { do = "wait", id = "cli", check = { stdout = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" } },
+]
+
+[[stage.test]]
+name = "R7: a datagram of 1025 bytes is refused"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["daytime", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ny" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage]]
+id = "udp-retry"
+title = "Cope with loss"
+
+[[stage.test]]
+name = "R11: a lost request is sent again"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--timeout", "1", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_send", sock = "u", hex = "ee d8 af 10" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R6, R11: it gives up after the last retry"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--timeout", "1", "--retries", "1", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_expect_silence", sock = "u", ms = 1500 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R11: --retries 0 sends once"
+steps = [
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["daytime", "--timeout", "1", "--retries", "0", "--udp", "--port", "{port}"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_expect_silence", sock = "u", ms = 1500 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R4: a UDP port with nothing on it is reported with the address"
+steps = [
+  { do = "run", args = ["time", "--udp", "--port", "{port}", "--timeout", "1", "--retries", "0"], check = { exit = 1, stdout = "", stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R24: 11 retries is a usage error"
+steps = [
+  { do = "run", args = ["time", "--udp", "--retries", "11"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "serve-tcp"
+title = "Serve over TCP"
+
+[[stage.test]]
+name = "R15, R16: both services answer and close"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: --clock can be before 1970"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock=-61505152"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Saturday, January 20, 1968 03:14:08-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "80 00 00 00" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R16: --clock past 2036 wraps to a small number"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "2085978496"] },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "00 00 00 00" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R16, R24: a clock out of range is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--daytime-port", "0", "--time-port", "0", "--clock", "4233462144"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: one port for both services is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R13: a port already in use is reported"
+steps = [
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port2}"] } },
+]
+
+[[stage]]
+id = "tcp-clients"
+title = "Treat TCP clients well"
+
+[[stage.test]]
+name = "R19: a client that speaks first still gets the reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET / HTTP/1.1\r\n\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: data sent after the reply is accepted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", hex = "ee d8 af 10" },
+  { do = "send", conn = "a", data = "thanks\r\n" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "bye\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R15, R21: a client that never closes gets EOF at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: idle clients do not delay others"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "idle0" },
+  { do = "connect", conn = "idle1" },
+  { do = "connect", conn = "idle2" },
+  { do = "connect", conn = "idle3" },
+  { do = "connect", conn = "idle4" },
+  { do = "connect", conn = "idle5" },
+  { do = "connect", conn = "idle6" },
+  { do = "connect", conn = "idle7" },
+  { do = "connect", conn = "last" },
+  { do = "expect", conn = "last", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "last" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "expect", conn = "d", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20, R22: at most 64 are open, and places are freed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "c0" },
+  { do = "connect", conn = "c1" },
+  { do = "connect", conn = "c2" },
+  { do = "connect", conn = "c3" },
+  { do = "connect", conn = "c4" },
+  { do = "connect", conn = "c5" },
+  { do = "connect", conn = "c6" },
+  { do = "connect", conn = "c7" },
+  { do = "connect", conn = "c8" },
+  { do = "connect", conn = "c9" },
+  { do = "connect", conn = "c10" },
+  { do = "connect", conn = "c11" },
+  { do = "connect", conn = "c12" },
+  { do = "connect", conn = "c13" },
+  { do = "connect", conn = "c14" },
+  { do = "connect", conn = "c15" },
+  { do = "connect", conn = "c16" },
+  { do = "connect", conn = "c17" },
+  { do = "connect", conn = "c18" },
+  { do = "connect", conn = "c19" },
+  { do = "connect", conn = "c20" },
+  { do = "connect", conn = "c21" },
+  { do = "connect", conn = "c22" },
+  { do = "connect", conn = "c23" },
+  { do = "connect", conn = "c24" },
+  { do = "connect", conn = "c25" },
+  { do = "connect", conn = "c26" },
+  { do = "connect", conn = "c27" },
+  { do = "connect", conn = "c28" },
+  { do = "connect", conn = "c29" },
+  { do = "connect", conn = "c30" },
+  { do = "connect", conn = "c31" },
+  { do = "connect", conn = "c32" },
+  { do = "connect", conn = "c33" },
+  { do = "connect", conn = "c34" },
+  { do = "connect", conn = "c35" },
+  { do = "connect", conn = "c36" },
+  { do = "connect", conn = "c37" },
+  { do = "connect", conn = "c38" },
+  { do = "connect", conn = "c39" },
+  { do = "connect", conn = "c40" },
+  { do = "connect", conn = "c41" },
+  { do = "connect", conn = "c42" },
+  { do = "connect", conn = "c43" },
+  { do = "connect", conn = "c44" },
+  { do = "connect", conn = "c45" },
+  { do = "connect", conn = "c46" },
+  { do = "connect", conn = "c47" },
+  { do = "connect", conn = "c48" },
+  { do = "connect", conn = "c49" },
+  { do = "connect", conn = "c50" },
+  { do = "connect", conn = "c51" },
+  { do = "connect", conn = "c52" },
+  { do = "connect", conn = "c53" },
+  { do = "connect", conn = "c54" },
+  { do = "connect", conn = "c55" },
+  { do = "connect", conn = "c56" },
+  { do = "connect", conn = "c57" },
+  { do = "connect", conn = "c58" },
+  { do = "connect", conn = "c59" },
+  { do = "connect", conn = "c60" },
+  { do = "connect", conn = "c61" },
+  { do = "connect", conn = "c62" },
+  { do = "connect", conn = "c63" },
+  { do = "expect", conn = "c0", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c1", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c2", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c3", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c4", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c5", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c6", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c7", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c8", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c9", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c10", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c11", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c12", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c13", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c14", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c15", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c16", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c17", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c18", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c19", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c20", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c21", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c22", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c23", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c24", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c25", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c26", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c27", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c28", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c29", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c30", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c31", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c32", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c33", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c34", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c35", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c36", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c37", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c38", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c39", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c40", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c41", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c42", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c43", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c44", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c45", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c46", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c47", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c48", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c49", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c50", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c51", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c52", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c53", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c54", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c55", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c56", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c57", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c58", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c59", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c60", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c61", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c62", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect", conn = "c63", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "connect", conn = "over", port = "{port2}" },
+  { do = "expect_eof", conn = "over" },
+  { do = "pause", ms = 1500 },
+  { do = "connect", conn = "after", port = "{port2}" },
+  { do = "expect", conn = "after", hex = "ee d8 af 10" },
+]
+
+[[stage]]
+id = "serve-udp"
+title = "Serve over UDP"
+
+[[stage.test]]
+name = "R17: an empty datagram is answered, once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", data = "" },
+  { do = "udp_expect", sock = "d", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_expect_silence", sock = "d", ms = 300 },
+]
+
+[[stage.test]]
+name = "R17: the time service answers over UDP"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "udp_open", sock = "t", port = "{port2}" },
+  { do = "udp_send", sock = "t", data = "" },
+  { do = "udp_expect", sock = "t", hex = "ee d8 af 10" },
+]
+
+[[stage.test]]
+name = "R17: contents are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "udp_open", sock = "t", port = "{port2}" },
+  { do = "udp_send", sock = "t", data = "hello\r\n" },
+  { do = "udp_expect", sock = "t", hex = "ee d8 af 10" },
+]
+
+[[stage.test]]
+name = "R17, R23: a large datagram is answered and the server carries on"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", data = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" },
+  { do = "udp_expect", sock = "d", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_send", sock = "d", data = "" },
+  { do = "udp_expect", sock = "d", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+]
+
+[[stage.test]]
+name = "R17: each sender gets its own answer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "udp_open", sock = "a" },
+  { do = "udp_open", sock = "b" },
+  { do = "udp_open", sock = "t", port = "{port2}" },
+  { do = "udp_send", sock = "a", data = "" },
+  { do = "udp_send", sock = "b", data = "" },
+  { do = "udp_send", sock = "t", data = "" },
+  { do = "udp_send", sock = "a", data = "" },
+  { do = "udp_expect", sock = "b", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_expect", sock = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_expect", sock = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_expect", sock = "t", hex = "ee d8 af 10" },
+]
+
+[[stage.test]]
+name = "R21: an idle TCP client does not delay UDP"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", data = "" },
+  { do = "udp_expect", sock = "d", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R24: serve takes its settings from the file"
+steps = [
+  { do = "write_file", path = "tod.toml", content = "[server]\ndaytime_port = {port}\ntime_port = {port2}\nclock = 1798189200\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "tod.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R24: TOD_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "tod.toml", content = "[server]\ndaytime_port = {port}\ntime_port = {port2}\nclock = 1798189200\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { TOD_CONFIG = "tod.toml" } },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R24: the environment beats the file"
+steps = [
+  { do = "write_file", path = "tod.toml", content = "[server]\ndaytime_port = {port}\ntime_port = {port2}\nclock = 1798189200\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "tod.toml"], env = { TOD_CLOCK = "0" } },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "83 aa 7e 80" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R24: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "tod.toml", content = "[server]\ndaytime_port = {port}\ntime_port = {port2}\nclock = 1798189200\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "tod.toml", "--clock", "1798189200"], env = { TOD_CLOCK = "0" } },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R24: serve reads TOD_DAYTIME_PORT and TOD_TIME_PORT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve"], env = { TOD_DAYTIME_PORT = "{port}", TOD_TIME_PORT = "{port2}", TOD_CLOCK = "1798189200" } },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", hex = "ee d8 af 10" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R24: daytime uses daytime_port"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ndaytime_port = {port}\ntime_port = {port2}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["daytime", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "hi\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R24: time uses time_port"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ndaytime_port = {port}\ntime_port = {port2}\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["time", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "ee d8 af 10" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "2026-12-25T09:00:00Z\n" } },
+]
+
+[[stage.test]]
+name = "R24: TOD_PORT overrides the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ndaytime_port = {port}\ntime_port = {port2}\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["daytime", "--config", "c.toml"], env = { TOD_PORT = "{port2}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "hi\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R24: retries and timeout come from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ntime_port = {port}\ntimeout = 1\nretries = 0\n" },
+  { do = "udp_bind", sock = "u" },
+  { do = "spawn", id = "cli", args = ["time", "--udp", "--config", "c.toml"] },
+  { do = "udp_expect", sock = "u", data = "" },
+  { do = "udp_expect_silence", sock = "u", ms = 1500 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R24: an invalid environment value is a usage error"
+steps = [
+  { do = "run", args = ["time"], env = { TOD_PORT = "thirteen" }, check = { exit = 2, stderr_contains = ["thirteen"] } },
+]
+
+[[stage.test]]
+name = "R24: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ncolour = 1\n" },
+  { do = "run", args = ["time", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R24: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[sevrer]\ntime_port = 1\n" },
+  { do = "run", args = ["time", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["sevrer"] } },
+]
+
+[[stage.test]]
+name = "R24: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\nretries = 11\n" },
+  { do = "run", args = ["time", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["retries"] } },
+]
+
+[[stage.test]]
+name = "R24: a value of the wrong type is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ntimeout = \"soon\"\n" },
+  { do = "run", args = ["time", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["timeout"] } },
+]
+
+[[stage.test]]
+name = "R24: a clock out of range in the file is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[server]\nclock = -61505153\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["clock"] } },
+]
+
+[[stage.test]]
+name = "R24: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["time", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R14, R25: Ctrl-C exits 0 with nothing on stdout"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "", stderr_contains = ["daytime listening on 127.0.0.1:{port}", "time listening on 127.0.0.1:{port2}"] } },
+]
+
+[[stage.test]]
+name = "R25: an open connection is allowed to finish"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "{port}", "--time-port", "{port2}", "--clock", "1798189200"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "Friday, December 25, 2026 09:00:00-UTC\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = {  } },
+]
+
+[[stage.test]]
+name = "R14, R25: port 0 is accepted and an idle server stops"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--daytime-port", "0", "--time-port", "0"] },
+  { do = "pause", ms = 1000 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_contains = ["daytime listening on 127.0.0.1:", "time listening on 127.0.0.1:"] } },
+]

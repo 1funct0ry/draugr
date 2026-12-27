@@ -1,0 +1,1022 @@
+name = "SNMP agent and manager"
+
+[[stage]]
+id = "tlv"
+title = "Tags, lengths and simple values"
+
+[[stage.test]]
+name = "R1 R3: integers"
+steps = [
+  { do = "run", args = ["decode", "02 01 00"], check = { stdout = "INTEGER: 0\n" } },
+  { do = "run", args = ["decode", "02 01 7f"], check = { stdout = "INTEGER: 127\n" } },
+  { do = "run", args = ["decode", "02020080"], check = { stdout = "INTEGER: 128\n" } },
+  { do = "run", args = ["decode", "02 01 ff"], check = { stdout = "INTEGER: -1\n" } },
+  { do = "run", args = ["decode", "02 02 ff 7f"], check = { stdout = "INTEGER: -129\n" } },
+  { do = "run", args = ["decode", "02 04 7f ff ff ff"], check = { stdout = "INTEGER: 2147483647\n" } },
+  { do = "run", args = ["decode", "02 04 80 00 00 00"], check = { stdout = "INTEGER: -2147483648\n" } },
+  { do = "run", args = ["decode", "02 02 00 05"], check = { stdout = "INTEGER: 5\n" } },
+]
+
+[[stage.test]]
+name = "R1: strings and NULL"
+steps = [
+  { do = "run", args = ["decode", "04 06 70 75 62 6c 69 63"], check = { stdout = "STRING: \"public\"\n" } },
+  { do = "run", args = ["decode", "04 00"], check = { stdout = "STRING: \"\"\n" } },
+  { do = "run", args = ["decode", "04 05 61 22 62 5c 63"], check = { stdout = "STRING: \"a\\\"b\\\\c\"\n" } },
+  { do = "run", args = ["decode", "04 03 00 0a ff"], check = { stdout = "Hex: 00 0a ff\n" } },
+  { do = "run", args = ["decode", "04 04 61 1b 5b 6d"], check = { stdout = "Hex: 61 1b 5b 6d\n" } },
+  { do = "run", args = ["decode", "05 00"], check = { stdout = "NULL\n" } },
+  { do = "run", args = ["decode", "04:02", "68", "69"], check = { stdout = "STRING: \"hi\"\n" } },
+]
+
+[[stage.test]]
+name = "R1 R2: sequences and long lengths"
+steps = [
+  { do = "run", args = ["decode", "30 00"], check = { stdout = "SEQUENCE\n" } },
+  { do = "run", args = ["decode", "30 08 02 01 01 30 03 04 01 78"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  SEQUENCE\n    STRING: \"x\"\n" } },
+  { do = "run", args = ["decode", "04 81 c8 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a 7a"], check = { stdout = "STRING: \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"\n" } },
+  { do = "run", args = ["decode", "30 82 01 30 04 82 01 2c 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79"], check = { stdout = "SEQUENCE\n  STRING: \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"\n" } },
+  { do = "run", args = ["decode", "30 82 00 02 05 00"], check = { stdout = "SEQUENCE\n  NULL\n" } },
+  { do = "run", args = ["decode", "02 84 00 00 00 01 09"], check = { stdout = "INTEGER: 9\n" } },
+]
+
+[[stage.test]]
+name = "R2 R6: broken lengths"
+steps = [
+  { do = "run", args = ["decode", "30 80 05 00 00 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "30 80"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "04 80 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 "], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "30 80 00 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "02 05 01"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "30 03 02 05 01"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "30 03 02 02 01 02"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "02"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "04 82 01"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "02 85 00 00 00 00 01 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "04 84 ff ff ff ff 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+]
+
+[[stage.test]]
+name = "R3 R6: bad values, trailing bytes and bad hex"
+steps = [
+  { do = "run", args = ["decode", "02 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "02 05 01 00 00 00 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "05 01 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "05 00 05 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "1f 01 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "01 01 ff"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["decode", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["decode", "zz"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["decode", " "], check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "oid"
+title = "Object identifiers"
+
+[[stage.test]]
+name = "R4: common identifiers"
+steps = [
+  { do = "run", args = ["decode", "06 08 2b 06 01 02 01 01 01 00"], check = { stdout = "OID: 1.3.6.1.2.1.1.1.0\n" } },
+  { do = "run", args = ["decode", "06 08 2b 06 01 04 01 81 fd 59"], check = { stdout = "OID: 1.3.6.1.4.1.32473\n" } },
+  { do = "run", args = ["decode", "06 01 00"], check = { stdout = "OID: 0.0\n" } },
+  { do = "run", args = ["decode", "06 01 2b"], check = { stdout = "OID: 1.3\n" } },
+]
+
+[[stage.test]]
+name = "R4: large sub-identifiers"
+steps = [
+  { do = "run", args = ["decode", "06 03 88 37 03"], check = { stdout = "OID: 2.999.3\n" } },
+  { do = "run", args = ["decode", "06 01 27"], check = { stdout = "OID: 0.39\n" } },
+  { do = "run", args = ["decode", "06 01 28"], check = { stdout = "OID: 1.0\n" } },
+  { do = "run", args = ["decode", "06 01 50"], check = { stdout = "OID: 2.0\n" } },
+  { do = "run", args = ["decode", "06 06 2b 8f ff ff ff 7f"], check = { stdout = "OID: 1.3.4294967295\n" } },
+  { do = "run", args = ["decode", "06 06 8f ff ff ff 7f 01"], check = { stdout = "OID: 2.4294967215.1\n" } },
+]
+
+[[stage.test]]
+name = "R4: the longest identifier"
+steps = [
+  { do = "run", args = ["decode", "06 7f 2b 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07"], check = { stdout = "OID: 1.3.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7.7\n" } },
+]
+
+[[stage.test]]
+name = "R5: malformed identifiers"
+steps = [
+  { do = "run", args = ["decode", "06 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "06 02 2b 80"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "06 02 2b 81"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "06 03 2b 80 01"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "06 06 2b 90 80 80 80 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "06 81 80 2b 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+]
+
+[[stage]]
+id = "pdu"
+title = "The SNMP types and messages"
+
+[[stage.test]]
+name = "R1 R3: the application types"
+steps = [
+  { do = "run", args = ["decode", "40 04 c0 00 02 01"], check = { stdout = "IpAddress: 192.0.2.1\n" } },
+  { do = "run", args = ["decode", "41 05 00 ff ff ff ff"], check = { stdout = "Counter32: 4294967295\n" } },
+  { do = "run", args = ["decode", "42 01 07"], check = { stdout = "Gauge32: 7\n" } },
+  { do = "run", args = ["decode", "43 02 01 00"], check = { stdout = "TimeTicks: 256\n" } },
+  { do = "run", args = ["decode", "46 09 00 ff ff ff ff ff ff ff ff"], check = { stdout = "Counter64: 18446744073709551615\n" } },
+  { do = "run", args = ["decode", "44 03 9f 78 04"], check = { stdout = "Opaque: 9f 78 04\n" } },
+  { do = "run", args = ["decode", "44 00"], check = { stdout = "Opaque:\n" } },
+  { do = "run", args = ["decode", "80 00"], check = { stdout = "noSuchObject\n" } },
+  { do = "run", args = ["decode", "81 00"], check = { stdout = "noSuchInstance\n" } },
+  { do = "run", args = ["decode", "82 00"], check = { stdout = "endOfMibView\n" } },
+]
+
+[[stage.test]]
+name = "R3 R6: values out of range or the wrong size"
+steps = [
+  { do = "run", args = ["decode", "40 03 c0 00 02"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "41 01 ff"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "41 05 01 00 00 00 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "43 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "46 09 01 00 00 00 00 00 00 00 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "80 01 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+]
+
+[[stage.test]]
+name = "R1: every PDU has a name"
+steps = [
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  GetRequest\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a1 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  GetNextRequest\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a2 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  Response\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a3 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  SetRequest\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a5 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  GetBulkRequest\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a6 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  InformRequest\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a7 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  SNMPv2-Trap\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+  { do = "run", args = ["decode", "30 26 02 01 01 04 06 70 75 62 6c 69 63 a8 19 02 01 07 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00"], check = { stdout = "SEQUENCE\n  INTEGER: 1\n  STRING: \"public\"\n  Report\n    INTEGER: 7\n    INTEGER: 0\n    INTEGER: 0\n    SEQUENCE\n      SEQUENCE\n        OID: 1.3.6.1.2.1.1.1.0\n        NULL\n" } },
+]
+
+[[stage.test]]
+name = "R6: nesting is limited to 16"
+steps = [
+  { do = "run", args = ["decode", "30 1e 30 1c 30 1a 30 18 30 16 30 14 30 12 30 10 30 0e 30 0c 30 0a 30 08 30 06 30 04 30 02 30 00"], check = { stdout = "SEQUENCE\n  SEQUENCE\n    SEQUENCE\n      SEQUENCE\n        SEQUENCE\n          SEQUENCE\n            SEQUENCE\n              SEQUENCE\n                SEQUENCE\n                  SEQUENCE\n                    SEQUENCE\n                      SEQUENCE\n                        SEQUENCE\n                          SEQUENCE\n                            SEQUENCE\n                              SEQUENCE\n" } },
+  { do = "run", args = ["decode", "30 20 30 1e 30 1c 30 1a 30 18 30 16 30 14 30 12 30 10 30 0e 30 0c 30 0a 30 08 30 06 30 04 30 02 30 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "a4 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+  { do = "run", args = ["decode", "31 00"], check = { exit = 1, stdout = "", stderr_contains = ["bad BER"] } },
+]
+
+[[stage]]
+id = "get"
+title = "Answer a GetRequest"
+
+[[stage.test]]
+name = "R10 R11 R13: read one object"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 27 02 01 01 04 06 70 75 62 6c 69 63 a0 1a 02 02 12 34 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 3a 02 01 01 04 06 70 75 62 6c 69 63 a2 2d 02 02 12 34 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+]
+
+[[stage.test]]
+name = "R13: the system group"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 61 02 01 01 04 06 70 75 62 6c 69 63 a0 54 02 04 80 00 00 00 02 01 00 02 01 00 30 46 30 0c 06 08 2b 06 01 02 01 01 02 00 05 00 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00 30 0c 06 08 2b 06 01 02 01 01 06 00 05 00 30 0c 06 08 2b 06 01 02 01 01 07 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 73 02 01 01 04 06 70 75 62 6c 69 63 a2 66 02 04 80 00 00 00 02 01 00 02 01 00 30 58 30 15 06 08 2b 06 01 02 01 01 02 00 06 09 2b 06 01 04 01 81 fd 59 01 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0c 06 08 2b 06 01 02 01 01 06 00 04 00 30 0d 06 08 2b 06 01 02 01 01 07 00 02 01 48" },
+]
+
+[[stage.test]]
+name = "R13: sysUpTime is TimeTicks"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 05 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 03 00 05 00" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 13, hex = "a2" }, { offset = 28, hex = "06 08 2b 06 01 02 01 01 03 00 43" }] },
+]
+
+[[stage.test]]
+name = "R11: noSuchObject and noSuchInstance"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 6e 02 01 01 04 06 70 75 62 6c 69 63 a0 61 02 01 01 02 01 00 02 01 00 30 56 30 0b 06 07 2b 06 01 02 01 01 01 05 00 30 0c 06 08 2b 06 01 02 01 01 01 01 05 00 30 0d 06 09 2b 06 01 02 01 01 01 00 00 05 00 30 0c 06 08 2b 06 01 02 01 01 09 00 05 00 30 08 06 04 2b 06 01 09 05 00 30 06 06 02 2b 06 05 00 30 0a 06 06 2b 06 01 02 01 01 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 6e 02 01 01 04 06 70 75 62 6c 69 63 a2 61 02 01 01 02 01 00 02 01 00 30 56 30 0b 06 07 2b 06 01 02 01 01 01 81 00 30 0c 06 08 2b 06 01 02 01 01 01 01 81 00 30 0d 06 09 2b 06 01 02 01 01 01 00 00 81 00 30 0c 06 08 2b 06 01 02 01 01 09 00 80 00 30 08 06 04 2b 06 01 09 80 00 30 06 06 02 2b 06 80 00 30 0a 06 06 2b 06 01 02 01 01 80 00" },
+]
+
+[[stage.test]]
+name = "R10: long forms are accepted and answered in the shortest form"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 82 00 2e 02 02 00 01 04 06 70 75 62 6c 69 63 a0 82 00 1e 02 02 00 03 02 01 00 02 01 00 30 82 00 10 30 0e 06 08 2b 06 01 02 01 01 01 00 02 02 00 05" },
+  { do = "udp_expect", sock = "c", hex = "30 39 02 01 01 04 06 70 75 62 6c 69 63 a2 2c 02 01 03 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+]
+
+[[stage.test]]
+name = "R10: an empty binding list is echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a0 0b 02 01 4d 02 01 00 02 01 00 30 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 4d 02 01 00 02 01 00 30 00" },
+]
+
+[[stage.test]]
+name = "R7: broken datagrams are dropped and the agent carries on"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00 30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 80 02 01 01 00 00" },
+  { do = "udp_send", sock = "c", hex = "ff ff ff ff" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 39 02 01 01 04 06 70 75 62 6c 69 63 a2 2c 02 01 01 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+]
+
+[[stage.test]]
+name = "R8 R9 R12: wrong version, community or PDU type"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 00 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 50 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 05 70 75 62 6c 69 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a2 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a7 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a6 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a8 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 09 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 39 02 01 01 04 06 70 75 62 6c 69 63 a2 2c 02 01 09 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+]
+
+[[stage.test]]
+name = "R9: communities can be chosen"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--community", "sesame"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 73 65 73 61 6d 65 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 39 02 01 01 04 06 73 65 73 61 6d 65 a2 2c 02 01 02 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+]
+
+[[stage]]
+id = "getnext"
+title = "Walk the tree with GetNext"
+
+[[stage.test]]
+name = "R15: the successor of a name"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 06 70 75 62 6c 69 63 a1 17 02 01 01 02 01 00 02 01 00 30 0c 30 0a 06 06 2b 06 01 02 01 01 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 39 02 01 01 04 06 70 75 62 6c 69 63 a2 2c 02 01 01 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a1 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2f 02 01 01 04 06 70 75 62 6c 69 63 a2 22 02 01 02 02 01 00 02 01 00 30 17 30 15 06 08 2b 06 01 02 01 01 02 00 06 09 2b 06 01 04 01 81 fd 59 01" },
+  { do = "udp_send", sock = "c", hex = "30 3b 02 01 01 04 06 70 75 62 6c 69 63 a1 2e 02 01 03 02 01 00 02 01 00 30 23 30 05 06 01 2b 05 00 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00 30 0c 06 08 2b 06 01 02 01 01 07 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 5e 02 01 01 04 06 70 75 62 6c 69 63 a2 51 02 01 03 02 01 00 02 01 00 30 46 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 03" },
+  { do = "udp_send", sock = "c", hex = "30 34 02 01 01 04 06 70 75 62 6c 69 63 a1 27 02 01 04 02 01 00 02 01 00 30 1c 30 0b 06 07 2b 06 01 02 01 01 04 05 00 30 0d 06 09 2b 06 01 02 01 01 04 00 01 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 01 04 02 01 00 02 01 00 30 24 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b" },
+]
+
+[[stage.test]]
+name = "R15: past the last object is endOfMibView"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a1 20 02 01 01 02 01 00 02 01 00 30 15 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00 30 05 06 01 50 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a2 20 02 01 01 02 01 00 02 01 00 30 15 30 0c 06 08 2b 06 01 02 01 0b 06 00 82 00 30 05 06 01 50 82 00" },
+]
+
+[[stage.test]]
+name = "R14 R11: configured objects"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nname = \"lab-router\"\ncontact = \"ops@example.com\"\nlocation = \"rack 4\"\ndescription = \"test agent\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.1.0\"\ntype = \"integer\"\nvalue = -42\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.2.0\"\ntype = \"string\"\nvalue = \"hello\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.3.0\"\ntype = \"hex\"\nvalue = \"00 ff 10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.10\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.9\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.9\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.2\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.2\"\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.1.0\"\ntype = \"counter32\"\nvalue = 4294967295\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.2.0\"\ntype = \"gauge32\"\nvalue = 7\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.3.0\"\ntype = \"timeticks\"\nvalue = 100\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.4.0\"\ntype = \"counter64\"\nvalue = 5000000000\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.5.0\"\ntype = \"oid\"\nvalue = \"1.3.6.1\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 81 d5 02 01 01 04 06 70 75 62 6c 69 63 a0 81 c7 02 01 01 02 01 00 02 01 00 30 81 bb 30 0f 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 02 02 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 02 03 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 0a 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 01 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 03 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 04 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 81 f9 02 01 01 04 06 70 75 62 6c 69 63 a2 81 eb 02 01 01 02 01 00 02 01 00 30 81 df 30 10 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 02 01 d6 30 14 06 0b 2b 06 01 04 01 81 fd 59 02 02 00 04 05 68 65 6c 6c 6f 30 12 06 0b 2b 06 01 04 01 81 fd 59 02 03 00 04 03 00 ff 10 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 40 04 c0 00 02 02 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 40 04 c0 00 02 09 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 0a 40 04 c0 00 02 0a 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 01 00 41 05 00 ff ff ff ff 30 10 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 42 01 07 30 10 06 0b 2b 06 01 04 01 81 fd 59 04 03 00 43 01 64 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 04 00 46 05 01 2a 05 f2 00 30 12 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 06 03 2b 06 01" },
+  { do = "udp_send", sock = "c", hex = "30 50 02 01 01 04 06 70 75 62 6c 69 63 a0 43 02 01 02 02 01 00 02 01 00 30 38 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00 30 0c 06 08 2b 06 01 02 01 01 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 79 02 01 01 04 06 70 75 62 6c 69 63 a2 6c 02 01 02 02 01 00 02 01 00 30 61 30 16 06 08 2b 06 01 02 01 01 01 00 04 0a 74 65 73 74 20 61 67 65 6e 74 30 16 06 08 2b 06 01 02 01 01 05 00 04 0a 6c 61 62 2d 72 6f 75 74 65 72 30 1b 06 08 2b 06 01 02 01 01 04 00 04 0f 6f 70 73 40 65 78 61 6d 70 6c 65 2e 63 6f 6d 30 12 06 08 2b 06 01 02 01 01 06 00 04 06 72 61 63 6b 20 34" },
+  { do = "udp_send", sock = "c", hex = "30 48 02 01 01 04 06 70 75 62 6c 69 63 a0 3b 02 01 03 02 01 00 02 01 00 30 30 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 03 05 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 03 01 05 00 30 0d 06 09 2b 06 01 04 01 81 fd 59 03 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 48 02 01 01 04 06 70 75 62 6c 69 63 a2 3b 02 01 03 02 01 00 02 01 00 30 30 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 03 81 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 03 01 81 00 30 0d 06 09 2b 06 01 04 01 81 fd 59 03 80 00" },
+]
+
+[[stage.test]]
+name = "R14 R15: order is numeric, not textual"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nname = \"lab-router\"\ncontact = \"ops@example.com\"\nlocation = \"rack 4\"\ndescription = \"test agent\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.1.0\"\ntype = \"integer\"\nvalue = -42\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.2.0\"\ntype = \"string\"\nvalue = \"hello\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.3.0\"\ntype = \"hex\"\nvalue = \"00 ff 10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.10\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.9\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.9\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.2\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.2\"\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.1.0\"\ntype = \"counter32\"\nvalue = 4294967295\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.2.0\"\ntype = \"gauge32\"\nvalue = 7\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.3.0\"\ntype = \"timeticks\"\nvalue = 100\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.4.0\"\ntype = \"counter64\"\nvalue = 5000000000\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.5.0\"\ntype = \"oid\"\nvalue = \"1.3.6.1\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 01 01 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a2 20 02 01 01 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 40 04 c0 00 02 09" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 01 02 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a2 20 02 01 02 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 0a 40 04 c0 00 02 0a" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 01 03 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 0a 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 06 70 75 62 6c 69 63 a2 21 02 01 03 02 01 00 02 01 00 30 16 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 01 00 41 05 00 ff ff ff ff" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a1 19 02 01 04 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2a 02 01 01 04 06 70 75 62 6c 69 63 a2 1d 02 01 04 02 01 00 02 01 00 30 12 30 10 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 02 01 d6" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 01 05 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 01 05 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 82 00" },
+]
+
+[[stage]]
+id = "getbulk"
+title = "GetBulk and the size of a reply"
+
+[[stage.test]]
+name = "R16: repetitions of one name"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 06 70 75 62 6c 69 63 a5 18 02 01 01 02 01 00 02 01 03 30 0d 30 0b 06 07 2b 06 01 02 01 01 04 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 4a 02 01 01 04 06 70 75 62 6c 69 63 a2 3d 02 01 01 02 01 00 02 01 00 30 32 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0c 06 08 2b 06 01 02 01 01 06 00 04 00" },
+]
+
+[[stage.test]]
+name = "R16: non-repeaters come first, then rounds"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 3f 02 01 01 04 06 70 75 62 6c 69 63 a5 32 02 01 01 02 01 01 02 01 02 30 27 30 0b 06 07 2b 06 01 02 01 01 06 05 00 30 0b 06 07 2b 06 01 02 01 01 04 05 00 30 0b 06 07 2b 06 01 02 01 0b 06 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 67 02 01 01 04 06 70 75 62 6c 69 63 a2 5a 02 01 01 02 01 00 02 01 00 30 4f 30 0c 06 08 2b 06 01 02 01 01 06 00 04 00 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 0d 06 08 2b 06 01 02 01 0b 06 00 41 01 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0c 06 08 2b 06 01 02 01 0b 06 00 82 00" },
+]
+
+[[stage.test]]
+name = "R16: endOfMibView keeps the last name and ends the rounds"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nname = \"lab-router\"\ncontact = \"ops@example.com\"\nlocation = \"rack 4\"\ndescription = \"test agent\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.1.0\"\ntype = \"integer\"\nvalue = -42\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.2.0\"\ntype = \"string\"\nvalue = \"hello\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.3.0\"\ntype = \"hex\"\nvalue = \"00 ff 10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.10\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.9\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.9\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.2\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.2\"\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.1.0\"\ntype = \"counter32\"\nvalue = 4294967295\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.2.0\"\ntype = \"gauge32\"\nvalue = 7\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.3.0\"\ntype = \"timeticks\"\nvalue = 100\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.4.0\"\ntype = \"counter64\"\nvalue = 5000000000\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.5.0\"\ntype = \"oid\"\nvalue = \"1.3.6.1\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 06 70 75 62 6c 69 63 a5 1b 02 01 01 02 01 00 02 01 64 30 10 30 0e 06 0a 2b 06 01 04 01 81 fd 59 04 03 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 65 02 01 01 04 06 70 75 62 6c 69 63 a2 58 02 01 01 02 01 00 02 01 00 30 4d 30 10 06 0b 2b 06 01 04 01 81 fd 59 04 03 00 43 01 64 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 04 00 46 05 01 2a 05 f2 00 30 12 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 06 03 2b 06 01 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 82 00" },
+  { do = "udp_send", sock = "c", hex = "30 2f 02 01 01 04 06 70 75 62 6c 69 63 a5 22 02 01 02 02 01 00 02 01 64 30 17 30 05 06 01 50 05 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 04 04 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 68 02 01 01 04 06 70 75 62 6c 69 63 a2 5b 02 01 02 02 01 00 02 01 00 30 50 30 05 06 01 50 82 00 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 04 00 46 05 01 2a 05 f2 00 30 05 06 01 50 82 00 30 12 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 06 03 2b 06 01 30 05 06 01 50 82 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 05 00 82 00" },
+]
+
+[[stage.test]]
+name = "R16: odd counts"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 06 70 75 62 6c 69 63 a5 18 02 01 01 02 01 ff 02 01 01 30 0d 30 0b 06 07 2b 06 01 02 01 01 04 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a2 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00" },
+  { do = "udp_send", sock = "c", hex = "30 32 02 01 01 04 06 70 75 62 6c 69 63 a5 25 02 01 02 02 01 05 02 01 09 30 1a 30 0b 06 07 2b 06 01 02 01 01 04 05 00 30 0b 06 07 2b 06 01 02 01 01 05 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 01 02 02 01 00 02 01 00 30 24 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 06 70 75 62 6c 69 63 a5 18 02 01 03 02 01 00 02 01 fb 30 0d 30 0b 06 07 2b 06 01 02 01 01 04 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 03 02 01 00 02 01 00 30 00" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 06 70 75 62 6c 69 63 a5 18 02 01 04 02 01 00 02 01 00 30 0d 30 0b 06 07 2b 06 01 02 01 01 04 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 04 02 01 00 02 01 00 30 00" },
+  { do = "udp_send", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a5 0b 02 01 05 02 01 00 02 01 05 30 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 05 02 01 00 02 01 00 30 00" },
+]
+
+[[stage.test]]
+name = "R17: GetBulk drops bindings that do not fit"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.1.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.2.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.3.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.4.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.5.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.6.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.7.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.8.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 2a 02 01 01 04 06 70 75 62 6c 69 63 a5 1d 02 01 01 02 01 00 02 04 7f ff ff ff 30 0f 30 0d 06 09 2b 06 01 04 01 81 fd 59 09 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 82 05 3e 02 01 01 04 06 70 75 62 6c 69 63 a2 82 05 2f 02 01 01 02 01 00 02 01 00 30 82 05 22 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 03 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 04 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 05 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 06 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78" },
+  { do = "udp_send", sock = "c", hex = "30 27 02 01 01 04 06 70 75 62 6c 69 63 a5 1a 02 01 02 02 01 00 02 01 08 30 0f 30 0d 06 09 2b 06 01 04 01 81 fd 59 09 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 82 05 3e 02 01 01 04 06 70 75 62 6c 69 63 a2 82 05 2f 02 01 02 02 01 00 02 01 00 30 82 05 22 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 03 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 04 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 05 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 06 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78" },
+]
+
+[[stage.test]]
+name = "R17: max-message is a setting"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.1.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.2.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.3.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.4.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.5.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.6.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.7.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.9.8.0\"\ntype = \"string\"\nvalue = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml", "--max-message", "484"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 27 02 01 01 04 06 70 75 62 6c 69 63 a5 1a 02 01 01 02 01 00 02 01 32 30 0f 30 0d 06 09 2b 06 01 04 01 81 fd 59 09 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 82 01 d2 02 01 01 04 06 70 75 62 6c 69 63 a2 82 01 c3 02 01 01 02 01 00 02 01 00 30 82 01 b6 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78" },
+  { do = "udp_send", sock = "c", hex = "30 4b 02 01 01 04 06 70 75 62 6c 69 63 a0 3e 02 01 02 02 01 00 02 01 00 30 33 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 03 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 02 02 01 01 02 01 00 30 00" },
+  { do = "udp_send", sock = "c", hex = "30 3a 02 01 01 04 06 70 75 62 6c 69 63 a0 2d 02 01 03 02 01 00 02 01 00 30 22 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 82 01 d2 02 01 01 04 06 70 75 62 6c 69 63 a2 82 01 c3 02 01 03 02 01 00 02 01 00 30 82 01 b6 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 30 81 d8 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 04 81 c8 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78" },
+  { do = "udp_send", sock = "c", hex = "30 4b 02 01 01 04 06 70 75 62 6c 69 63 a1 3e 02 01 04 02 01 00 02 01 00 30 33 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 01 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 02 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 09 03 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 18 02 01 01 04 06 70 75 62 6c 69 63 a2 0b 02 01 04 02 01 01 02 01 00 30 00" },
+]
+
+[[stage]]
+id = "set"
+title = "Change values with SetRequest"
+
+[[stage.test]]
+name = "R20: a value can be changed and read back"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 2a 02 01 01 04 07 70 72 69 76 61 74 65 a3 1c 02 01 09 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_expect", sock = "c", hex = "30 2a 02 01 01 04 07 70 72 69 76 61 74 65 a2 1c 02 01 09 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 0a 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 01 0a 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_send", sock = "c", hex = "30 46 02 01 01 04 07 70 72 69 76 61 74 65 a3 38 02 01 0b 02 01 00 02 01 00 30 2d 30 0d 06 08 2b 06 01 02 01 01 04 00 04 01 61 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 62 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 63" },
+  { do = "udp_expect", sock = "c", hex = "30 46 02 01 01 04 07 70 72 69 76 61 74 65 a2 38 02 01 0b 02 01 00 02 01 00 30 2d 30 0d 06 08 2b 06 01 02 01 01 04 00 04 01 61 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 62 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 63" },
+  { do = "udp_send", sock = "c", hex = "30 34 02 01 01 04 06 70 75 62 6c 69 63 a0 27 02 01 0c 02 01 00 02 01 00 30 1c 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00 30 0c 06 08 2b 06 01 02 01 01 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 36 02 01 01 04 06 70 75 62 6c 69 63 a2 29 02 01 0c 02 01 00 02 01 00 30 1e 30 0d 06 08 2b 06 01 02 01 01 04 00 04 01 61 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 63" },
+]
+
+[[stage.test]]
+name = "R18: the read community may not write"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a3 1c 02 01 09 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_expect", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 01 09 02 01 06 02 01 01 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_send", sock = "c", hex = "30 34 02 01 01 04 06 70 75 62 6c 69 63 a0 27 02 01 0a 02 01 00 02 01 00 30 1c 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 3d 02 01 01 04 06 70 75 62 6c 69 63 a2 30 02 01 0a 02 01 00 02 01 00 30 25 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0d 06 08 2b 06 01 02 01 0b 05 00 41 01 01" },
+]
+
+[[stage.test]]
+name = "R18: without a write community nothing can be set"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a3 1c 02 01 09 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_expect", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 01 09 02 01 06 02 01 01 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_send", sock = "c", hex = "30 2a 02 01 01 04 07 70 72 69 76 61 74 65 a3 1c 02 01 01 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+]
+
+[[stage.test]]
+name = "R19: not writable, wrong type, wrong length, wrong value"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a3 1a 02 01 01 02 01 00 02 01 00 30 0f 30 0d 06 08 2b 06 01 02 01 01 01 00 04 01 78" },
+  { do = "udp_expect", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a2 1a 02 01 01 02 01 11 02 01 01 30 0f 30 0d 06 08 2b 06 01 02 01 01 01 00 04 01 78" },
+  { do = "udp_send", sock = "c", hex = "30 25 02 01 01 04 07 70 72 69 76 61 74 65 a3 17 02 01 02 02 01 00 02 01 00 30 0c 30 0a 06 05 2b 06 01 09 00 02 01 01" },
+  { do = "udp_expect", sock = "c", hex = "30 25 02 01 01 04 07 70 72 69 76 61 74 65 a2 17 02 01 02 02 01 11 02 01 01 30 0c 30 0a 06 05 2b 06 01 09 00 02 01 01" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a3 1a 02 01 03 02 01 00 02 01 00 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 00 02 01 01" },
+  { do = "udp_expect", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a2 1a 02 01 03 02 01 07 02 01 01 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 00 02 01 01" },
+  { do = "udp_send", sock = "c", hex = "30 27 02 01 01 04 07 70 72 69 76 61 74 65 a3 19 02 01 04 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 27 02 01 01 04 07 70 72 69 76 61 74 65 a2 19 02 01 04 02 01 07 02 01 01 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 82 01 2f 02 01 01 04 07 70 72 69 76 61 74 65 a3 82 01 1f 02 01 05 02 01 00 02 01 00 30 82 01 12 30 82 01 0e 06 08 2b 06 01 02 01 01 05 00 04 82 01 00 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e" },
+  { do = "udp_expect", sock = "c", hex = "30 82 01 2f 02 01 01 04 07 70 72 69 76 61 74 65 a2 82 01 1f 02 01 05 02 01 08 02 01 01 30 82 01 12 30 82 01 0e 06 08 2b 06 01 02 01 01 05 00 04 82 01 00 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e 6e" },
+  { do = "udp_send", sock = "c", hex = "30 2a 02 01 01 04 07 70 72 69 76 61 74 65 a3 1c 02 01 06 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 61 09 62" },
+  { do = "udp_expect", sock = "c", hex = "30 2a 02 01 01 04 07 70 72 69 76 61 74 65 a2 1c 02 01 06 02 01 0a 02 01 01 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 61 09 62" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a3 1a 02 01 07 02 01 00 02 01 00 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 01 04 01 78" },
+  { do = "udp_expect", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a2 1a 02 01 07 02 01 0b 02 01 01 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 01 04 01 78" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a3 1a 02 01 08 02 01 00 02 01 00 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 01 02 01 01" },
+  { do = "udp_expect", sock = "c", hex = "30 28 02 01 01 04 07 70 72 69 76 61 74 65 a2 1a 02 01 08 02 01 07 02 01 01 30 0f 30 0d 06 08 2b 06 01 02 01 01 05 01 02 01 01" },
+]
+
+[[stage.test]]
+name = "R19: existing and missing rows of a column"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nname = \"lab-router\"\ncontact = \"ops@example.com\"\nlocation = \"rack 4\"\ndescription = \"test agent\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.1.0\"\ntype = \"integer\"\nvalue = -42\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.2.0\"\ntype = \"string\"\nvalue = \"hello\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.3.0\"\ntype = \"hex\"\nvalue = \"00 ff 10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.10\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.9\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.9\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.2\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.2\"\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.1.0\"\ntype = \"counter32\"\nvalue = 4294967295\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.2.0\"\ntype = \"gauge32\"\nvalue = 7\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.3.0\"\ntype = \"timeticks\"\nvalue = 100\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.4.0\"\ntype = \"counter64\"\nvalue = 5000000000\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.5.0\"\ntype = \"oid\"\nvalue = \"1.3.6.1\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a3 20 02 01 01 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 40 04 0a 00 00 01" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a2 20 02 01 01 02 01 11 02 01 01 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 09 40 04 0a 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a3 20 02 01 02 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 05 40 04 0a 00 00 01" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a2 20 02 01 02 02 01 0b 02 01 01 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 05 40 04 0a 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "30 32 02 01 01 04 07 70 72 69 76 61 74 65 a3 24 02 01 03 02 01 00 02 01 00 30 19 30 17 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 04 08 31 30 2e 30 2e 30 2e 31" },
+  { do = "udp_expect", sock = "c", hex = "30 32 02 01 01 04 07 70 72 69 76 61 74 65 a2 24 02 01 03 02 01 07 02 01 01 30 19 30 17 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 04 08 31 30 2e 30 2e 30 2e 31" },
+  { do = "udp_send", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a3 20 02 01 04 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 40 04 0a 00 00 01" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 07 70 72 69 76 61 74 65 a2 20 02 01 04 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 40 04 0a 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 01 05 02 01 00 02 01 00 30 11 30 0f 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a2 20 02 01 05 02 01 00 02 01 00 30 15 30 13 06 0b 2b 06 01 04 01 81 fd 59 03 01 02 40 04 0a 00 00 01" },
+  { do = "udp_send", sock = "c", hex = "30 2b 02 01 01 04 07 70 72 69 76 61 74 65 a3 1d 02 01 06 02 01 00 02 01 00 30 12 30 10 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 41 01 01" },
+  { do = "udp_expect", sock = "c", hex = "30 2b 02 01 01 04 07 70 72 69 76 61 74 65 a2 1d 02 01 06 02 01 07 02 01 01 30 12 30 10 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 41 01 01" },
+  { do = "udp_send", sock = "c", hex = "30 41 02 01 01 04 07 70 72 69 76 61 74 65 a3 33 02 01 07 02 01 00 02 01 00 30 28 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 42 05 00 ff ff ff ff 30 10 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 02 01 05" },
+  { do = "udp_expect", sock = "c", hex = "30 41 02 01 01 04 07 70 72 69 76 61 74 65 a2 33 02 01 07 02 01 00 02 01 00 30 28 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 42 05 00 ff ff ff ff 30 10 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 02 01 05" },
+  { do = "udp_send", sock = "c", hex = "30 3a 02 01 01 04 06 70 75 62 6c 69 63 a0 2d 02 01 08 02 01 00 02 01 00 30 22 30 0f 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 05 00 30 0f 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 40 02 01 01 04 06 70 75 62 6c 69 63 a2 33 02 01 08 02 01 00 02 01 00 30 28 30 14 06 0b 2b 06 01 04 01 81 fd 59 04 02 00 42 05 00 ff ff ff ff 30 10 06 0b 2b 06 01 04 01 81 fd 59 02 01 00 02 01 05" },
+]
+
+[[stage.test]]
+name = "R19 R20: one bad binding and nothing changes"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 55 02 01 01 04 07 70 72 69 76 61 74 65 a3 47 02 01 01 02 01 00 02 01 00 30 3c 30 0d 06 08 2b 06 01 02 01 01 05 00 04 01 61 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 62 30 0d 06 08 2b 06 01 02 01 01 07 00 02 01 01 30 0d 06 08 2b 06 01 02 01 01 01 00 02 01 01" },
+  { do = "udp_expect", sock = "c", hex = "30 55 02 01 01 04 07 70 72 69 76 61 74 65 a2 47 02 01 01 02 01 11 02 01 03 30 3c 30 0d 06 08 2b 06 01 02 01 01 05 00 04 01 61 30 0d 06 08 2b 06 01 02 01 01 06 00 04 01 62 30 0d 06 08 2b 06 01 02 01 01 07 00 02 01 01 30 0d 06 08 2b 06 01 02 01 01 01 00 02 01 01" },
+  { do = "udp_send", sock = "c", hex = "30 34 02 01 01 04 06 70 75 62 6c 69 63 a0 27 02 01 02 02 01 00 02 01 00 30 1c 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00 30 0c 06 08 2b 06 01 02 01 01 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 01 02 02 01 00 02 01 00 30 24 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0c 06 08 2b 06 01 02 01 01 06 00 04 00" },
+]
+
+[[stage.test]]
+name = "R17 R20: a Set too large to answer changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--write-community", "private", "--max-message", "484"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 82 02 3d 02 01 01 04 07 70 72 69 76 61 74 65 a3 82 02 2d 02 01 01 02 01 00 02 01 00 30 82 02 20 30 82 01 0c 06 08 2b 06 01 02 01 01 05 00 04 81 ff 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 30 82 01 0c 06 08 2b 06 01 02 01 01 06 00 04 81 ff 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "udp_expect", sock = "c", hex = "30 19 02 01 01 04 07 70 72 69 76 61 74 65 a2 0b 02 01 01 02 01 01 02 01 00 30 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 06 70 75 62 6c 69 63 a2 21 02 01 02 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b" },
+]
+
+[[stage]]
+id = "counters"
+title = "Count what goes wrong"
+
+[[stage.test]]
+name = "R21: the first request counts itself"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 5e 02 01 01 04 06 70 75 62 6c 69 63 a0 51 02 01 32 02 01 00 02 01 00 30 46 30 0c 06 08 2b 06 01 02 01 0b 01 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 03 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 04 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 05 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 63 02 01 01 04 06 70 75 62 6c 69 63 a2 56 02 01 32 02 01 00 02 01 00 30 4b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 01 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 04 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 05 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 06 00 41 01 00" },
+  { do = "udp_send", sock = "c", hex = "30 5e 02 01 01 04 06 70 75 62 6c 69 63 a0 51 02 01 33 02 01 00 02 01 00 30 46 30 0c 06 08 2b 06 01 02 01 0b 01 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 03 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 04 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 05 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 63 02 01 01 04 06 70 75 62 6c 69 63 a2 56 02 01 33 02 01 00 02 01 00 30 4b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 02 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 04 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 05 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 06 00 41 01 00" },
+]
+
+[[stage.test]]
+name = "R21: bad version and community"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 00 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 03 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 21 02 01 01 04 01 78 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 20 02 01 01 04 00 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 81 84 02 01 01 04 64 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 79 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 5e 02 01 01 04 06 70 75 62 6c 69 63 a0 51 02 01 32 02 01 00 02 01 00 30 46 30 0c 06 08 2b 06 01 02 01 0b 01 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 03 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 04 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 05 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 63 02 01 01 04 06 70 75 62 6c 69 63 a2 56 02 01 32 02 01 00 02 01 00 30 4b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 06 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 02 30 0d 06 08 2b 06 01 02 01 0b 04 00 41 01 03 30 0d 06 08 2b 06 01 02 01 0b 05 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 06 00 41 01 00" },
+]
+
+[[stage.test]]
+name = "R21 R7: parse errors are counted, replies are not"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 02 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00 00" },
+  { do = "udp_send", sock = "c", hex = "30 20 02 01 01 04 06 70 75 62 6c 69 63 a0 13 02 01 01 02 01 00 02 01 00 30 08 30 06 06 02 2b 80 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a4 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 0b 02 01 01 04 06 70 75 62 6c 69 63" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a2 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+  { do = "udp_send", sock = "c", hex = "30 5e 02 01 01 04 06 70 75 62 6c 69 63 a0 51 02 01 32 02 01 00 02 01 00 30 46 30 0c 06 08 2b 06 01 02 01 0b 01 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 03 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 04 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 05 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 06 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 63 02 01 01 04 06 70 75 62 6c 69 63 a2 56 02 01 32 02 01 00 02 01 00 30 4b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 07 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 04 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 05 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 06 00 41 01 05" },
+]
+
+[[stage.test]]
+name = "R21: walking the snmp group"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 40 02 01 01 04 06 70 75 62 6c 69 63 a1 33 02 01 01 02 01 00 02 01 00 30 28 30 0a 06 06 2b 06 01 02 01 0b 05 00 30 0c 06 08 2b 06 01 02 01 0b 01 00 05 00 30 0c 06 08 2b 06 01 02 01 0b 03 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 45 02 01 01 04 06 70 75 62 6c 69 63 a2 38 02 01 01 02 01 00 02 01 00 30 2d 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 01 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 00 30 0d 06 08 2b 06 01 02 01 0b 04 00 41 01 00" },
+]
+
+[[stage]]
+id = "manager"
+title = "Ask an agent: get and next"
+
+[[stage.test]]
+name = "R22 R25: get sends one request and prints the reply"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 04 01 02 03 04 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.1.0 = STRING: \"ratatosk SNMP agent\"\n" } },
+]
+
+[[stage.test]]
+name = "R25: every type is printed, and nothing raw reaches the terminal"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["next", "--port", "{port}", "--timeout-ms", "3000", ".1.3.6.1.4.1.32473.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 44, at = [{ offset = 0, hex = "30 2a 02 01 01 04 06 70 75 62 6c 69 63 a1 1d 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0f 30 0d 06 09 2b 06 01 04 01 81 fd 59 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 82 01 19 02 01 01 04 06 70 75 62 6c 69 63 a2 82 01 0a 02 04 01 02 03 04 02 01 00 02 01 00 30 81 fb 30 0f 06 0a 2b 06 01 04 01 81 fd 59 01 00 02 01 ff 30 10 06 0a 2b 06 01 04 01 81 fd 59 02 00 04 02 00 01 30 10 06 0a 2b 06 01 04 01 81 fd 59 03 00 06 02 2b 06 30 12 06 0a 2b 06 01 04 01 81 fd 59 04 00 40 04 c0 00 02 01 30 0f 06 0a 2b 06 01 04 01 81 fd 59 05 00 41 01 01 30 0f 06 0a 2b 06 01 04 01 81 fd 59 06 00 42 01 02 30 0f 06 0a 2b 06 01 04 01 81 fd 59 07 00 43 01 03 30 17 06 0a 2b 06 01 04 01 81 fd 59 08 00 46 09 00 ff ff ff ff ff ff ff ff 30 0f 06 0a 2b 06 01 04 01 81 fd 59 09 00 44 01 9f 30 0e 06 0a 2b 06 01 04 01 81 fd 59 0a 00 05 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 0b 00 80 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 0c 00 81 00 30 0e 06 0a 2b 06 01 04 01 81 fd 59 0d 00 82 00 30 13 06 0a 2b 06 01 04 01 81 fd 59 0e 00 04 05 61 1b 5b 32 4a", copy = [{ saved = "q", from = 17, len = 4, to = 21 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.4.1.32473.1.0 = INTEGER: -1\n1.3.6.1.4.1.32473.2.0 = Hex: 00 01\n1.3.6.1.4.1.32473.3.0 = OID: 1.3.6\n1.3.6.1.4.1.32473.4.0 = IpAddress: 192.0.2.1\n1.3.6.1.4.1.32473.5.0 = Counter32: 1\n1.3.6.1.4.1.32473.6.0 = Gauge32: 2\n1.3.6.1.4.1.32473.7.0 = TimeTicks: 3\n1.3.6.1.4.1.32473.8.0 = Counter64: 18446744073709551615\n1.3.6.1.4.1.32473.9.0 = Opaque: 9f\n1.3.6.1.4.1.32473.10.0 = NULL\n1.3.6.1.4.1.32473.11.0 = noSuchObject\n1.3.6.1.4.1.32473.12.0 = noSuchInstance\n1.3.6.1.4.1.32473.13.0 = endOfMibView\n1.3.6.1.4.1.32473.14.0 = Hex: 61 1b 5b 32 4a\n" } },
+]
+
+[[stage.test]]
+name = "R22: several names and another community"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "3000", "--community", "sesame", "1.3", "2.999.3"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 45, at = [{ offset = 0, hex = "30 2b 02 01 01 04 06 73 65 73 61 6d 65 a0 1e 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 10 30 05 06 01 2b 05 00 30 07 06 03 88 37 03 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 2b 02 01 01 04 06 73 65 73 61 6d 65 a2 1e 02 04 01 02 03 04 02 01 00 02 01 00 30 10 30 05 06 01 2b 80 00 30 07 06 03 88 37 03 80 00", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3 = noSuchObject\n2.999.3 = noSuchObject\n" } },
+]
+
+[[stage.test]]
+name = "R25: an error-status is reported on stderr"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 04 01 02 03 04 02 01 05 02 01 01 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 1, stdout = "", stderr_contains = ["genErr", "1"] } },
+]
+
+[[stage.test]]
+name = "R25: tooBig"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 1b 02 01 01 04 06 70 75 62 6c 69 63 a2 0e 02 04 01 02 03 04 02 01 01 02 01 00 30 00", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 1, stdout = "", stderr_contains = ["tooBig"] } },
+]
+
+[[stage.test]]
+name = "R23: replies that do not match are ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "ff 00 ff" },
+  { do = "udp_send", sock = "s", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a2 20 02 04 01 02 03 04 02 01 00 02 01 00 30 12 30 10 06 08 2b 06 01 02 01 01 01 00 04 04 65 76 69 6c", copy = [{ saved = "q", from = 17, len = 4, to = 17 }], add = [{ offset = 17, value = 1 }] },
+  { do = "udp_send", sock = "s", hex = "30 2c 02 01 01 04 05 6f 74 68 65 72 a2 20 02 04 01 02 03 04 02 01 00 02 01 00 30 12 30 10 06 08 2b 06 01 02 01 01 01 00 04 04 65 76 69 6c", copy = [{ saved = "q", from = 17, len = 4, to = 16 }] },
+  { do = "udp_send", sock = "s", hex = "30 2d 02 01 00 04 06 70 75 62 6c 69 63 a2 20 02 04 01 02 03 04 02 01 00 02 01 00 30 12 30 10 06 08 2b 06 01 02 01 01 01 00 04 04 65 76 69 6c", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_send", sock = "s", hex = "30 2d 02 01 01 04 06 70 75 62 6c 69 63 a0 20 02 04 01 02 03 04 02 01 00 02 01 00 30 12 30 10 06 08 2b 06 01 02 01 01 01 00 04 04 65 76 69 6c", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_send", sock = "s", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 04 01 02 03" },
+  { do = "udp_send", sock = "s", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 04 01 02 03 04 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.1.0 = STRING: \"ratatosk SNMP agent\"\n" } },
+]
+
+[[stage.test]]
+name = "R24: a lost reply is asked for again with the same bytes"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "400", "--retries", "2", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_recv", sock = "s", save = "again", len = 43, same = { saved = "q", offset = 0, len = 43 } },
+  { do = "udp_send", sock = "s", hex = "30 3c 02 01 01 04 06 70 75 62 6c 69 63 a2 2f 02 04 01 02 03 04 02 01 00 02 01 00 30 21 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74", copy = [{ saved = "again", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.1.0 = STRING: \"ratatosk SNMP agent\"\n" } },
+]
+
+[[stage.test]]
+name = "R24: give up after the retries"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--port", "{port}", "--timeout-ms", "200", "--retries", "1", "1.3.6.1.2.1.1.1.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a0 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" }] },
+  { do = "wait", id = "m", check = { exit = 3, stdout = "", stderr_contains = ["no response"] } },
+  { do = "udp_expect_silence", sock = "s", ms = 200 },
+]
+
+[[stage.test]]
+name = "R25 R32: bad object identifiers are usage errors"
+steps = [
+  { do = "run", args = ["get", "1"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "3.1"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "1.40"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "1.3.x"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "1..3"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "1.3.4294967296"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R22 R23: get against your own agent"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "--port", "{port}", "1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.7.0"], check = { stdout = "1.3.6.1.2.1.1.5.0 = STRING: \"ratatosk\"\n1.3.6.1.2.1.1.7.0 = INTEGER: 72\n" } },
+]
+
+[[stage]]
+id = "walk"
+title = "walk, bulk and set"
+
+[[stage.test]]
+name = "R27: walk asks for successors until it leaves the tree"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["walk", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.4"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 42, at = [{ offset = 0, hex = "30 28 02 01 01 04 06 70 75 62 6c 69 63 a1 1b 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0d 30 0b 06 07 2b 06 01 02 01 01 04 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 2b 02 01 01 04 06 70 75 62 6c 69 63 a2 1e 02 04 01 02 03 04 02 01 00 02 01 00 30 10 30 0e 06 08 2b 06 01 02 01 01 04 00 04 02 6d 65", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 31 02 01 01 04 06 70 75 62 6c 69 63 a2 24 02 04 01 02 03 04 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b", copy = [{ saved = "b", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.4.0 = STRING: \"me\"\n" } },
+]
+
+[[stage.test]]
+name = "R27: walk stops at endOfMibView"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["walk", "--port", "{port}", "--timeout-ms", "3000", "1.3"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 36, at = [{ offset = 0, hex = "30 22 02 01 01 04 06 70 75 62 6c 69 63 a1 15 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 07 30 05 06 01 2b 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 04 01 02 03 04 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 04 01 02 03 04 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 82 00", copy = [{ saved = "b", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.4.0 = STRING: \"\"\n" } },
+]
+
+[[stage.test]]
+name = "R27: the root itself is not under the root"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["walk", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1.4.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 31 02 01 01 04 06 70 75 62 6c 69 63 a2 24 02 04 01 02 03 04 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R27: walk with GetBulk"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["walk", "--port", "{port}", "--timeout-ms", "3000", "--max-repetitions", "3", "1.3.6.1.2.1.1"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 41, at = [{ offset = 0, hex = "30 27 02 01 01 04 06 70 75 62 6c 69 63 a5 1a 02 04" }, { offset = 21, hex = "02 01 00 02 01 03 30 0c 30 0a 06 06 2b 06 01 02 01 01 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 61 02 01 01 04 06 70 75 62 6c 69 63 a2 54 02 04 01 02 03 04 02 01 00 02 01 00 30 46 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74 30 15 06 08 2b 06 01 02 01 01 02 00 06 09 2b 06 01 04 01 81 fd 59 01 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a5 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 03 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 4f 02 01 01 04 06 70 75 62 6c 69 63 a2 42 02 04 01 02 03 04 02 01 00 02 01 00 30 34 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b 30 0d 06 08 2b 06 01 02 01 0b 01 00 41 01 01 30 0d 06 08 2b 06 01 02 01 0b 03 00 41 01 00", copy = [{ saved = "b", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.1.0 = STRING: \"ratatosk SNMP agent\"\n1.3.6.1.2.1.1.2.0 = OID: 1.3.6.1.4.1.32473.1\n1.3.6.1.2.1.1.4.0 = STRING: \"\"\n1.3.6.1.2.1.1.5.0 = STRING: \"ratatosk\"\n" } },
+]
+
+[[stage.test]]
+name = "R27: an agent that goes backwards is caught"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["walk", "--port", "{port}", "--timeout-ms", "3000", "1.3.6.1.2.1.1"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 41, at = [{ offset = 0, hex = "30 27 02 01 01 04 06 70 75 62 6c 69 63 a1 1a 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0c 30 0a 06 06 2b 06 01 02 01 01 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 31 02 01 01 04 06 70 75 62 6c 69 63 a2 24 02 04 01 02 03 04 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "udp_recv", sock = "s", save = "b", len = 43, at = [{ offset = 0, hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a1 1c 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 29 02 01 01 04 06 70 75 62 6c 69 63 a2 1c 02 04 01 02 03 04 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00", copy = [{ saved = "b", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 1, stderr_contains = ["not increasing"] } },
+]
+
+[[stage.test]]
+name = "R25: bulk sends both counts"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["bulk", "--port", "{port}", "--timeout-ms", "3000", "--non-repeaters", "1", "--max-repetitions", "2", "1.3.6.1.2.1.1.1", "1.3.6.1.2.1.1.4"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 55, at = [{ offset = 0, hex = "30 35 02 01 01 04 06 70 75 62 6c 69 63 a5 28 02 04" }, { offset = 21, hex = "02 01 01 02 01 02 30 1a 30 0b 06 07 2b 06 01 02 01 01 01 05 00 30 0b 06 07 2b 06 01 02 01 01 04 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 60 02 01 01 04 06 70 75 62 6c 69 63 a2 53 02 04 01 02 03 04 02 01 00 02 01 00 30 45 30 1f 06 08 2b 06 01 02 01 01 01 00 04 13 72 61 74 61 74 6f 73 6b 20 53 4e 4d 50 20 61 67 65 6e 74 30 0c 06 08 2b 06 01 02 01 01 04 00 04 00 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b", copy = [{ saved = "q", from = 17, len = 4, to = 17 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout = "1.3.6.1.2.1.1.1.0 = STRING: \"ratatosk SNMP agent\"\n1.3.6.1.2.1.1.4.0 = STRING: \"\"\n1.3.6.1.2.1.1.5.0 = STRING: \"ratatosk\"\n" } },
+]
+
+[[stage.test]]
+name = "R26: set sends each type"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["set", "--port", "{port}", "--timeout-ms", "3000", "--community", "private", "1.3.6.1.4.1.32473.1.0", "i", "-5", "1.3.6.1.4.1.32473.2.0", "u", "4294967295", "1.3.6.1.4.1.32473.3.0", "t", "0", "1.3.6.1.4.1.32473.4.0", "a", "10.1.2.3", "1.3.6.1.4.1.32473.5.0", "o", "1.3.6.1", "1.3.6.1.4.1.32473.6.0", "s", "two words", "1.3.6.1.4.1.32473.7.0", "x", "de ad"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 170, at = [{ offset = 0, hex = "30 81 a7 02 01 01 04 07 70 72 69 76 61 74 65 a3 81 98 02 04" }, { offset = 24, hex = "02 01 00 02 01 00 30 81 89 30 0f 06 0a 2b 06 01 04 01 81 fd 59 01 00 02 01 fb 30 13 06 0a 2b 06 01 04 01 81 fd 59 02 00 42 05 00 ff ff ff ff 30 0f 06 0a 2b 06 01 04 01 81 fd 59 03 00 43 01 00 30 12 06 0a 2b 06 01 04 01 81 fd 59 04 00 40 04 0a 01 02 03 30 11 06 0a 2b 06 01 04 01 81 fd 59 05 00 06 03 2b 06 01 30 17 06 0a 2b 06 01 04 01 81 fd 59 06 00 04 09 74 77 6f 20 77 6f 72 64 73 30 10 06 0a 2b 06 01 04 01 81 fd 59 07 00 04 02 de ad" }] },
+  { do = "udp_send", sock = "s", hex = "30 81 a7 02 01 01 04 07 70 72 69 76 61 74 65 a2 81 98 02 04 01 02 03 04 02 01 00 02 01 00 30 81 89 30 0f 06 0a 2b 06 01 04 01 81 fd 59 01 00 02 01 fb 30 13 06 0a 2b 06 01 04 01 81 fd 59 02 00 42 05 00 ff ff ff ff 30 0f 06 0a 2b 06 01 04 01 81 fd 59 03 00 43 01 00 30 12 06 0a 2b 06 01 04 01 81 fd 59 04 00 40 04 0a 01 02 03 30 11 06 0a 2b 06 01 04 01 81 fd 59 05 00 06 03 2b 06 01 30 17 06 0a 2b 06 01 04 01 81 fd 59 06 00 04 09 74 77 6f 20 77 6f 72 64 73 30 10 06 0a 2b 06 01 04 01 81 fd 59 07 00 04 02 de ad", copy = [{ saved = "q", from = 20, len = 4, to = 20 }] },
+  { do = "wait", id = "m", check = { exit = 0, stdout_ordered = ["INTEGER: -5", "Gauge32: 4294967295", "TimeTicks: 0", "IpAddress: 10.1.2.3", "OID: 1.3.6.1", "STRING: \"two words\"", "Hex: de ad"] } },
+]
+
+[[stage.test]]
+name = "R26: bad set arguments"
+steps = [
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "s"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "z", "1"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "i", "ten"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "i", "2147483648"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "u", "-1"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "a", "1.2.3"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set", "1.3.6.1.2.1.1.5.0", "x", "abc"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["set"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19 R25 R27: against your own agent"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nname = \"lab-router\"\ncontact = \"ops@example.com\"\nlocation = \"rack 4\"\ndescription = \"test agent\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.1.0\"\ntype = \"integer\"\nvalue = -42\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.2.0\"\ntype = \"string\"\nvalue = \"hello\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.2.3.0\"\ntype = \"hex\"\nvalue = \"00 ff 10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.10\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.10\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.9\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.9\"\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.3.1.2\"\ntype = \"ipaddress\"\nvalue = \"192.0.2.2\"\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.1.0\"\ntype = \"counter32\"\nvalue = 4294967295\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.2.0\"\ntype = \"gauge32\"\nvalue = 7\nwritable = true\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.3.0\"\ntype = \"timeticks\"\nvalue = 100\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.4.0\"\ntype = \"counter64\"\nvalue = 5000000000\n\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.4.5.0\"\ntype = \"oid\"\nvalue = \"1.3.6.1\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--config", "r.toml", "--write-community", "private"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["set", "--port", "{port}", "--community", "private", "1.3.6.1.2.1.1.5.0", "s", "new"], check = { stdout = "1.3.6.1.2.1.1.5.0 = STRING: \"new\"\n" } },
+  { do = "run", args = ["set", "--port", "{port}", "1.3.6.1.2.1.1.1.0", "s", "new"], check = { exit = 1, stderr_contains = ["noAccess"] } },
+  { do = "run", args = ["walk", "--port", "{port}", "1.3.6.1.4.1.32473.3"], check = { stdout = "1.3.6.1.4.1.32473.3.1.2 = IpAddress: 192.0.2.2\n1.3.6.1.4.1.32473.3.1.9 = IpAddress: 192.0.2.9\n1.3.6.1.4.1.32473.3.1.10 = IpAddress: 192.0.2.10\n" } },
+  { do = "run", args = ["walk", "--port", "{port}", "--max-repetitions", "4", "1.3.6.1.4.1.32473.4"], check = { stdout_ordered = ["Counter32: 4294967295", "Gauge32: 7", "TimeTicks: 100", "Counter64: 5000000000", "OID: 1.3.6.1"] } },
+]
+
+[[stage]]
+id = "traps"
+title = "Send traps and listen for them"
+
+[[stage.test]]
+name = "R28: coldStart at startup"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--trap", "127.0.0.1:{port2}"] },
+  { do = "udp_recv", sock = "s", save = "t", len = 69, at = [{ offset = 0, hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a7 36 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01" }, { offset = 44, hex = "30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" }] },
+]
+
+[[stage.test]]
+name = "R28: the trap community"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--trap", "127.0.0.1:{port2}", "--trap-community", "alarms"] },
+  { do = "udp_recv", sock = "s", save = "t", len = 69, at = [{ offset = 0, hex = "30 43 02 01 01 04 06 61 6c 61 72 6d 73 a7 36 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01" }, { offset = 44, hex = "30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" }] },
+]
+
+[[stage.test]]
+name = "R29: auth traps, at most one a second"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--trap", "127.0.0.1:{port2}", "--auth-traps"] },
+  { do = "udp_recv", sock = "s", save = "t", len = 69, at = [{ offset = 0, hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a7 36 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01" }, { offset = 44, hex = "30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" }] },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 04 6e 6f 70 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_recv", sock = "s", save = "u", len = 69, at = [{ offset = 0, hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a7 36 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01" }, { offset = 44, hex = "30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 05" }] },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 04 6e 6f 70 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 04 6e 6f 70 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+  { do = "pause", ms = 900 },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 04 6e 6f 70 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_recv", sock = "s", save = "v", at = [{ offset = 13, hex = "a7" }] },
+]
+
+[[stage.test]]
+name = "R29: no auth traps unless asked"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}", "--trap", "127.0.0.1:{port2}"] },
+  { do = "udp_recv", sock = "s", save = "t", len = 69, at = [{ offset = 0, hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a7 36 02 04" }, { offset = 21, hex = "02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01" }, { offset = 44, hex = "30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" }] },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 24 02 01 01 04 04 6e 6f 70 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+]
+
+[[stage.test]]
+name = "R30: a trap is printed"
+steps = [
+  { do = "spawn", id = "l", args = ["listen", "--port", "{port}"] },
+  { do = "await_stderr", id = "l", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 40 02 01 01 04 06 70 75 62 6c 69 63 a7 33 02 01 01 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 00 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "expect_stdout", id = "l", data = "TRAP from 127.0.0.1\n1.3.6.1.2.1.1.3.0 = TimeTicks: 0\n1.3.6.1.6.3.1.1.4.1.0 = OID: 1.3.6.1.6.3.1.1.5.1\n" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+]
+
+[[stage.test]]
+name = "R30: only the right community and notifications are printed"
+steps = [
+  { do = "spawn", id = "l", args = ["listen", "--port", "{port}", "--community", "alarms"] },
+  { do = "await_stderr", id = "l", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 40 02 01 01 04 06 70 75 62 6c 69 63 a7 33 02 01 01 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 00 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "udp_send", sock = "c", hex = "01 02 03" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 61 6c 61 72 6d 73 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 61 6c 61 72 6d 73 a2 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 01 00 05 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 250 },
+  { do = "udp_send", sock = "c", hex = "30 52 02 01 01 04 06 61 6c 61 72 6d 73 a7 45 02 01 02 02 01 00 02 01 00 30 3a 30 0e 06 08 2b 06 01 02 01 01 03 00 43 02 01 f4 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 05 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 6c 61 62" },
+  { do = "expect_stdout", id = "l", data = "TRAP from 127.0.0.1\n1.3.6.1.2.1.1.3.0 = TimeTicks: 500\n1.3.6.1.6.3.1.1.4.1.0 = OID: 1.3.6.1.6.3.1.1.5.5\n1.3.6.1.2.1.1.5.0 = STRING: \"lab\"\n" },
+]
+
+[[stage.test]]
+name = "R31: an inform is printed and acknowledged, each time"
+steps = [
+  { do = "spawn", id = "l", args = ["listen", "--port", "{port}"] },
+  { do = "await_stderr", id = "l", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a6 36 02 04 11 22 33 44 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 0c 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "udp_expect", sock = "c", hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a2 36 02 04 11 22 33 44 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 0c 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "expect_stdout", id = "l", data = "INFORM from 127.0.0.1\n1.3.6.1.2.1.1.3.0 = TimeTicks: 12\n1.3.6.1.6.3.1.1.4.1.0 = OID: 1.3.6.1.6.3.1.1.5.1\n" },
+  { do = "udp_send", sock = "c", hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a6 36 02 04 11 22 33 44 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 0c 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "udp_expect", sock = "c", hex = "30 43 02 01 01 04 06 70 75 62 6c 69 63 a2 36 02 04 11 22 33 44 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 0c 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "expect_stdout", id = "l", data = "INFORM from 127.0.0.1\n1.3.6.1.2.1.1.3.0 = TimeTicks: 12\n1.3.6.1.6.3.1.1.4.1.0 = OID: 1.3.6.1.6.3.1.1.5.1\n" },
+]
+
+[[stage]]
+id = "finish"
+title = "Configuration, shutdown and help"
+
+[[stage.test]]
+name = "R32: the file is used"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nport = {port2}\ncommunity = \"fromfile\"\nname = \"cfg\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--config", "r.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 08 66 72 6f 6d 66 69 6c 65 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2b 02 01 01 04 08 66 72 6f 6d 66 69 6c 65 a2 1c 02 01 01 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 63 66 67" },
+]
+
+[[stage.test]]
+name = "R32: the environment beats the file"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nport = {port2}\ncommunity = \"fromfile\"\nname = \"cfg\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--config", "r.toml"], env = { RATATOSK_COMMUNITY = "fromenv" } },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", hex = "30 27 02 01 01 04 07 66 72 6f 6d 65 6e 76 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2a 02 01 01 04 07 66 72 6f 6d 65 6e 76 a2 1c 02 01 01 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 63 66 67" },
+]
+
+[[stage.test]]
+name = "R32: a flag beats both, and RATATOSK_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\nport = {port2}\ncommunity = \"fromfile\"\nname = \"cfg\"\n" },
+  { do = "spawn", id = "srv", args = ["agent", "--community", "fromflag"], env = { RATATOSK_CONFIG = "r.toml", RATATOSK_COMMUNITY = "fromenv" } },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c", port = "{port2}" },
+  { do = "udp_send", sock = "c", hex = "30 28 02 01 01 04 08 66 72 6f 6d 66 6c 61 67 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2b 02 01 01 04 08 66 72 6f 6d 66 6c 61 67 a2 1c 02 01 01 02 01 00 02 01 00 30 11 30 0f 06 08 2b 06 01 02 01 01 05 00 04 03 63 66 67" },
+]
+
+[[stage.test]]
+name = "R32: the client reads its own table"
+steps = [
+  { do = "write_file", path = "r.toml", content = "[agent]\ncommunity = \"a\"\n[manager]\nport = {port}\ncommunity = \"m\"\ntimeout_ms = 3000\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "m", args = ["get", "--config", "r.toml", "1.3.6.1.2.1.1.5.0"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 38, at = [{ offset = 0, hex = "30 24 02 01 01 04 01 6d a0 1c 02 04" }, { offset = 16, hex = "02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" }] },
+  { do = "udp_send", sock = "s", hex = "30 2c 02 01 01 04 01 6d a2 24 02 04 01 02 03 04 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b", copy = [{ saved = "q", from = 12, len = 4, to = 12 }] },
+  { do = "wait", id = "m", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R32: bad settings name the key"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[agent]\ncolour = 1\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+  { do = "write_file", path = "bad.toml", content = "[agent]\nmax_message = 10\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["max_message"] } },
+  { do = "write_file", path = "bad.toml", content = "[agent]\nport = \"x\"\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["port"] } },
+  { do = "write_file", path = "bad.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.1.0\"\ntype = \"integer\"\nvalue = \"x\"\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["value"] } },
+  { do = "write_file", path = "bad.toml", content = "[[agent.objects]]\noid = \"1.3\"\ntype = \"float\"\nvalue = 1\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["type"] } },
+]
+
+[[stage.test]]
+name = "R32: objects must not clash"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.2.1.1.1.0\"\ntype = \"string\"\nvalue = \"x\"\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["oid"] } },
+  { do = "write_file", path = "bad.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.5.1\"\ntype = \"integer\"\nvalue = 1\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.5.1\"\ntype = \"integer\"\nvalue = 2\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["oid"] } },
+  { do = "write_file", path = "bad.toml", content = "[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.5.1\"\ntype = \"integer\"\nvalue = 1\n[[agent.objects]]\noid = \"1.3.6.1.4.1.32473.5.2\"\ntype = \"string\"\nvalue = \"2\"\n" },
+  { do = "run", args = ["agent", "--port", "{port}", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["type"] } },
+]
+
+[[stage.test]]
+name = "R32: bad flags are usage errors"
+steps = [
+  { do = "run", args = ["agent", "--port", "0"], check = { exit = 2 } },
+  { do = "run", args = ["agent", "--max-message", "483"], check = { exit = 2 } },
+  { do = "run", args = ["agent", "--community", ""], check = { exit = 2 } },
+  { do = "run", args = ["get"], check = { exit = 2 } },
+  { do = "run", args = ["get", "--retries", "11", "1.3.6.1.2.1.1.1.0"], check = { exit = 2 } },
+  { do = "run", args = ["agent", "--trap", "nowhere"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R33: Ctrl-C stops the agent"
+steps = [
+  { do = "spawn", id = "srv", args = ["agent", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 05 00 05 00" },
+  { do = "udp_expect", sock = "c", hex = "30 2e 02 01 01 04 06 70 75 62 6c 69 63 a2 21 02 01 01 02 01 00 02 01 00 30 16 30 14 06 08 2b 06 01 02 01 01 05 00 04 08 72 61 74 61 74 6f 73 6b" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R33: Ctrl-C stops the listener"
+steps = [
+  { do = "spawn", id = "l", args = ["listen", "--port", "{port}"] },
+  { do = "await_stderr", id = "l", text = "listening" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "30 40 02 01 01 04 06 70 75 62 6c 69 63 a7 33 02 01 01 02 01 00 02 01 00 30 28 30 0d 06 08 2b 06 01 02 01 01 03 00 43 01 00 30 17 06 0a 2b 06 01 06 03 01 01 04 01 00 06 09 2b 06 01 06 03 01 01 05 01" },
+  { do = "expect_stdout", id = "l", data = "TRAP from 127.0.0.1\n1.3.6.1.2.1.1.3.0 = TimeTicks: 0\n1.3.6.1.6.3.1.1.4.1.0 = OID: 1.3.6.1.6.3.1.1.5.1\n" },
+  { do = "interrupt", id = "l" },
+  { do = "wait", id = "l", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R34: help and version"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["decode", "agent", "get", "next", "bulk", "walk", "set", "listen"] } },
+  { do = "run", args = ["--version"], check = { stdout_contains = ["ratatosk"] } },
+  { do = "run", args = ["agent", "--help"], check = { stdout_contains = ["--write-community"] } },
+]

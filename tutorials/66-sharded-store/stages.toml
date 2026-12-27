@@ -1,0 +1,1915 @@
+# Stages for tutorial 66. Each test starts in an empty directory.
+# {port} is the router; {port2}, {port3} and {port4} are the shards s1, s2 and s3.
+# Where the harness listens on a shard's port, it plays that shard.
+name = "Sharded transactional store"
+
+[[stage]]
+id = "cli"
+title = "The command line"
+
+[[stage.test]]
+name = "R1: --help lists the four commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["shard", "router", "client", "ring"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["tessera"] } },
+]
+
+[[stage.test]]
+name = "R1: an unknown command is a usage error"
+steps = [
+  { do = "run", args = ["frobnicate"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "ring"
+title = "Consistent hashing"
+
+[[stage.test]]
+name = "R2: two nodes, keys in the order given"
+steps = [
+  { do = "run", args = ["ring", "--node", "s1", "--node", "s2", "alice", "judy", "frank", "ivan"], check = { stdout = "alice s1\njudy s2\nfrank s2\nivan s1\n" } },
+]
+
+[[stage.test]]
+name = "R2: a third node takes keys and moves no others"
+steps = [
+  { do = "run", args = ["ring", "--node", "s1", "--node", "s2", "--node", "s3", "alice", "judy", "frank", "ivan"], check = { stdout = "alice s1\njudy s2\nfrank s3\nivan s3\n" } },
+]
+
+[[stage.test]]
+name = "R2: the order of the nodes does not matter"
+steps = [
+  { do = "run", args = ["ring", "--node", "s3", "--node", "s1", "--node", "s2", "frank", "judy"], check = { stdout = "frank s3\njudy s2\n" } },
+]
+
+[[stage.test]]
+name = "R2: --vnodes changes the points"
+steps = [
+  { do = "run", args = ["ring", "--node", "s1", "--node", "s2", "--node", "s3", "--vnodes", "1", "alice", "bob", "carol", "dave", "erin"], check = { stdout = "alice s2\nbob s3\ncarol s2\ndave s1\nerin s1\n" } },
+]
+
+[[stage.test]]
+name = "R2: --vnodes 0 is a usage error"
+steps = [
+  { do = "run", args = ["ring", "--node", "s1", "--vnodes", "0", "alice"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "config"
+title = "Settings and their precedence"
+
+[[stage.test]]
+name = "R3: a shard needs --name and --data"
+steps = [
+  { do = "run", args = ["shard", "--data", "{dir}/d"], check = { exit = 2 } },
+  { do = "run", args = ["shard", "--name", "s1"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a router needs --data, and shards the first time"
+steps = [
+  { do = "run", args = ["router", "--shard", "s1=127.0.0.1:{port2}"], check = { exit = 2 } },
+  { do = "run", args = ["router", "--data", "{dir}/r", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: bad shard entries are usage errors"
+steps = [
+  { do = "run", args = ["router", "--data", "{dir}/r", "--shard", "s1"], check = { exit = 2 } },
+  { do = "run", args = ["router", "--data", "{dir}/r", "--shard", "S_1=127.0.0.1:{port2}"], check = { exit = 2 } },
+  { do = "run", args = ["router", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s1=127.0.0.1:{port3}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: an unknown key in the file is an error"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[shard]\nnmae = \"s1\"\n" },
+  { do = "run", args = ["shard", "--config", "{dir}/t.toml", "--name", "s1", "--data", "{dir}/d", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["shard", "--config", "{dir}/none.toml", "--name", "s1", "--data", "{dir}/d", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: the file supplies settings, and a flag beats it"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[shard]\nname = \"fromfile\"\nport = {port}\ndata = \"{dir}/d\"\n" },
+  { do = "spawn", id = "a", args = ["shard", "--config", "{dir}/t.toml"] },
+  { do = "await_stderr", id = "a", text = "shard fromfile listening on 127.0.0.1:{port}" },
+  { do = "kill", id = "a" },
+  { do = "spawn", id = "b", args = ["shard", "--config", "{dir}/t.toml", "--port", "{port2}"] },
+  { do = "await_stderr", id = "b", text = "shard fromfile listening on 127.0.0.1:{port2}" },
+]
+
+[[stage.test]]
+name = "R3: the environment beats the file and loses to a flag"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[shard]\nname = \"fromfile\"\nport = {port}\ndata = \"{dir}/d\"\n" },
+  { do = "spawn", id = "a", args = ["shard", "--config", "{dir}/t.toml", "--name", "fromflag"], env = { TESSERA_PORT = "{port2}", TESSERA_NAME = "fromenv" } },
+  { do = "await_stderr", id = "a", text = "shard fromflag listening on 127.0.0.1:{port2}" },
+]
+
+[[stage]]
+id = "listen"
+title = "A shard that reads lines"
+
+[[stage.test]]
+name = "R4, R5: HELLO is answered with the name"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "HELLO\r\n" },
+  { do = "expect", conn = "a", data = "SHARD s1\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "BYE\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R4: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["shard", "--name", "s1", "--data", "{dir}/d", "--port", "{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R5: split lines, several lines at once, and a bare LF"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "HEL" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "LO\r\n" },
+  { do = "expect", conn = "a", data = "SHARD s1\r\n" },
+  { do = "send", conn = "a", data = "HELLO\r\nHELLO\nHELLO\r\n" },
+  { do = "expect", conn = "a", data = "SHARD s1\r\n", repeat = 3 },
+]
+
+[[stage.test]]
+name = "R5: bad lines get ERR SYNTAX and the connection stays"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "hello\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "HELLO there\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "TGET 1-1  alice\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "TGET one alice\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "FLY\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "a", data = "HELLO\r\n" },
+  { do = "expect", conn = "a", data = "SHARD s1\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a line over 2048 bytes gets ERR LINE and the connection closes"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "x", repeat = 3000 },
+  { do = "expect_line", conn = "a", prefix = "ERR LINE" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "shard-ops"
+title = "Transactions inside one shard"
+
+[[stage.test]]
+name = "R6: a transaction reads its own writes"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TGET 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "NIL\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 k hello\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TGET 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE hello\r\n" },
+  { do = "send", conn = "a", data = "TDEL 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TGET 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "NIL\r\n" },
+  { do = "send", conn = "a", data = "TDEL 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R6: TADD counts from zero and refuses text"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TADD 1-1 n 5\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 5\r\n" },
+  { do = "send", conn = "a", data = "TADD 1-1 n -7\r\n" },
+  { do = "expect", conn = "a", data = "VALUE -2\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 t word\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TADD 1-1 t 1\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR NOTINT" },
+  { do = "send", conn = "a", data = "TSET 1-1 big 9223372036854775807\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TADD 1-1 big 1\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR NOTINT" },
+  { do = "send", conn = "a", data = "TGET 1-1 big\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 9223372036854775807\r\n" },
+]
+
+[[stage.test]]
+name = "R6, R8: nothing is visible until COMMIT"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SCAN\r\n" },
+  { do = "expect", conn = "a", data = "KEYS\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "SCAN\r\n" },
+  { do = "expect", conn = "a", data = "KEYS\r\n" },
+  { do = "send", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "a", data = "SCAN\r\n" },
+  { do = "expect", conn = "a", data = "KEYS k\r\n" },
+  { do = "send", conn = "a", data = "TGET 1-2 k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE v\r\n" },
+]
+
+[[stage.test]]
+name = "R6: SCAN lists keys in byte order, after the one given"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 b 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 B 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "a", data = "SCAN\r\n" },
+  { do = "expect", conn = "a", data = "KEYS B a b\r\n" },
+  { do = "send", conn = "a", data = "SCAN a\r\n" },
+  { do = "expect", conn = "a", data = "KEYS b\r\n" },
+  { do = "send", conn = "a", data = "SCAN b\r\n" },
+  { do = "expect", conn = "a", data = "KEYS\r\n" },
+]
+
+[[stage.test]]
+name = "R6: --max-keys counts keys being created"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1", "--max-keys", "1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-2 b 1\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR FULL" },
+  { do = "send", conn = "a", data = "TSET 1-1 a 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+]
+
+[[stage]]
+id = "locks"
+title = "Locks that never wait"
+
+[[stage.test]]
+name = "R7: a written key is closed to others"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "b", data = "TSET 1-2 k w\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "b", data = "TSET 1-2 other w\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R7: readers share, and block writers"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TGET 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "NIL\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "b", data = "TSET 1-2 k w\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR CONFLICT" },
+]
+
+[[stage.test]]
+name = "R7: a lone reader may upgrade"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TGET 1-1 k\r\n" },
+  { do = "expect", conn = "a", data = "NIL\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R7: ABORT releases the locks and discards the writes"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "ABORT 1-1\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+]
+
+[[stage]]
+id = "prepare"
+title = "Prepare, commit and abort"
+
+[[stage.test]]
+name = "R8: PREPARE, COMMIT and ABORT of an unknown transaction"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "PREPARE 9-9\r\n" },
+  { do = "expect_line", conn = "a", prefix = "NO " },
+  { do = "send", conn = "a", data = "COMMIT 9-9\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "a", data = "ABORT 9-9\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+]
+
+[[stage.test]]
+name = "R8: COMMIT before PREPARE is refused"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR STATE" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a prepared transaction takes no more commands, and PENDING lists it"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "PENDING\r\n" },
+  { do = "expect", conn = "a", data = "PENDING\r\n" },
+  { do = "send", conn = "a", data = "TSET 2-1 x 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-10 y 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-9 z 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 2-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-10\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-9\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-9\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-9 z 2\r\n" },
+  { do = "expect_line", conn = "a", prefix = "ERR STATE" },
+  { do = "send", conn = "b", data = "PENDING\r\n" },
+  { do = "expect", conn = "b", data = "PENDING 1-9 1-10 2-1\r\n" },
+  { do = "send", conn = "b", data = "COMMIT 1-9\r\n" },
+  { do = "expect", conn = "b", data = "DONE\r\n" },
+  { do = "send", conn = "b", data = "ABORT 1-10\r\n" },
+  { do = "expect", conn = "b", data = "DONE\r\n" },
+  { do = "send", conn = "b", data = "PENDING\r\n" },
+  { do = "expect", conn = "b", data = "PENDING 2-1\r\n" },
+]
+
+[[stage.test]]
+name = "R8, R9: an active transaction belongs to its connection"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "TSET 1-1 k w\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR STATE" },
+  { do = "send", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR STATE" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+]
+
+[[stage.test]]
+name = "R9: closing the connection discards an active transaction"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R9: closing the connection keeps a prepared transaction"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "b", data = "PENDING\r\n" },
+  { do = "expect", conn = "b", data = "PENDING 1-1\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a silent active transaction times out"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1", "--txn-timeout", "1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+]
+
+[[stage]]
+id = "durability"
+title = "Survive a crash"
+
+[[stage.test]]
+name = "R10: committed data survives a kill"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-1 gone v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "a", data = "TDEL 1-2 gone\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-2\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "COMMIT 1-2\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "kill", id = "s1" },
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "SCAN\r\n" },
+  { do = "expect", conn = "b", data = "KEYS k\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-3 k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE v\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a prepared transaction comes back with its locks"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 k v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "kill", id = "s1" },
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "PENDING\r\n" },
+  { do = "expect", conn = "b", data = "PENDING 1-1\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-2 k\r\n" },
+  { do = "expect_line", conn = "b", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "b", data = "DONE\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-3 k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE v\r\n" },
+]
+
+[[stage.test]]
+name = "R10: decisions survive, and an active transaction does not"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "TSET 1-1 p v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "a", data = "ABORT 1-1\r\n" },
+  { do = "expect", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "a", data = "TSET 1-2 q v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "kill", id = "s1" },
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "PENDING\r\n" },
+  { do = "expect", conn = "b", data = "PENDING\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-3 p\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+  { do = "send", conn = "b", data = "TGET 1-3 q\r\n" },
+  { do = "expect", conn = "b", data = "NIL\r\n" },
+  { do = "send", conn = "b", data = "PREPARE 1-2\r\n" },
+  { do = "expect_line", conn = "b", prefix = "NO " },
+]
+
+[[stage]]
+id = "router"
+title = "Route each command to its shard"
+
+[[stage.test]]
+name = "R4, R11: PING, SHARDS and WHERE"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+  { do = "send", conn = "c", data = "SHARDS\r\n" },
+  { do = "expect", conn = "c", data = "SHARDS s1 s2\r\n" },
+  { do = "send", conn = "c", data = "WHERE alice\r\n" },
+  { do = "expect", conn = "c", data = "SHARD s1\r\n" },
+  { do = "send", conn = "c", data = "WHERE judy\r\n" },
+  { do = "expect", conn = "c", data = "SHARD s2\r\n" },
+  { do = "send", conn = "c", data = "QUIT\r\n" },
+  { do = "expect", conn = "c", data = "BYE\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: data commands, one transaction each"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 100\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 100\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADD alice -30\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 70\r\n" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 70\r\n" },
+  { do = "send", conn = "c", data = "GET nobody\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+  { do = "send", conn = "c", data = "DEL nobody\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+  { do = "send", conn = "c", data = "DEL judy\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "GET judy\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+  { do = "send", conn = "c", data = "ADD alice x\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR SYNTAX" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", data = "SCAN\r\n" },
+  { do = "expect", conn = "a", data = "KEYS alice\r\n" },
+  { do = "connect", conn = "b", port = "{port3}" },
+  { do = "send", conn = "b", data = "SCAN\r\n" },
+  { do = "expect", conn = "b", data = "KEYS\r\n" },
+]
+
+[[stage.test]]
+name = "R11: several commands sent at once are answered in order"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\nADD alice 1\r\nGET alice\r\nPING\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\nVALUE 2\r\nVALUE 2\r\nPONG\r\n" },
+]
+
+[[stage.test]]
+name = "R11: the messages a single SET and GET send"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET judy 5\r\n" },
+  { do = "accept", conn = "a", on = "l2" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 judy 5\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "GET judy\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TGET 1-2 judy\r\n" },
+  { do = "send", conn = "b", data = "VALUE 5\r\n" },
+  { do = "expect", conn = "b", data = "ABORT 1-2\r\n" },
+  { do = "send", conn = "b", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect", conn = "c", data = "VALUE 5\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a shard with the wrong name is not used"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD other\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR UNAVAILABLE" },
+]
+
+[[stage.test]]
+name = "R11: a shard that is down is ERR UNAVAILABLE, and the other still works"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR UNAVAILABLE" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+]
+
+[[stage]]
+id = "client"
+title = "The client command"
+
+[[stage.test]]
+name = "R12: each line is sent and each reply printed"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["client", "--port", "{port}"], stdin = "SET alice 5\nADD alice 1\nGET alice\nGET nobody\nPING\n", check = { stdout = "OK\nVALUE 6\nVALUE 6\nNIL\nPONG\n" } },
+]
+
+[[stage.test]]
+name = "R12: no router is exit status 1"
+steps = [
+  { do = "run", args = ["client", "--port", "{port}"], stdin = "PING\n", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "transactions"
+title = "BEGIN, COMMIT and ABORT"
+
+[[stage.test]]
+name = "R13: a transfer is invisible until it commits"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 100\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 100\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADD alice -30\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 70\r\n" },
+  { do = "send", conn = "c", data = "ADD judy 30\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 130\r\n" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect_line", conn = "d", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 70\r\n" },
+  { do = "send", conn = "d", data = "GET judy\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 130\r\n" },
+]
+
+[[stage.test]]
+name = "R13: ABORT undoes everything"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ABORT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+  { do = "send", conn = "c", data = "GET judy\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R13: commands in the wrong state"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR STATE" },
+  { do = "send", conn = "c", data = "ABORT\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR STATE" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR STATE" },
+  { do = "send", conn = "c", data = "get x\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR SYNTAX" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 1\r\n" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R13: an error fails the transaction and frees its locks"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "c", data = "SET name ada\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADD name 1\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR NOTINT" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "NIL\r\n" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR ABORTED" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR ABORTED" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ABORTED " },
+  { do = "send", conn = "c", data = "GET judy\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a conflict aborts the second writer at once"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "BEGIN\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "SET alice 2\r\n" },
+  { do = "expect_line", conn = "d", prefix = "ERR CONFLICT" },
+  { do = "send", conn = "d", data = "ABORT\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 1\r\n" },
+]
+
+[[stage]]
+id = "two-phase"
+title = "Two-phase commit, message by message"
+
+[[stage.test]]
+name = "R14: PREPARE goes to all before any COMMIT"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "b", data = "YES\r\n" },
+  { do = "expect_silence", conn = "b", ms = 200 },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "send", conn = "b", data = "DONE\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R14: one NO aborts on every shard"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "b", data = "NO unknown\r\n" },
+  { do = "expect", conn = "a", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect", conn = "b", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "b", data = "DONE\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ABORTED " },
+]
+
+[[stage.test]]
+name = "R14: no answer within --timeout aborts, and the silent shard is resolved"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--timeout", "1"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ABORTED " },
+  { do = "accept", conn = "x", on = "l2" },
+  { do = "expect", conn = "x", data = "HELLO\r\n" },
+  { do = "send", conn = "x", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "x", data = "PENDING\r\n" },
+  { do = "send", conn = "x", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "x", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "x", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "x" },
+]
+
+[[stage]]
+id = "decision"
+title = "Decide once, deliver until heard"
+
+[[stage.test]]
+name = "R15: a COMMIT that was lost is sent again"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "b", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "accept", conn = "x", on = "l2" },
+  { do = "expect", conn = "x", data = "HELLO\r\n" },
+  { do = "send", conn = "x", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "x", data = "PENDING\r\n" },
+  { do = "send", conn = "x", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "x", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "x", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "x" },
+]
+
+[[stage.test]]
+name = "R15: delivery is retried until the shard comes back"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--retry-ms", "100"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "b", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "accept", conn = "x", on = "l2" },
+  { do = "close", conn = "x" },
+  { do = "accept", conn = "y", on = "l2" },
+  { do = "close", conn = "y" },
+  { do = "accept", conn = "z", on = "l2" },
+  { do = "expect", conn = "z", data = "HELLO\r\n" },
+  { do = "send", conn = "z", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "z", data = "PENDING\r\n" },
+  { do = "send", conn = "z", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "z", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "z", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "z" },
+]
+
+[[stage]]
+id = "recovery"
+title = "Recover the router: presumed abort"
+
+[[stage.test]]
+name = "R16: killed after deciding, it commits everywhere"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "b", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "expect", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "kill", id = "r" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "x", on = "l1" },
+  { do = "expect", conn = "x", data = "HELLO\r\n" },
+  { do = "send", conn = "x", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "x", data = "PENDING\r\n" },
+  { do = "send", conn = "x", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "x", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "x", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "x" },
+  { do = "accept", conn = "y", on = "l2" },
+  { do = "expect", conn = "y", data = "HELLO\r\n" },
+  { do = "send", conn = "y", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "y", data = "PENDING\r\n" },
+  { do = "send", conn = "y", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "y", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "y", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "y" },
+]
+
+[[stage.test]]
+name = "R16: killed before deciding, it aborts everywhere"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "kill", id = "r" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "x", on = "l1" },
+  { do = "expect", conn = "x", data = "HELLO\r\n" },
+  { do = "send", conn = "x", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "x", data = "PENDING\r\n" },
+  { do = "send", conn = "x", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "x", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "x", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "x" },
+  { do = "accept", conn = "y", on = "l2" },
+  { do = "expect", conn = "y", data = "HELLO\r\n" },
+  { do = "send", conn = "y", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "y", data = "PENDING\r\n" },
+  { do = "send", conn = "y", data = "PENDING 1-1\r\n" },
+  { do = "expect", conn = "y", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "y", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "y" },
+]
+
+[[stage.test]]
+name = "R16: a txid is never used again"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 1\r\n" },
+  { do = "kill", id = "r" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "x", on = "l1" },
+  { do = "expect", conn = "x", data = "HELLO\r\n" },
+  { do = "send", conn = "x", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "x", data = "PENDING\r\n" },
+  { do = "send", conn = "x", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "x" },
+  { do = "accept", conn = "y", on = "l2" },
+  { do = "expect", conn = "y", data = "HELLO\r\n" },
+  { do = "send", conn = "y", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "y", data = "PENDING\r\n" },
+  { do = "send", conn = "y", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "y" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "SET alice 1\r\n" },
+  { do = "accept", conn = "b", on = "l1" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "b", data = "TSET 2-1 alice 1\r\n" },
+]
+
+[[stage.test]]
+name = "R16: real shards agree after a restart"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "kill", id = "r" },
+  { do = "kill", id = "s1" },
+  { do = "kill", id = "s2" },
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 1\r\n" },
+  { do = "send", conn = "d", data = "GET judy\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 1\r\n" },
+]
+
+[[stage.test]]
+name = "R3, R16: the recorded ring wins, and --vnodes may not change"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "kill", id = "r" },
+  { do = "run", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--vnodes", "8"], check = { exit = 2 } },
+  { do = "spawn", id = "r2", args = ["router", "--port", "{port}", "--data", "{dir}/r"] },
+  { do = "await_stderr", id = "r2", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SHARDS\r\n" },
+  { do = "expect", conn = "c", data = "SHARDS s1 s2\r\n" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+]
+
+[[stage]]
+id = "disconnects"
+title = "Clients that leave"
+
+[[stage.test]]
+name = "R17: leaving with an open transaction aborts it"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 1\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "close", conn = "c" },
+  { do = "expect", conn = "a", data = "ABORT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: leaving after COMMIT does not stop it"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "close", conn = "c" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "YES\r\n" },
+  { do = "send", conn = "b", data = "YES\r\n" },
+  { do = "expect", conn = "a", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "a", data = "DONE\r\n" },
+  { do = "expect", conn = "b", data = "COMMIT 1-1\r\n" },
+  { do = "send", conn = "b", data = "DONE\r\n" },
+]
+
+[[stage.test]]
+name = "R17: a slow commit does not hold up other clients"
+steps = [
+  { do = "listen", id = "l1", port = "{port2}" },
+  { do = "listen", id = "l2", port = "{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "r1", on = "l1" },
+  { do = "expect", conn = "r1", data = "HELLO\r\n" },
+  { do = "send", conn = "r1", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "r1", data = "PENDING\r\n" },
+  { do = "send", conn = "r1", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r1" },
+  { do = "accept", conn = "r2", on = "l2" },
+  { do = "expect", conn = "r2", data = "HELLO\r\n" },
+  { do = "send", conn = "r2", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "r2", data = "PENDING\r\n" },
+  { do = "send", conn = "r2", data = "PENDING\r\n" },
+  { do = "expect_eof", conn = "r2" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 70\r\n" },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "HELLO\r\n" },
+  { do = "send", conn = "a", data = "SHARD s1\r\n" },
+  { do = "expect", conn = "a", data = "TSET 1-1 alice 70\r\n" },
+  { do = "send", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 130\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "HELLO\r\n" },
+  { do = "send", conn = "b", data = "SHARD s2\r\n" },
+  { do = "expect", conn = "b", data = "TSET 1-1 judy 130\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "COMMIT\r\n" },
+  { do = "expect", conn = "a", data = "PREPARE 1-1\r\n" },
+  { do = "expect", conn = "b", data = "PREPARE 1-1\r\n" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "PING\r\n" },
+  { do = "expect", conn = "d", data = "PONG\r\n" },
+  { do = "send", conn = "d", data = "WHERE judy\r\n" },
+  { do = "expect", conn = "d", data = "SHARD s2\r\n" },
+]
+
+[[stage]]
+id = "add-shard"
+title = "Add a shard while running"
+
+[[stage.test]]
+name = "R18: only the keys the new shard owns are moved"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "spawn", id = "s3", args = ["shard", "--name", "s3", "--port", "{port4}", "--data", "{dir}/s3"] },
+  { do = "await_stderr", id = "s3", text = "shard s3 listening on 127.0.0.1:{port4}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 2\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET frank 3\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET ivan 4\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect", conn = "c", data = "OK 2\r\n" },
+  { do = "send", conn = "c", data = "SHARDS\r\n" },
+  { do = "expect", conn = "c", data = "SHARDS s1 s2 s3\r\n" },
+  { do = "send", conn = "c", data = "WHERE frank\r\n" },
+  { do = "expect", conn = "c", data = "SHARD s3\r\n" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 1\r\n" },
+  { do = "send", conn = "c", data = "GET judy\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 2\r\n" },
+  { do = "send", conn = "c", data = "GET frank\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 3\r\n" },
+  { do = "send", conn = "c", data = "GET ivan\r\n" },
+  { do = "expect", conn = "c", data = "VALUE 4\r\n" },
+  { do = "connect", conn = "x", port = "{port2}" },
+  { do = "send", conn = "x", data = "SCAN\r\n" },
+  { do = "expect", conn = "x", data = "KEYS alice\r\n" },
+  { do = "connect", conn = "y", port = "{port3}" },
+  { do = "send", conn = "y", data = "SCAN\r\n" },
+  { do = "expect", conn = "y", data = "KEYS judy\r\n" },
+  { do = "connect", conn = "z", port = "{port4}" },
+  { do = "send", conn = "z", data = "SCAN\r\n" },
+  { do = "expect", conn = "z", data = "KEYS frank ivan\r\n" },
+]
+
+[[stage.test]]
+name = "R18: the new ring is recorded"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "spawn", id = "s3", args = ["shard", "--name", "s3", "--port", "{port4}", "--data", "{dir}/s3"] },
+  { do = "await_stderr", id = "s3", text = "shard s3 listening on 127.0.0.1:{port4}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 2\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET frank 3\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET ivan 4\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect", conn = "c", data = "OK 2\r\n" },
+  { do = "kill", id = "r" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "SHARDS\r\n" },
+  { do = "expect", conn = "d", data = "SHARDS s1 s2 s3\r\n" },
+  { do = "send", conn = "d", data = "GET frank\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 3\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a name in use, an unreachable shard and a transaction that stays open are refused"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--timeout", "1"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "ADDSHARD s2 127.0.0.1:{port4}\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR EXISTS" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR UNAVAILABLE" },
+  { do = "spawn", id = "s3", args = ["shard", "--name", "s3", "--port", "{port4}", "--data", "{dir}/s3"] },
+  { do = "await_stderr", id = "s3", text = "shard s3 listening on 127.0.0.1:{port4}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "BEGIN\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR BUSY" },
+  { do = "send", conn = "d", data = "ABORT\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect", conn = "c", data = "OK 0\r\n" },
+]
+
+[[stage.test]]
+name = "R18: it stops new transactions and waits for open ones"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "spawn", id = "s3", args = ["shard", "--name", "s3", "--port", "{port4}", "--data", "{dir}/s3"] },
+  { do = "await_stderr", id = "s3", text = "shard s3 listening on 127.0.0.1:{port4}" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "BEGIN\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "e", port = "{port}" },
+  { do = "send", conn = "e", data = "GET judy\r\n" },
+  { do = "expect_line", conn = "e", prefix = "ERR BUSY" },
+  { do = "send", conn = "e", data = "BEGIN\r\n" },
+  { do = "expect", conn = "e", data = "OK\r\n" },
+  { do = "send", conn = "e", data = "SET frank 1\r\n" },
+  { do = "expect_line", conn = "e", prefix = "ERR BUSY" },
+  { do = "send", conn = "e", data = "SET frank 1\r\n" },
+  { do = "expect_line", conn = "e", prefix = "ERR ABORTED" },
+  { do = "send", conn = "e", data = "ABORT\r\n" },
+  { do = "expect", conn = "e", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "SET judy 2\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "send", conn = "d", data = "COMMIT\r\n" },
+  { do = "expect", conn = "d", data = "OK\r\n" },
+  { do = "expect", conn = "c", data = "OK 0\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a shard that holds keys is refused"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "spawn", id = "s3", args = ["shard", "--name", "s3", "--port", "{port4}", "--data", "{dir}/s3"] },
+  { do = "await_stderr", id = "s3", text = "shard s3 listening on 127.0.0.1:{port4}" },
+  { do = "connect", conn = "x", port = "{port4}" },
+  { do = "send", conn = "x", data = "TSET 9-1 old v\r\n" },
+  { do = "expect", conn = "x", data = "OK\r\n" },
+  { do = "send", conn = "x", data = "PREPARE 9-1\r\n" },
+  { do = "expect", conn = "x", data = "YES\r\n" },
+  { do = "send", conn = "x", data = "COMMIT 9-1\r\n" },
+  { do = "expect", conn = "x", data = "DONE\r\n" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR NOTEMPTY" },
+  { do = "send", conn = "c", data = "SHARDS\r\n" },
+  { do = "expect", conn = "c", data = "SHARDS s1 s2\r\n" },
+]
+
+[[stage]]
+id = "resume"
+title = "Finish an interrupted move"
+
+[[stage.test]]
+name = "R19: a failed move leaves the router busy"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "listen", id = "l3", port = "{port4}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET frank 2\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "accept", conn = "k", on = "l3" },
+  { do = "expect", conn = "k", data = "HELLO\r\n" },
+  { do = "send", conn = "k", data = "SHARD s3\r\n" },
+  { do = "expect", conn = "k", data = "SCAN\r\n" },
+  { do = "send", conn = "k", data = "KEYS\r\n" },
+  { do = "accept", conn = "m", on = "l3" },
+  { do = "expect", conn = "m", data = "HELLO\r\n" },
+  { do = "send", conn = "m", data = "SHARD s3\r\n" },
+  { do = "expect", conn = "m", data = "TSET 1-3 frank 2\r\n" },
+  { do = "send", conn = "m", data = "OK\r\n" },
+  { do = "close", conn = "m" },
+  { do = "expect_line", conn = "c", prefix = "ERR UNAVAILABLE" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR BUSY" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 9\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR BUSY" },
+  { do = "send", conn = "c", data = "ABORT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "WHERE frank\r\n" },
+  { do = "expect", conn = "c", data = "SHARD s2\r\n" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R19: killed during a move, it resolves and finishes it"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "listen", id = "l3", port = "{port4}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET frank 2\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "ADDSHARD s3 127.0.0.1:{port4}\r\n" },
+  { do = "accept", conn = "k", on = "l3" },
+  { do = "expect", conn = "k", data = "HELLO\r\n" },
+  { do = "send", conn = "k", data = "SHARD s3\r\n" },
+  { do = "expect", conn = "k", data = "SCAN\r\n" },
+  { do = "send", conn = "k", data = "KEYS\r\n" },
+  { do = "accept", conn = "m", on = "l3" },
+  { do = "expect", conn = "m", data = "HELLO\r\n" },
+  { do = "send", conn = "m", data = "SHARD s3\r\n" },
+  { do = "expect", conn = "m", data = "TSET 1-3 frank 2\r\n" },
+  { do = "send", conn = "m", data = "OK\r\n" },
+  { do = "expect", conn = "m", data = "PREPARE 1-3\r\n" },
+  { do = "send", conn = "m", data = "YES\r\n" },
+  { do = "expect", conn = "m", data = "COMMIT 1-3\r\n" },
+  { do = "kill", id = "r" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "accept", conn = "n", on = "l3" },
+  { do = "expect", conn = "n", data = "HELLO\r\n" },
+  { do = "send", conn = "n", data = "SHARD s3\r\n" },
+  { do = "expect", conn = "n", data = "PENDING\r\n" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect_line", conn = "d", prefix = "ERR BUSY" },
+  { do = "send", conn = "n", data = "PENDING 1-3\r\n" },
+  { do = "expect", conn = "n", data = "COMMIT 1-3\r\n" },
+  { do = "send", conn = "n", data = "DONE\r\n" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "d", data = "SHARDS\r\n" },
+  { do = "expect", conn = "d", data = "SHARDS s1 s2 s3\r\n" },
+  { do = "send", conn = "d", data = "WHERE frank\r\n" },
+  { do = "expect", conn = "d", data = "SHARD s3\r\n" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "VALUE 1\r\n" },
+  { do = "connect", conn = "y", port = "{port3}" },
+  { do = "send", conn = "y", data = "TGET 9-1 frank\r\n" },
+  { do = "expect", conn = "y", data = "NIL\r\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Limits and shutdown"
+
+[[stage.test]]
+name = "R20: --max-ops fails the transaction"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--max-ops", "2"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET judy 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET frank 1\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR LIMIT" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect_line", conn = "c", prefix = "ERR ABORTED" },
+  { do = "send", conn = "c", data = "ABORT\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "GET alice\r\n" },
+  { do = "expect", conn = "c", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a connection over the limit is told and closed"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--max-connections", "1"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "expect_line", conn = "d", prefix = "ERR LIMIT" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a silent client is closed and its transaction aborted"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}", "--idle-timeout", "1"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "BEGIN\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "expect_eof", conn = "c", within_ms = 3000 },
+  { do = "connect", conn = "d", port = "{port}" },
+  { do = "send", conn = "d", data = "GET alice\r\n" },
+  { do = "expect", conn = "d", data = "NIL\r\n" },
+]
+
+[[stage.test]]
+name = "R21: Ctrl-C stops the shards and the router with status 0"
+steps = [
+  { do = "spawn", id = "s1", args = ["shard", "--name", "s1", "--port", "{port2}", "--data", "{dir}/s1"] },
+  { do = "await_stderr", id = "s1", text = "shard s1 listening on 127.0.0.1:{port2}" },
+  { do = "spawn", id = "s2", args = ["shard", "--name", "s2", "--port", "{port3}", "--data", "{dir}/s2"] },
+  { do = "await_stderr", id = "s2", text = "shard s2 listening on 127.0.0.1:{port3}" },
+  { do = "spawn", id = "r", args = ["router", "--port", "{port}", "--data", "{dir}/r", "--shard", "s1=127.0.0.1:{port2}", "--shard", "s2=127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "r", text = "router listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c", port = "{port}" },
+  { do = "send", conn = "c", data = "SET alice 1\r\n" },
+  { do = "expect", conn = "c", data = "OK\r\n" },
+  { do = "interrupt", id = "r" },
+  { do = "wait", id = "r" },
+  { do = "interrupt", id = "s1" },
+  { do = "wait", id = "s1" },
+  { do = "interrupt", id = "s2" },
+  { do = "wait", id = "s2" },
+]

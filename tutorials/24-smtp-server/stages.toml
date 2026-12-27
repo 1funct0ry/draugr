@@ -1,0 +1,1410 @@
+# Stages for tutorial 24. Each test starts in an empty directory.
+name = "SMTP server"
+
+[[stage]]
+id = "greet"
+title = "Parse the command line, listen, greet and say goodbye"
+
+[[stage.test]]
+name = "R1: --help lists the three commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "list", "show"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["postbox"] } },
+]
+
+[[stage.test]]
+name = "R2: the listening address is logged and the spool is created"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+]
+
+[[stage.test]]
+name = "R2: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: a spool that is a file is exit status 1"
+steps = [
+  { do = "write_file", path = "spool", content = "x" },
+  { do = "run", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R3: every connection is greeted, and QUIT closes it"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "b", data = "quit\r\n" },
+  { do = "expect", conn = "b", data = "221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R3: the default host name is localhost"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 localhost ESMTP postbox\r\n" },
+]
+
+[[stage]]
+id = "lines"
+title = "Read command lines of any shape"
+
+[[stage.test]]
+name = "R5: verbs in any case, trailing blanks ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "noop\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "NoOp ignored words \t\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R6: unknown verbs and empty lines"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "TURN\r\n" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", data = "NOOPS\r\n" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R5: forbidden bytes and bare LF or CR are not line endings"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NOOP\nNOOP\r\n" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", data = "NOOP\rNOOP\r\n" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", hex = "4e 4f 4f 50 20 00 0d 0a" },
+  { do = "expect", conn = "a", data = "500 Command not recognized\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R5: one command split across three sends"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NO" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "OP\r" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "a", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R5: several commands in one send, and nothing after QUIT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\nNOOP\r\nQUIT\r\nNOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n250 OK\r\n221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: a command line of 512 bytes passes, 513 is refused once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NOOP xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "NOOP xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "expect", conn = "a", data = "500 Line too long\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R17: a very long command line is thrown away whole"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", repeat = 4000 },
+  { do = "send", conn = "a", data = "\r\nNOOP\r\n" },
+  { do = "expect", conn = "a", data = "500 Line too long\r\n250 OK\r\n" },
+]
+
+[[stage]]
+id = "hello"
+title = "Say hello, and the small commands"
+
+[[stage.test]]
+name = "R4: EHLO lists the extensions"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "ehlo [127.0.0.1]\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+]
+
+[[stage.test]]
+name = "R4: HELO gets one line, and extra words are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "HELO client.example.org (my laptop)\r\n" },
+  { do = "expect", conn = "a", data = "250 mail.example.com\r\n" },
+]
+
+[[stage.test]]
+name = "R4: a missing or dangerous name is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "HELO\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "EHLO a(b)\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "EHLO aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "EHLO aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+]
+
+[[stage.test]]
+name = "R6: RSET, VRFY, HELP and EXPN work before and after hello"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "VRFY alice\r\n" },
+  { do = "expect", conn = "a", data = "252 Cannot verify user, will accept message\r\n" },
+  { do = "send", conn = "a", data = "HELP\r\n" },
+  { do = "expect", conn = "a", data = "214 Commands: EHLO HELO MAIL RCPT DATA RSET NOOP VRFY HELP QUIT\r\n" },
+  { do = "send", conn = "a", data = "HELP MAIL\r\n" },
+  { do = "expect", conn = "a", data = "214 Commands: EHLO HELO MAIL RCPT DATA RSET NOOP VRFY HELP QUIT\r\n" },
+  { do = "send", conn = "a", data = "EXPN staff\r\n" },
+  { do = "expect", conn = "a", data = "502 Command not implemented\r\n" },
+  { do = "send", conn = "a", data = "EHLO x\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R6: RSET and QUIT take no argument, VRFY needs one"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "RSET now\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "QUIT now\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "VRFY\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "clients"
+title = "Serve many clients, but not too many"
+
+[[stage.test]]
+name = "R7: a half sent command does not delay another client"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "NO" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "b", data = "NOOP\r\n" },
+  { do = "expect", conn = "b", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "OP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R21: one client too many is told and closed, and places are freed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--max-clients", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "421 mail.example.com Too many connections\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "d" },
+  { do = "expect", conn = "d", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "connect", conn = "e" },
+  { do = "expect", conn = "e", data = "220 mail.example.com ESMTP postbox\r\n" },
+]
+
+[[stage]]
+id = "envelope"
+title = "Start a transaction with MAIL"
+
+[[stage.test]]
+name = "R8: MAIL accepts a sender, the null sender and any case"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "mail from:<>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<\"b > b\"@[192.0.2.1]>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<@a.example,@b.example:bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R8: bad paths are syntax errors and start nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM: <bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM :<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:bob@example.org\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL TO:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b..b@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@exa_mple.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>x\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.org>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R8: SIZE and BODY are accepted, other parameters are not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--max-size", "65536"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 65536\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> RET=FULL\r\n" },
+  { do = "expect", conn = "a", data = "555 Parameter not recognized\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> SIZE=65537\r\n" },
+  { do = "expect", conn = "a", data = "552 Message exceeds maximum size\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> SIZE=99999999999999999999\r\n" },
+  { do = "expect", conn = "a", data = "552 Message exceeds maximum size\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> SIZE=ten\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> SIZE=1 SIZE=1\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> BODY=BINARY\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<b@x.org> size=65536 body=8bitmime\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R10: MAIL needs a hello and cannot be nested"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "MAIL nonsense\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "HELO x\r\n" },
+  { do = "expect", conn = "a", data = "250 mail.example.com\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "EHLO x\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage]]
+id = "recipients"
+title = "Accept the right recipients with RCPT"
+
+[[stage.test]]
+name = "R9: local mailboxes are accepted in any case, others refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--domain", "example.net", "--user", "alice", "--user", "bob"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "rcpt to:<BOB@EXAMPLE.NET>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<\"alice\"@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@elsewhere.org>\r\n" },
+  { do = "expect", conn = "a", data = "550 Relaying denied\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@[127.0.0.1]>\r\n" },
+  { do = "expect", conn = "a", data = "550 Relaying denied\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<carol@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<@a.example:alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R9: postmaster always exists"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--domain", "example.net", "--user", "alice", "--user", "bob"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<PostMaster>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<postmaster@example.net>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<postmaster@elsewhere.org>\r\n" },
+  { do = "expect", conn = "a", data = "550 Relaying denied\r\n" },
+]
+
+[[stage.test]]
+name = "R9: without --user any name is a mailbox, but not any bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<any.one+tag@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<a/b@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<\"../x\"@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<\"..\"@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<\"a b\"@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<\"\"@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+]
+
+[[stage.test]]
+name = "R9: bad forward paths and parameters"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO: <alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "RCPT FROM:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com> NOTIFY=NEVER\r\n" },
+  { do = "expect", conn = "a", data = "555 Parameter not recognized\r\n" },
+]
+
+[[stage.test]]
+name = "R10: RCPT needs MAIL, and DATA needs a recipient"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "EHLO x\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "554 No valid recipients\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<a@elsewhere.org>\r\n" },
+  { do = "expect", conn = "a", data = "550 Relaying denied\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "554 No valid recipients\r\n" },
+  { do = "send", conn = "a", data = "RSET\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "503 Bad sequence of commands\r\n" },
+]
+
+[[stage.test]]
+name = "R11: the recipient after the limit gets 452"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<a@example.com>\r\n", repeat = 100 },
+  { do = "expect", conn = "a", data = "250 OK\r\n", repeat = 100 },
+  { do = "send", conn = "a", data = "RCPT TO:<a@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "452 Too many recipients\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage]]
+id = "data"
+title = "Read the message up to the final dot"
+
+[[stage.test]]
+name = "R12: DATA ends at a line holding one dot"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: hi\r\n\r\n..\r\n..x\r\n .\r\n.x\r\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = ".\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R12: an empty message is a message"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = ".\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+]
+
+[[stage.test]]
+name = "R12: the final dot split across sends"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "hello\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\n." },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\r" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "a", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+]
+
+[[stage.test]]
+name = "R5, R10: two transactions pipelined in one send, then MAIL again"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\none\r\n.\r\nMAIL FROM:<c@x.org>\r\nRCPT TO:<bob@example.com>\r\nDATA\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n250 OK\r\n354 End data with <CRLF>.<CRLF>\r\n250 OK: message delivered\r\n250 OK\r\n250 OK\r\n354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "two\r\n.\r\nMAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R10: DATA takes no argument"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA now\r\n" },
+  { do = "expect", conn = "a", data = "501 Syntax error in parameters\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+]
+
+[[stage]]
+id = "spool"
+title = "Store each message in the spool"
+
+[[stage.test]]
+name = "R13: one numbered file for each recipient mailbox"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<Bob@Example.COM>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<ALICE@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: one\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: two\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "expect_dir", path = "spool", entries = ["tmp", "alice@example.com", "bob@example.com"] },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml", "2.eml"] },
+  { do = "expect_dir", path = "spool/bob@example.com", entries = ["1.eml"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R13, R15: numbering goes on from the highest number, over other files"
+steps = [
+  { do = "write_file", path = "spool/alice@example.com/2.eml", content = "old two" },
+  { do = "write_file", path = "spool/alice@example.com/10.eml", content = "old ten" },
+  { do = "write_file", path = "spool/alice@example.com/notes.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "new\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["2.eml", "10.eml", "11.eml", "notes.txt"] },
+  { do = "expect_file", path = "spool/alice@example.com/10.eml", content = "old ten" },
+]
+
+[[stage.test]]
+name = "R13: <postmaster> goes to the first domain"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--domain", "example.net"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<postmaster>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "x\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "expect_dir", path = "spool/postmaster@example.com", entries = ["1.eml"] },
+]
+
+[[stage.test]]
+name = "R23: a client that leaves before the final dot stores nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: half\r\n\r\nhalf\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage]]
+id = "show"
+title = "Add trace lines and show a message"
+
+[[stage.test]]
+name = "R12, R25: show --original gives back what the client meant"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "From: Bob <bob@example.org>\r\nSubject: dots\r\n\r\n..\r\n..profile\r\n.x\r\ntab\t .\r\ncafé \r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "1"], check = { stdout = "From: Bob <bob@example.org>\r\nSubject: dots\r\n\r\n.\r\n.profile\r\nx\r\ntab\t .\r\ncafé \r\n" } },
+]
+
+[[stage.test]]
+name = "R14: Return-Path and Received come first"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: hi\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["show", "--spool", "spool", "alice@example.com", "1"], check = { stdout_contains = ["Return-Path: <bob@example.org>\r\nReceived: from client.example.org ([127.0.0.1])\r\n\tby mail.example.com with ESMTP; ", "\r\nSubject: hi\r\n"] } },
+]
+
+[[stage.test]]
+name = "R14: HELO gives SMTP, a null sender and a source route are written plainly"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "HELO old.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250 mail.example.com\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "x\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<@a.example:Bob@Example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "y\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["show", "--spool", "spool", "alice@example.com", "1"], check = { stdout_contains = ["Return-Path: <>\r\n", "Received: from old.example.org ([127.0.0.1])\r\n\tby mail.example.com with SMTP; "] } },
+  { do = "run", args = ["show", "--spool", "spool", "alice@example.com", "2"], check = { stdout_contains = ["Return-Path: <Bob@Example.org>\r\n"] } },
+]
+
+[[stage.test]]
+name = "R25: --original removes only the two added fields"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Return-Path: <old@x.org>\r\nReceived: from earlier\r\n\tby someone\r\n\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "1"], check = { stdout = "Return-Path: <old@x.org>\r\nReceived: from earlier\r\n\tby someone\r\n\r\nx\r\n" } },
+]
+
+[[stage.test]]
+name = "R25: an unknown message is exit status 1, a bad name is 2"
+steps = [
+  { do = "make_dir", path = "spool/tmp" },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "1"], check = { exit = 1 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "0"], check = { exit = 2 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "one"], check = { exit = 2 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "../x@example.com", "1"], check = { exit = 2 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice", "1"], check = { exit = 2 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "a/b@example.com", "1"], check = { exit = 2 } },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@../..", "1"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: the mailbox may be typed in any case"
+steps = [
+  { do = "write_file", path = "spool/alice@example.com/1.eml", content = "raw bytes\r\n" },
+  { do = "run", args = ["show", "--spool", "spool", "Alice@Example.com", "1"], check = { stdout = "raw bytes\r\n" } },
+]
+
+[[stage]]
+id = "strict"
+title = "Refuse what must be refused"
+
+[[stage.test]]
+name = "R16: a smuggled second message is not run"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: one\r\n\r\nhello\n.\nMAIL FROM:<mallory@example.org>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = ".\r\n" },
+  { do = "expect", conn = "a", data = "554 Bare CR or LF in message\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R16: every other bare CR or LF"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "a\n.\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Bare CR or LF in message\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "a\r\n.\rb\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Bare CR or LF in message\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "a\rb\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Bare CR or LF in message\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "a\r\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Bare CR or LF in message\r\n" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R17: a data line of 1000 bytes passes, stuffed or not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["show", "--original", "--spool", "spool", "alice@example.com", "1"], check = { stdout = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" } },
+]
+
+[[stage.test]]
+name = "R17: a longer data line refuses the message, not the session"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\nmore\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Line too long in message\r\n" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "fine\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+]
+
+[[stage.test]]
+name = "R18: exactly max-size is accepted, one byte more is not"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--max-size", "65536"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 65536\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n", repeat = 65 },
+  { do = "send", conn = "a", data = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n", repeat = 65 },
+  { do = "send", conn = "a", data = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "552 Message exceeds maximum size\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R18: a huge message is read to its end, then refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--max-size", "65536"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 65536\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n", repeat = 8000 },
+  { do = "send", conn = "a", data = ".\r\n" },
+  { do = "expect", conn = "a", data = "552 Message exceeds maximum size\r\n" },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R19: 99 Received fields pass, 100 are a loop"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Received: by x\r\n", repeat = 99 },
+  { do = "send", conn = "a", data = "\r\nReceived: in the body does not count\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "received: by x\r\n", repeat = 100 },
+  { do = "send", conn = "a", data = "\r\nx\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "554 Too many Received headers\r\n" },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml"] },
+]
+
+[[stage]]
+id = "list"
+title = "List the spool"
+
+[[stage.test]]
+name = "R24: one line for each message, with unfolded subjects"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: hi\r\n\r\n..and that's all\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "From: x\r\nSUBJECT:   a folded\r\n\tsubject  \r\nSubject: second\r\n\r\nSubject: body\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<abe@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "X-Other: 1\r\n\r\nSubject: in the body\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["list", "--spool", "spool"], check = { stdout = "abe@example.com\t1\t36\t<bob@example.org>\t-\nalice@example.com\t1\t32\t<bob@example.org>\thi\nalice@example.com\t2\t76\t<>\ta folded subject\n" } },
+  { do = "run", args = ["list", "--spool", "spool", "ABE@example.com"], check = { stdout = "abe@example.com\t1\t36\t<bob@example.org>\t-\n" } },
+]
+
+[[stage.test]]
+name = "R24: control characters cannot reach the terminal"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "Subject: \u001b[31mred\ttab\r\n\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "run", args = ["list", "--spool", "spool"], check = { stdout = "alice@example.com\t1\t25\t<bob@example.org>\t?[31mred tab\n" } },
+]
+
+[[stage.test]]
+name = "R24: numbers sort as numbers, and other files are ignored"
+steps = [
+  { do = "write_file", path = "spool/a@example.com/10.eml", content = "x\r\n" },
+  { do = "write_file", path = "spool/a@example.com/2.eml", content = "x\r\n" },
+  { do = "write_file", path = "spool/a@example.com/draft", content = "x\r\n" },
+  { do = "write_file", path = "spool/b@example.com", content = "not a folder" },
+  { do = "write_file", path = "spool/tmp/leftover", content = "x\r\n" },
+  { do = "run", args = ["list", "--spool", "spool"], check = { stdout = "a@example.com\t2\t3\t-\t-\na@example.com\t10\t3\t-\t-\n" } },
+]
+
+[[stage.test]]
+name = "R24: an empty spool prints nothing, a missing one is an error"
+steps = [
+  { do = "run", args = ["list", "--spool", "spool"], check = { exit = 1 } },
+  { do = "make_dir", path = "spool" },
+  { do = "run", args = ["list", "--spool", "spool"], check = { stdout = "" } },
+]
+
+[[stage]]
+id = "deliver"
+title = "Deliver safely, all or nothing"
+
+[[stage.test]]
+name = "R15: three clients delivering to one mailbox lose nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "b", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "b", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "c", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "c", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "race", parts = [{ conn = "a", send = "MAIL FROM:<c@x.org>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\nSubject: n\r\n\r\nx\r\n.\r\n", repeat = 20, expect = "250 OK\r\n250 OK\r\n354 End data with <CRLF>.<CRLF>\r\n250 OK: message delivered\r\n" }, { conn = "b", send = "MAIL FROM:<c@x.org>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\nSubject: n\r\n\r\nx\r\n.\r\n", repeat = 20, expect = "250 OK\r\n250 OK\r\n354 End data with <CRLF>.<CRLF>\r\n250 OK: message delivered\r\n" }, { conn = "c", send = "MAIL FROM:<c@x.org>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\nSubject: n\r\n\r\nx\r\n.\r\n", repeat = 20, expect = "250 OK\r\n250 OK\r\n354 End data with <CRLF>.<CRLF>\r\n250 OK: message delivered\r\n" }] },
+  { do = "expect_dir", path = "spool/alice@example.com", entries = ["1.eml", "2.eml", "3.eml", "4.eml", "5.eml", "6.eml", "7.eml", "8.eml", "9.eml", "10.eml", "11.eml", "12.eml", "13.eml", "14.eml", "15.eml", "16.eml", "17.eml", "18.eml", "19.eml", "20.eml", "21.eml", "22.eml", "23.eml", "24.eml", "25.eml", "26.eml", "27.eml", "28.eml", "29.eml", "30.eml", "31.eml", "32.eml", "33.eml", "34.eml", "35.eml", "36.eml", "37.eml", "38.eml", "39.eml", "40.eml", "41.eml", "42.eml", "43.eml", "44.eml", "45.eml", "46.eml", "47.eml", "48.eml", "49.eml", "50.eml", "51.eml", "52.eml", "53.eml", "54.eml", "55.eml", "56.eml", "57.eml", "58.eml", "59.eml", "60.eml"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R15: a mailbox that cannot be written gives 451, and the session goes on"
+steps = [
+  { do = "write_file", path = "spool/alice@example.com", content = "in the way" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "x\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "451 Local error in processing\r\n" },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<carol@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "y\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+]
+
+[[stage.test]]
+name = "R15: if one recipient fails, none get the message"
+steps = [
+  { do = "write_file", path = "spool/zed@example.com", content = "in the way" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<carol@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<zed@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "x\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "451 Local error in processing\r\n" },
+  { do = "run", args = ["list", "--spool", "spool"], check = { stdout = "" } },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Time out idle clients and stop cleanly"
+
+[[stage.test]]
+name = "R20: a silent client is told and closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "expect", conn = "a", data = "421 mail.example.com Timeout, closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: a client silent in DATA stores nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "half\r\n" },
+  { do = "expect", conn = "a", data = "421 mail.example.com Timeout, closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R20: trickled bytes that finish no line do not restart the clock"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--timeout", "2", "--max-clients", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "N" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "a", data = "O" },
+  { do = "pause", ms = 1500 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "expect", conn = "a", data = "421 mail.example.com Timeout, closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: a client that keeps completing lines is not timed out"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "NOOP\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R22: Ctrl-C tells every client and exits with status 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "b", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "b", data = "250-mail.example.com\r\n250-SIZE 10485760\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "b", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "b", data = "250 OK\r\n" },
+  { do = "send", conn = "b", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "b", data = "250 OK\r\n" },
+  { do = "send", conn = "b", data = "DATA\r\n" },
+  { do = "expect", conn = "b", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "b", data = "half a mess" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "421 mail.example.com Service shutting down\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect", conn = "b", data = "421 mail.example.com Service shutting down\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "wait", id = "srv" },
+  { do = "expect_dir", path = "spool", entries = ["tmp"] },
+  { do = "expect_dir", path = "spool/tmp", entries = [] },
+]
+
+[[stage.test]]
+name = "R22: Ctrl-C with no clients"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--hostname", "mail.example.com", "--domain", "example.com", "--spool", "spool"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 mail.example.com Closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R26: the file supplies the settings"
+steps = [
+  { do = "write_file", path = "postbox.toml", content = "port = {port}\nhostname = \"mail.example.com\"\ndomains = [\"example.com\"]\nusers = [\"alice\"]\nspool = \"from-file\"\nmax_size = 70000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "postbox.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 70000\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<bob@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+  { do = "send", conn = "a", data = "DATA\r\n" },
+  { do = "expect", conn = "a", data = "354 End data with <CRLF>.<CRLF>\r\n" },
+  { do = "send", conn = "a", data = "x\r\n.\r\n" },
+  { do = "expect", conn = "a", data = "250 OK: message delivered\r\n" },
+  { do = "expect_dir", path = "from-file/alice@example.com", entries = ["1.eml"] },
+  { do = "run", args = ["list", "--config", "postbox.toml"], check = { stdout_contains = ["alice@example.com\t1\t"] } },
+]
+
+[[stage.test]]
+name = "R26: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "postbox.toml", content = "port = {port}\nhostname = \"mail.example.com\"\ndomains = [\"example.com\"]\nusers = [\"alice\"]\nspool = \"from-file\"\nmax_size = 70000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "postbox.toml", "--max-size", "90000"], env = { POSTBOX_MAX_SIZE = "80000", POSTBOX_USER = "carol,dave" } },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 90000\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<carol@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<dave@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 No such user\r\n" },
+]
+
+[[stage.test]]
+name = "R26: POSTBOX_CONFIG names the file, and a list flag replaces the file's list"
+steps = [
+  { do = "write_file", path = "postbox.toml", content = "port = {port}\nhostname = \"mail.example.com\"\ndomains = [\"example.com\"]\nusers = [\"alice\"]\nspool = \"from-file\"\nmax_size = 70000\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--domain", "example.org"], env = { POSTBOX_CONFIG = "postbox.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", data = "220 mail.example.com ESMTP postbox\r\n" },
+  { do = "send", conn = "a", data = "EHLO client.example.org\r\n" },
+  { do = "expect", conn = "a", data = "250-mail.example.com\r\n250-SIZE 70000\r\n250-8BITMIME\r\n250-PIPELINING\r\n250 HELP\r\n" },
+  { do = "send", conn = "a", data = "MAIL FROM:<c@x.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.org>\r\n" },
+  { do = "expect", conn = "a", data = "250 OK\r\n" },
+  { do = "send", conn = "a", data = "RCPT TO:<alice@example.com>\r\n" },
+  { do = "expect", conn = "a", data = "550 Relaying denied\r\n" },
+]
+
+[[stage.test]]
+name = "R26: a bad file is exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--config", "missing.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "a.toml", content = "colour = 1\n" },
+  { do = "run", args = ["serve", "--config", "a.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "b.toml", content = "port = \"25\"\n" },
+  { do = "run", args = ["serve", "--config", "b.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "c.toml", content = "max_size = 100\n" },
+  { do = "run", args = ["list", "--config", "c.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "d.toml", content = "domains = []\n" },
+  { do = "run", args = ["serve", "--config", "d.toml"], check = { exit = 2 } },
+  { do = "write_file", path = "e.toml", content = "users = [\"a/b\"]\n" },
+  { do = "run", args = ["serve", "--config", "e.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R26: bad flags and environment values are exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--max-size", "65535"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-recipients", "99"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-clients", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "70000"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--domain", "exa_mple.com"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--hostname", "a b"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--user", ".alice"], check = { exit = 2 } },
+  { do = "run", args = ["serve"], env = { POSTBOX_MAX_SIZE = "big" }, check = { exit = 2 } },
+]

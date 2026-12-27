@@ -1,0 +1,1364 @@
+# Stages for tutorial 50. Each test starts in an empty directory.
+# {port} is the echo port and {port2} the chat port.
+name = "Async echo and chat"
+
+[[stage]]
+id = "listen"
+title = "The command line and two listeners"
+
+[[stage.test]]
+name = "R1: --help lists the four commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "chat", "echo", "load"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["hubbub"] } },
+]
+
+[[stage.test]]
+name = "R2: both listening addresses are logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port} (echo)" },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port2} (chat)" },
+]
+
+[[stage.test]]
+name = "R2: a busy port is exit status 1"
+steps = [
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "echo"
+title = "Echo, one task per connection"
+
+[[stage.test]]
+name = "R3: bytes come back as they arrive, with or without a line ending"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hello\r\n" },
+  { do = "expect", conn = "a", data = "hello\r\n" },
+  { do = "send", conn = "a", data = "no newline" },
+  { do = "expect", conn = "a", data = "no newline" },
+]
+
+[[stage.test]]
+name = "R3: any byte value is echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 ff 0a 80 00" },
+  { do = "expect", conn = "a", hex = "00 ff 0a 80 00" },
+]
+
+[[stage.test]]
+name = "R3: a half-close gets everything back, then EOF"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "last words" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "last words" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R3: much more than one buffer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "exchange", conn = "a", send = "0123456789abcdef", expect = "0123456789abcdef", repeat = 65536 },
+]
+
+[[stage.test]]
+name = "R4: a silent client delays nobody"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "me first" },
+  { do = "expect", conn = "b", data = "me first" },
+  { do = "send", conn = "a", data = "now me" },
+  { do = "expect", conn = "a", data = "now me" },
+]
+
+[[stage.test]]
+name = "R23: a client that vanishes does not stop the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x", repeat = 100000 },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "y" },
+  { do = "expect", conn = "b", data = "y" },
+]
+
+[[stage]]
+id = "greet"
+title = "The chat listener, greeting, PING and QUIT"
+
+[[stage.test]]
+name = "R5: a chat client is greeted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+]
+
+[[stage.test]]
+name = "R4: an idle chat client delays nobody, and echo still works"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "connect", conn = "e" },
+  { do = "send", conn = "e", data = "z" },
+  { do = "expect", conn = "e", data = "z" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R6: PING, unknown commands, wrong case and empty lines"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "PING\r\nPING\nhello\r\nping\r\n\r\n\nPING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\nPONG\r\nERR unknown unknown command\r\nERR unknown unknown command\r\nPONG\r\n" },
+]
+
+[[stage.test]]
+name = "R6: QUIT says BYE and closes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "BYE quit\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: BYE arrives although the client is still sending"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\nPING\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "expect", conn = "a", data = "BYE quit\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "PING\r\n" },
+]
+
+[[stage]]
+id = "lines"
+title = "Framing that survives anything"
+
+[[stage.test]]
+name = "R7: a command split across packets"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "PI" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "N" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "G\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R7: many commands in one packet"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n", repeat = 500 },
+  { do = "expect", conn = "a", data = "PONG\r\n", repeat = 500 },
+]
+
+[[stage.test]]
+name = "R13: 512 bytes is a line, 513 is too long"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown unknown command\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "expect", conn = "a", data = "ERR toolong line too long\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a huge line is refused once and skipped"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", repeat = 1000 },
+  { do = "send", conn = "a", data = "\r\nPING\r\n" },
+  { do = "expect", conn = "a", data = "ERR toolong line too long\r\nPONG\r\n" },
+]
+
+[[stage.test]]
+name = "R13: bytes that are not UTF-8"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", hex = "50 49 4e 47 20 ff 0d 0a" },
+  { do = "expect", conn = "a", data = "ERR utf8 not valid UTF-8\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage]]
+id = "join"
+title = "Join the room and list it"
+
+[[stage.test]]
+name = "R8: JOIN is answered OK"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+]
+
+[[stage.test]]
+name = "R8: invalid and taken nicknames"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN 9lives\r\nJOIN a.b\r\nJOIN abcdefghijklmnopq\r\nJOIN ALICE\r\nJOIN\r\nJOIN a b\r\nJOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "ERR badnick invalid nickname\r\nERR badnick invalid nickname\r\nERR badnick invalid nickname\r\nERR nickinuse nickname is taken\r\nERR syntax bad parameters\r\nERR syntax bad parameters\r\nOK JOIN bob\r\n" },
+]
+
+[[stage.test]]
+name = "R8: joined and not joined"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "WHO\r\nSAY hi\r\nMSG x y\r\nLATER 1 x\r\nCANCEL 1\r\nJOIN alice\r\nJOIN alice2\r\n" },
+  { do = "expect", conn = "a", data = "ERR notjoined join first\r\nERR notjoined join first\r\nERR notjoined join first\r\nERR notjoined join first\r\nERR notjoined join first\r\nOK JOIN alice\r\nERR joined already joined\r\n" },
+]
+
+[[stage.test]]
+name = "R9: WHO is ordered without regard to case"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN carol\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN carol\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN Bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN Bob\r\n" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "c", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "c", data = "OK JOIN alice\r\n" },
+  { do = "send", conn = "c", data = "WHO\r\n" },
+  { do = "expect", conn = "c", data = "USERS 3\r\nUSER alice\r\nUSER Bob\r\nUSER carol\r\n" },
+]
+
+[[stage.test]]
+name = "R8: PING works before joining, and a pipelined JOIN"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "PING\r\nJOIN carol\r\nPING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\nOK JOIN carol\r\nPONG\r\n" },
+]
+
+[[stage]]
+id = "room"
+title = "Say things to the room"
+
+[[stage.test]]
+name = "R10, R11: SAY reaches everyone else, not the sender"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "c", data = "JOIN carol\r\n" },
+  { do = "expect", conn = "c", data = "OK JOIN carol\r\n" },
+  { do = "expect", conn = "a", data = "JOINED carol\r\n" },
+  { do = "expect", conn = "b", data = "JOINED carol\r\n" },
+  { do = "send", conn = "a", data = "SAY hello,  everyone \r\n" },
+  { do = "expect", conn = "b", data = "FROM alice hello,  everyone \r\n" },
+  { do = "expect", conn = "c", data = "FROM alice hello,  everyone \r\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R10: those who have not joined hear nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY hi\r\n" },
+  { do = "expect", conn = "b", data = "FROM alice hi\r\n" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R11: QUIT is announced and frees the name"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "BYE quit\r\n" },
+  { do = "expect", conn = "b", data = "LEFT alice quit\r\n" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "c", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "c", data = "OK JOIN alice\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a dropped connection is announced, without its half line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY hi\r\nSAY by" },
+  { do = "pause", ms = 100 },
+  { do = "close", conn = "a" },
+  { do = "expect", conn = "b", data = "FROM alice hi\r\nLEFT alice lost\r\n" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "c", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "c", data = "OK JOIN alice\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a half line survives an event arriving"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SA" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "b", data = "SAY one\r\n" },
+  { do = "expect", conn = "a", data = "FROM bob one\r\n" },
+  { do = "send", conn = "a", data = "Y tw" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "b", data = "SAY three\r\n" },
+  { do = "expect", conn = "a", data = "FROM bob three\r\n" },
+  { do = "send", conn = "a", data = "o\r\n" },
+  { do = "expect", conn = "b", data = "FROM alice two\r\n" },
+]
+
+[[stage.test]]
+name = "R14: one sender's lines arrive in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY 1\r\nSAY 2\r\nSAY 3\r\nQUIT\r\n" },
+  { do = "expect", conn = "b", data = "FROM alice 1\r\nFROM alice 2\r\nFROM alice 3\r\nLEFT alice quit\r\n" },
+]
+
+[[stage]]
+id = "private"
+title = "Private messages and careful parsing"
+
+[[stage.test]]
+name = "R12: MSG reaches only its target, matched without case"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "c", data = "JOIN carol\r\n" },
+  { do = "expect", conn = "c", data = "OK JOIN carol\r\n" },
+  { do = "expect", conn = "a", data = "JOINED carol\r\n" },
+  { do = "expect", conn = "b", data = "JOINED carol\r\n" },
+  { do = "send", conn = "a", data = "MSG BOB lunch?\r\n" },
+  { do = "expect", conn = "b", data = "PRIVATE alice lunch?\r\n" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "expect_silence", conn = "a", ms = 100 },
+]
+
+[[stage.test]]
+name = "R12: a message to yourself, and to nobody"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "send", conn = "a", data = "MSG alice note\r\n" },
+  { do = "expect", conn = "a", data = "PRIVATE alice note\r\n" },
+  { do = "send", conn = "a", data = "MSG nobody hi\r\nMSG 9 hi\r\n" },
+  { do = "expect", conn = "a", data = "ERR nouser no such user\r\n", repeat = 2 },
+]
+
+[[stage.test]]
+name = "R13: bad parameters"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "send", conn = "a", data = "SAY\r\nSAY \r\nMSG\r\nMSG alice\r\nMSG alice \r\nWHO \r\nPING now\r\nQUIT now\r\n" },
+  { do = "expect", conn = "a", data = "ERR syntax bad parameters\r\n", repeat = 8 },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R13: control characters are refused, TAB is allowed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY \u001b[2J\r\nSAY a\rb\r\nMSG bob \u007f\r\nSAY \u009b\r\n" },
+  { do = "expect", conn = "a", data = "ERR badtext text holds a control character\r\n", repeat = 4 },
+  { do = "send", conn = "a", data = "SAY a\tb\r\n" },
+  { do = "expect", conn = "b", data = "FROM alice a\tb\r\n" },
+]
+
+[[stage]]
+id = "later"
+title = "Delayed messages and cancelling them"
+
+[[stage.test]]
+name = "R15: the text is said after the delay"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "LATER 1 tea\r\n" },
+  { do = "expect", conn = "a", data = "OK LATER 1\r\n" },
+  { do = "expect_silence", conn = "b", ms = 600 },
+  { do = "expect", conn = "b", data = "FROM alice tea\r\n" },
+  { do = "expect", conn = "a", data = "SENT 1\r\n" },
+]
+
+[[stage.test]]
+name = "R15: waiting does not stop the author from talking"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "LATER 2 second\r\nLATER 1 first\r\nSAY now\r\n" },
+  { do = "expect", conn = "a", data = "OK LATER 1\r\nOK LATER 2\r\n" },
+  { do = "expect", conn = "b", data = "FROM alice now\r\nFROM alice first\r\nFROM alice second\r\n" },
+  { do = "expect", conn = "a", data = "SENT 2\r\nSENT 1\r\n" },
+]
+
+[[stage.test]]
+name = "R15: CANCEL stops it, once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "LATER 1 never\r\nCANCEL 1\r\nCANCEL 1\r\nCANCEL 9\r\n" },
+  { do = "expect", conn = "a", data = "OK LATER 1\r\nOK CANCEL 1\r\nERR nolater no such pending message\r\nERR nolater no such pending message\r\n" },
+  { do = "expect_silence", conn = "b", ms = 1600 },
+  { do = "expect_silence", conn = "a", ms = 100 },
+]
+
+[[stage.test]]
+name = "R15: at most eight wait, and a refusal uses no id"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "send", conn = "a", data = "LATER 3600 x\r\n", repeat = 9 },
+  { do = "expect", conn = "a", data = "OK LATER 1\r\nOK LATER 2\r\nOK LATER 3\r\nOK LATER 4\r\nOK LATER 5\r\nOK LATER 6\r\nOK LATER 7\r\nOK LATER 8\r\nERR busy too many pending messages\r\n" },
+  { do = "send", conn = "a", data = "CANCEL 3\r\nLATER 3600 y\r\n" },
+  { do = "expect", conn = "a", data = "OK CANCEL 3\r\nOK LATER 9\r\n" },
+]
+
+[[stage.test]]
+name = "R13: bad delays and ids"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "send", conn = "a", data = "LATER\r\nLATER 0 x\r\nLATER 3601 x\r\nLATER +1 x\r\nLATER 1\r\nLATER 1 \r\nCANCEL\r\nCANCEL one\r\nCANCEL 1 2\r\n" },
+  { do = "expect", conn = "a", data = "ERR syntax bad parameters\r\n", repeat = 9 },
+]
+
+[[stage.test]]
+name = "R16: leaving cancels what was waiting"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "LATER 1 ghost\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "OK LATER 1\r\nBYE quit\r\n" },
+  { do = "expect", conn = "b", data = "LEFT alice quit\r\n" },
+  { do = "expect_silence", conn = "b", ms = 1600 },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Deadlines for joining and for silence"
+
+[[stage.test]]
+name = "R17: a client that never joins is told to go"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--join-timeout", "1"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "expect", conn = "a", data = "BYE join-timeout\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: joining stops the join clock"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--join-timeout", "1"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R17: a silent member is removed, and the others are told"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--idle-timeout", "2"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "expect", conn = "a", data = "BYE idle\r\n" },
+  { do = "expect", conn = "b", data = "LEFT alice idle\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: a line that never ends does not hold off the idle limit"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--idle-timeout", "2"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY " },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "a" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "b\r\n" },
+  { do = "expect", conn = "b", data = "LEFT alice idle\r\n" },
+]
+
+[[stage.test]]
+name = "R17: what others say does not restart your idle clock"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--idle-timeout", "2"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "b", data = "SAY hi\r\n" },
+  { do = "expect", conn = "a", data = "FROM bob hi\r\n" },
+  { do = "pause", ms = 1300 },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "LEFT alice idle\r\nPONG\r\n" },
+]
+
+[[stage.test]]
+name = "R17: a silent echo connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x" },
+  { do = "expect", conn = "a", data = "x" },
+  { do = "expect_eof", conn = "a", within_ms = 4000 },
+]
+
+[[stage]]
+id = "slow"
+title = "Clients that do not read"
+
+[[stage.test]]
+name = "R18: a full queue removes the client at once, and frees its place"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--queue", "32768", "--write-timeout", "3600", "--max-connections", "2"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n", repeat = 60000 },
+  { do = "expect", conn = "a", data = "LEFT bob slow\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a write that cannot finish removes the client"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--queue", "65536", "--write-timeout", "1"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n", repeat = 30000 },
+  { do = "expect", conn = "a", data = "LEFT bob slow\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R19: an echo client that never reads is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--write-timeout", "1", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "fill", conn = "a", data = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", limit = 67108864, ms = 300 },
+  { do = "pause", ms = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "free" },
+  { do = "expect", conn = "b", data = "free" },
+]
+
+[[stage]]
+id = "limit"
+title = "A limit on connections"
+
+[[stage.test]]
+name = "R20: a chat connection over the limit is told, an echo one just closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--max-connections", "2"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "connect", conn = "e" },
+  { do = "send", conn = "e", data = "1" },
+  { do = "expect", conn = "e", data = "1" },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "ERR full server is full\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "expect_eof", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20: a finished connection frees its place"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1" },
+  { do = "expect", conn = "a", data = "1" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "QUIT\r\n" },
+  { do = "expect", conn = "b", data = "BYE quit\r\n" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "2" },
+  { do = "expect", conn = "c", data = "2" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R22: everyone is told, echo is closed, status 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "c", port = "{port2}" },
+  { do = "expect", conn = "c", data = "HELLO hubbub 1\r\n" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "connect", conn = "e" },
+  { do = "send", conn = "e", data = "1" },
+  { do = "expect", conn = "e", data = "1" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "BYE shutdown\r\n" },
+  { do = "expect", conn = "b", data = "BYE shutdown\r\n" },
+  { do = "expect", conn = "c", data = "BYE shutdown\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "e" },
+  { do = "close", conn = "a" },
+  { do = "close", conn = "b" },
+  { do = "close", conn = "c" },
+  { do = "close", conn = "e" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R22: what was queued comes before BYE"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY last\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "b", data = "FROM alice last\r\nBYE shutdown\r\n" },
+]
+
+[[stage.test]]
+name = "R22: a client that does not read cannot keep the server running"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--queue", "65536", "--write-timeout", "3600"] },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "a", data = "JOIN alice\r\n" },
+  { do = "expect", conn = "a", data = "OK JOIN alice\r\n" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "expect", conn = "b", data = "HELLO hubbub 1\r\n" },
+  { do = "send", conn = "b", data = "JOIN bob\r\n" },
+  { do = "expect", conn = "b", data = "OK JOIN bob\r\n" },
+  { do = "expect", conn = "a", data = "JOINED bob\r\n" },
+  { do = "send", conn = "a", data = "SAY yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n", repeat = 30000 },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage]]
+id = "echo-client"
+title = "The echo client"
+
+[[stage.test]]
+name = "R25: against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "await_stderr", id = "srv", text = "(chat)" },
+  { do = "run", args = ["echo", "--port", "{port}"], stdin = "over and back\n", check = { stdout = "over and back\n" } },
+]
+
+[[stage.test]]
+name = "R25: both directions at once, then a half-close"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["echo", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "stdin_send", id = "cli", data = "ping" },
+  { do = "expect", conn = "s", data = "ping" },
+  { do = "send", conn = "s", data = "pong" },
+  { do = "expect_stdout", id = "cli", data = "pong" },
+  { do = "send", conn = "s", data = "unasked" },
+  { do = "expect_stdout", id = "cli", data = "unasked" },
+  { do = "stdin_close", id = "cli" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "bye" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout_suffix = "bye" } },
+]
+
+[[stage.test]]
+name = "R25: the server closing early ends the client, though you may still type"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["echo", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R25: a server that goes quiet after your input"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["echo", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R32: nobody listening"
+steps = [
+  { do = "run", args = ["echo", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "chat-client"
+title = "The chat client: join and watch"
+
+[[stage.test]]
+name = "R27: a bad nickname is a usage error"
+steps = [
+  { do = "run", args = ["chat", "9lives", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R26, R31: join, then BYE quit ends it while standard input is open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "BYE quit\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* disconnected: quit\n" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R28: a refused join is status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "ERR nickinuse nickname is taken\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["nickname is taken"] } },
+]
+
+[[stage.test]]
+name = "R28: a full server is status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "ERR full server is full\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["server is full"] } },
+]
+
+[[stage.test]]
+name = "R26: something that is not a hubbub server"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hello\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R32: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}", "--timeout", "1"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R32: nobody listening"
+steps = [
+  { do = "run", args = ["chat", "alice", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R29: every kind of line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "JOINED bob\r\nFROM bob hi  there\r\nPRIVATE bob psst\r\nUSERS 2\r\nUSER alice\r\nUSER bob\r\nOK LATER 1\r\nSENT 1\r\nOK CANCEL 2\r\nERR nouser no such user\r\nPONG\r\nWHAT is this\r\nLEFT bob slow\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* bob joined\n<bob> hi  there\n*bob* psst\n* 2 users: alice, bob\n* message 1 scheduled\n* message 1 sent\n* message 2 cancelled\n! no such user\n* bob left (slow)\n" },
+]
+
+[[stage.test]]
+name = "R29: split lines, and text made safe"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "FROM bob a" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "\u001b[2Jb\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "\n" },
+  { do = "expect_stdout", id = "cli", data = "<bob> a?[2Jb\n" },
+  { do = "send", conn = "s", hex = "46 52 4f 4d 20 62 6f 62 20 78 ff 79 0d 0a" },
+  { do = "expect_stdout", id = "cli", data = "<bob> x?y\n" },
+]
+
+[[stage.test]]
+name = "R31: the server shutting down is success"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "BYE shutdown\r\n" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["* disconnected: shutdown"] } },
+]
+
+[[stage.test]]
+name = "R31: any other BYE is status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "BYE idle\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["* disconnected: idle"] } },
+]
+
+[[stage.test]]
+name = "R31: a connection that just closes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R31: an endless server line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "send", conn = "s", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too long"] } },
+]
+
+[[stage]]
+id = "chat-input"
+title = "The chat client: type"
+
+[[stage.test]]
+name = "R30: what you type is translated"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "stdin_send", id = "cli", data = "hello\n\n//shrug\r\n/msg bob lunch?\n/later 60 tea time\n/cancel 1\n/who\n" },
+  { do = "expect", conn = "s", data = "SAY hello\r\nSAY /shrug\r\nMSG bob lunch?\r\nLATER 60 tea time\r\nCANCEL 1\r\nWHO\r\n" },
+  { do = "stdin_send", id = "cli", data = "/quit\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "BYE quit\r\n" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R30: bad input is refused locally"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "stdin_send", id = "cli", data = "/dance now\n/msg bob\n/later soon x\n/later 0 x\n/cancel\n/who me\n/quit now\nbad\u0001\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nok\n" },
+  { do = "expect", conn = "s", data = "SAY ok\r\n" },
+  { do = "expect_stdout", id = "cli", data = "! unknown command: /dance\n! usage: /msg NICK TEXT\n! usage: /later SECONDS TEXT\n! usage: /later SECONDS TEXT\n! usage: /cancel ID\n! usage: /who\n! usage: /quit\n! control characters are not allowed\n! line too long\n" },
+]
+
+[[stage.test]]
+name = "R30: end of input quits, and output continues until BYE"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "stdin_send", id = "cli", data = "last" },
+  { do = "stdin_close", id = "cli" },
+  { do = "expect", conn = "s", data = "SAY last\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "FROM bob wait\r\nBYE quit\r\n" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["<bob> wait"] } },
+]
+
+[[stage.test]]
+name = "R33: a quiet client sends PING"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--port", "{port}", "--keepalive", "1"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "HELLO hubbub 1\r\n" },
+  { do = "expect", conn = "s", data = "JOIN alice\r\n" },
+  { do = "send", conn = "s", data = "OK JOIN alice\r\n" },
+  { do = "expect_stdout", id = "cli", data = "* joined as alice\n" },
+  { do = "expect", conn = "s", data = "PING\r\n" },
+  { do = "expect", conn = "s", data = "PING\r\n" },
+]
+
+[[stage.test]]
+name = "R29, R30: two real clients"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "await_stderr", id = "srv", text = "(chat)" },
+  { do = "spawn", id = "a", args = ["chat", "alice", "--port", "{port2}"], stdin_open = true },
+  { do = "expect_stdout", id = "a", data = "* joined as alice\n" },
+  { do = "spawn", id = "b", args = ["chat", "bob", "--port", "{port2}"], stdin_open = true },
+  { do = "expect_stdout", id = "b", data = "* joined as bob\n" },
+  { do = "expect_stdout", id = "a", data = "* bob joined\n" },
+  { do = "stdin_send", id = "b", data = "hi alice\n" },
+  { do = "expect_stdout", id = "a", data = "<bob> hi alice\n" },
+  { do = "stdin_close", id = "b" },
+  { do = "wait", id = "b" },
+  { do = "expect_stdout", id = "a", data = "* bob left (quit)\n" },
+]
+
+[[stage]]
+id = "load"
+title = "Many connections at once"
+
+[[stage.test]]
+name = "R34: every exchange passes against your server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"] },
+  { do = "await_stderr", id = "srv", text = "(chat)" },
+  { do = "run", args = ["load", "--port", "{port}", "--connections", "20", "--concurrency", "5", "--size", "4096"], check = { stdout_contains = ["ok=20 failed=0 unfinished=0 bytes=81920 elapsed_ms="] } },
+]
+
+[[stage.test]]
+name = "R34: the concurrency limit holds"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--max-connections", "50"] },
+  { do = "await_stderr", id = "srv", text = "(chat)" },
+  { do = "run", args = ["load", "--port", "{port}", "--connections", "500", "--concurrency", "5", "--size", "64"], check = { stdout_contains = ["ok=500 failed=0"] } },
+]
+
+[[stage.test]]
+name = "R34: exchanges really run side by side"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["load", "--port", "{port}", "--connections", "3", "--concurrency", "3", "--size", "30"] },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "a", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "send", conn = "a", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "expect", conn = "b", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "send", conn = "b", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "expect", conn = "c", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "send", conn = "c", data = "abcdefghijklmnopqrstuvwxyzabcd" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["ok=3 failed=0 unfinished=0 bytes=90"] } },
+]
+
+[[stage.test]]
+name = "R34: a wrong byte and an early close are failures"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["load", "--port", "{port}", "--connections", "2", "--concurrency", "1", "--size", "5"] },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "abcde" },
+  { do = "send", conn = "a", data = "abXde" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "abcde" },
+  { do = "send", conn = "b", data = "ab" },
+  { do = "close", conn = "b" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["ok=0 failed=2 unfinished=0 bytes=0"] } },
+]
+
+[[stage.test]]
+name = "R34: a server that never answers runs out of time"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["load", "--port", "{port}", "--connections", "3", "--timeout", "1"], check = { exit = 1, stdout_contains = ["ok=0 failed=3"] } },
+]
+
+[[stage.test]]
+name = "R34: nobody listening"
+steps = [
+  { do = "run", args = ["load", "--port", "{port}", "--connections", "3"], check = { exit = 1, stdout_contains = ["ok=0 failed=3 unfinished=0"] } },
+]
+
+[[stage.test]]
+name = "R35: Ctrl-C prints the summary"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["load", "--port", "{port}", "--connections", "5", "--concurrency", "2", "--timeout", "3600"] },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "a", data = "abcdefghij", repeat = 1 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["ok=0 failed=0 unfinished=5"], stderr_contains = ["interrupted"] } },
+]
+
+[[stage]]
+id = "config"
+title = "A configuration file, and precedence"
+
+[[stage.test]]
+name = "R36: the file sets the ports"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\necho_port = {port}\nchat_port = {port2}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/hubbub.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port} (echo)" },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port2} (chat)" },
+]
+
+[[stage.test]]
+name = "R36: the environment beats the file"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\necho_port = {port}\nchat_port = {port2}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/hubbub.toml"], env = { HUBBUB_ECHO_PORT = "{port3}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port3} (echo)" },
+]
+
+[[stage.test]]
+name = "R36: a flag beats the environment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}"], env = { HUBBUB_ECHO_PORT = "{port3}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port} (echo)" },
+]
+
+[[stage.test]]
+name = "R36: a limit from the file is enforced"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\nmax_connections = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--echo-port", "{port}", "--chat-port", "{port2}", "--config", "{dir}/hubbub.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1" },
+  { do = "expect", conn = "a", data = "1" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R36: the client section"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[client]\nchat_port = {port}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["chat", "alice", "--config", "{dir}/hubbub.toml"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+]
+
+[[stage.test]]
+name = "R36: an unknown key is status 2"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\nports = 1\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/hubbub.toml", "--echo-port", "{port}", "--chat-port", "{port2}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R36: a wrong type is status 2"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\nqueue = \"big\"\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/hubbub.toml", "--echo-port", "{port}", "--chat-port", "{port2}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R36: a value out of range is status 2"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server]\nqueue = 1\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/hubbub.toml", "--echo-port", "{port}", "--chat-port", "{port2}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R36: broken TOML is status 2"
+steps = [
+  { do = "write_file", path = "hubbub.toml", content = "[server\n" },
+  { do = "run", args = ["serve", "--config", "{dir}/hubbub.toml", "--echo-port", "{port}", "--chat-port", "{port2}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R36: a missing file and values out of range are status 2"
+steps = [
+  { do = "run", args = ["serve", "--config", "{dir}/none.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-connections", "0"], check = { exit = 2 } },
+  { do = "run", args = ["load", "--concurrency", "1001"], check = { exit = 2 } },
+  { do = "run", args = ["chat", "alice", "--port", "0"], check = { exit = 2 } },
+]

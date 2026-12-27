@@ -1,0 +1,2702 @@
+# Stages for tutorial 14. Each test starts in an empty directory.
+# The harness plays the HTTP server.
+name = "HTTP client"
+
+[[stage]]
+id = "url"
+title = "Read a URL and connect"
+
+[[stage.test]]
+name = "R1: --help describes the URL argument"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["URL", "httpr"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["httpr"] } },
+]
+
+[[stage.test]]
+name = "R2: a URL is required"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: https is not supported"
+steps = [
+  { do = "run", args = ["https://127.0.0.1:{port}/"], check = { exit = 2, stderr_contains = ["unsupported"] } },
+]
+
+[[stage.test]]
+name = "R2: other schemes are not supported"
+steps = [
+  { do = "run", args = ["ftp://127.0.0.1/"], check = { exit = 2, stderr_contains = ["unsupported"] } },
+]
+
+[[stage.test]]
+name = "R2: a URL with a user name is a usage error"
+steps = [
+  { do = "run", args = ["http://ada@127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with an empty host is a usage error"
+steps = [
+  { do = "run", args = ["http:///path"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with port 0 is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:0/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with port 65536 is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:65536/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with a port that is not a number is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:x/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with a space is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:{port}/a b"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with a line break is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:{port}/a\r\nX: y"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with a non-ASCII character is a usage error"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:{port}/é"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a URL with an unclosed bracket is a usage error"
+steps = [
+  { do = "run", args = ["http://[::1/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a refused connection names the address"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:{port}/"], check = { exit = 1, stderr_contains = ["cannot connect", "127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "request"
+title = "Send a request"
+
+[[stage.test]]
+name = "R4: a GET request, byte for byte"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R4: the path and query are sent as written"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/a/./b%20c?x=1&y=%2F?"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET /a/./b%20c?x=1&y=%2F? HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R4: an empty path is / and the fragment is not sent"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}#top"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R4: a query without a path"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}?q=1#f"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET /?q=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R4: the scheme may be left out"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["127.0.0.1:{port}/x"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET /x HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R4: the scheme is not case sensitive"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["HTTP://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R3, R4: a host name, and the Host field keeps it"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://localhost:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: localhost:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage]]
+id = "head"
+title = "Read the response head"
+
+[[stage.test]]
+name = "R7: a body that ends when the server closes"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX-One: 1\r\n\r\nhello\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R8: -i prints the head first"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX-One: 1\r\n\r\nhello\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nX-One: 1\r\n\r\nhello\n" } },
+]
+
+[[stage.test]]
+name = "R8: fields are printed as received"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--include", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.0 200\r\ncontent-TYPE:  text/plain \r\nX: \r\nX: 2\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.0 200\r\ncontent-TYPE:  text/plain \r\nX: \r\nX: 2\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R5, R8: bare LF ends a line"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\nX-One: 1\n\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nX-One: 1\r\n\r\nhi" } },
+]
+
+[[stage.test]]
+name = "R5, R8: a folded line is joined with one space"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX-Long: one \r\n \t two\r\nX-B: 2\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nX-Long: one two\r\nX-B: 2\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R5: a head split across reads"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 2" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "00 OK\r" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "\nX-On" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "e: 1\r\n\r" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "\nbody" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nX-One: 1\r\n\r\nbody" } },
+]
+
+[[stage.test]]
+name = "R7: the body is written as it arrives"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n\r\nfirst " },
+  { do = "expect_stdout", id = "c", data = "first " },
+  { do = "send", conn = "a", data = "second" },
+  { do = "expect_stdout", id = "c", data = "second" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R7: any bytes, unchanged"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n\r\n" },
+  { do = "send", conn = "a", hex = "00 ff 0d 0a 80 0d fe" },
+  { do = "expect_stdout", id = "c", hex = "00 ff 0d 0a 80 0d fe" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R6: another major version is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/2.0 200 OK\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a two-digit status is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 20 OK\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a status starting with 0 is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 099 X\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a first line that is not a status line is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "hello there\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: two spaces before the status is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1  200 OK\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a field without a colon is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nnonsense\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a space before the colon is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX-One : 1\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a fold before any field is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n folded\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a NUL in a field is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX: " },
+  { do = "send", conn = "a", hex = "00" },
+  { do = "send", conn = "a", data = "\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R10: EOF inside the head"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R10: EOF before anything"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["incomplete"] } },
+]
+
+[[stage]]
+id = "length"
+title = "Stop at Content-Length"
+
+[[stage.test]]
+name = "R9: the client finishes without EOF"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello" },
+  { do = "wait", id = "c", check = { stdout = "hello" } },
+]
+
+[[stage.test]]
+name = "R9: extra bytes are ignored"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloEXTRA" },
+  { do = "wait", id = "c", check = { stdout = "hello" } },
+]
+
+[[stage.test]]
+name = "R9: a zero length"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R9: the field name is not case sensitive"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\ncontent-length:   2  \r\n\r\nhi" },
+  { do = "wait", id = "c", check = { stdout = "hi" } },
+]
+
+[[stage.test]]
+name = "R9: repeated identical lengths are one length"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\nContent-Length: 2\r\n\r\nhi" },
+  { do = "wait", id = "c", check = { stdout = "hi" } },
+]
+
+[[stage.test]]
+name = "R10: a short body is incomplete"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R11: HEAD has no body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-I", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R11: 204 has no body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 204 No Content\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 204 No Content\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R11: 304 has no body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 304 Not Modified\r\nContent-Length: 50\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with letters is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with a sign is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with nothing is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length:\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with two different values is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with a list that disagrees is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2, 3\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: Content-Length with a number too big for 64 bits is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage]]
+id = "chunked"
+title = "Decode chunked bodies"
+
+[[stage.test]]
+name = "R13: chunks are joined"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n13\r\npedia in\r\n\r\nchunks.\r\n0\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "Wikipedia in\r\n\r\nchunks." } },
+]
+
+[[stage.test]]
+name = "R13: sizes are hexadecimal, in either case"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: CHUNKED\r\n\r\n00A\r\n0123456789\r\n1a\r\nabcdefghijklmnopqrstuvwxyz\r\n000\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "0123456789abcdefghijklmnopqrstuvwxyz" } },
+]
+
+[[stage.test]]
+name = "R13: extensions and trailers are skipped"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;a=1;b=\"x;y\"\r\nhi\r\n0 ; end\r\nX-Sum: 1\r\nX-B: 2\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nhi" } },
+]
+
+[[stage.test]]
+name = "R13: an empty chunked body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R13: HEAD does not read chunks"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-I", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R13: chunks split across reads"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Enc" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "oding: chunked\r\n\r\n1" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "0\r\n0123456789abcdef\r" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "\n0\r" },
+  { do = "pause", ms = 60 },
+  { do = "send", conn = "a", data = "\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "0123456789abcdef" } },
+]
+
+[[stage.test]]
+name = "R13: a large chunk"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n" },
+  { do = "send", conn = "a", data = "0123456789abcdef", repeat = 4096 },
+  { do = "send", conn = "a", data = "\r\n0\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "0123456789abcdef", stdout_repeat = 4096 } },
+]
+
+[[stage.test]]
+name = "R14: a size that is not hexadecimal is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: an empty size line is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a size followed by junk is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2 zz\r\nhi\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a size too big for 64 bits is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: data longer than its size is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nhi\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a bare LF after the size is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\nhi\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a bare LF after the data is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a bad trailer line is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nnonsense\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: an endless size line is invalid"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R10: no last chunk"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R10: EOF inside a chunk"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nabc" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R10: EOF inside the trailer"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: 1\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R12: both framings at once"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: chunked in HTTP/1.0"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R12: another transfer coding"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["unsupported"] } },
+]
+
+[[stage]]
+id = "headers"
+title = "Add, replace and remove fields"
+
+[[stage.test]]
+name = "R15: fields are added in order"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-H", "X-A: 1", "--header", "X-B:two  words ", "-H", "X-A:\t3", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-A: 1\r\nX-B: two  words\r\nX-A: 3\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: a built-in field is replaced"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-H", "accept: text/plain", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept-Encoding: identity\r\nConnection: close\r\naccept: text/plain\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: a built-in field is removed"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-H", "Accept:", "-H", "User-Agent:", "-H", "Accept-Encoding:", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: an empty value for another field"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-H", "X-Empty:", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-Empty: \r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: Host is replaced where it stands"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-H", "X-A: 1", "-H", "host: example.test", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: example.test\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-A: 1\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: -A sets the user agent"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-A", "ada/1.0 (test)", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: ada/1.0 (test)\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: an empty -A removes it"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-A", "", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: -H wins over -A"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-A", "one", "-H", "User-Agent: two", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nUser-Agent: two\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R15: -H with no colon is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X-A", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with an empty name is a usage error"
+steps = [
+  { do = "run", args = ["-H", ": 1", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with a space in the name is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X A: 1", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with a space before the colon is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X-A : 1", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with CR LF in the value is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X-A: 1\r\nX-B: 2", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with a bare LF in the value is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X-A: 1\nX-B: 2", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with a control character is a usage error"
+steps = [
+  { do = "run", args = ["-H", "X-A: \u0001", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with Content-Length is a usage error"
+steps = [
+  { do = "run", args = ["-H", "Content-Length: 3", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with Transfer-Encoding is a usage error"
+steps = [
+  { do = "run", args = ["-H", "transfer-encoding: chunked", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with Connection is a usage error"
+steps = [
+  { do = "run", args = ["-H", "Connection: keep-alive", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: -H with an empty Host is a usage error"
+steps = [
+  { do = "run", args = ["-H", "Host:", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: two Host fields are a usage error"
+steps = [
+  { do = "run", args = ["-H", "Host: a", "-H", "Host: b", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R15: a line break in -A is a usage error"
+steps = [
+  { do = "run", args = ["-A", "a\r\nX: y", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "body"
+title = "Choose a method and send a body"
+
+[[stage.test]]
+name = "R16: -X names the method"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-X", "DELETE", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "DELETE / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: the method keeps its case"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--request", "pUrGe", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "pUrGe / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -X HEAD does not wait for a body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-X", "HEAD", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R16: POST without a body says so"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-X", "POST", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: PUT without a body says so"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-X", "PUT", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "PUT / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -d posts its argument"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "name=ada&n=é", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 13\r\n\r\nname=ada&n=é" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -d with -X"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-X", "PATCH", "--data", "x", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "PATCH / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 1\r\n\r\nx" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: an empty -d"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 0\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -H replaces the content type"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "{}", "-H", "Content-Type: application/json", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -d @FILE sends the file unchanged"
+steps = [
+  { do = "write_file", path = "body.txt", content = "line one\r\nline two\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "@body.txt", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 19\r\n\r\nline one\r\nline two\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R16: -d @- reads standard input"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "@-", "http://127.0.0.1:{port}/"], stdin = "from stdin\n" },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 11\r\n\r\nfrom stdin\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R16: a large body arrives whole"
+steps = [
+  { do = "write_file", path = "big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-d", "@big", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 1048576\r\n\r\n" },
+  { do = "expect", conn = "a", data = "0123456789abcdef", repeat = 65536 },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R16: a missing body file is a usage error"
+steps = [
+  { do = "run", args = ["-d", "@nope.txt", "http://127.0.0.1:{port}/"], check = { exit = 2, stderr_contains = ["nope.txt"] } },
+]
+
+[[stage.test]]
+name = "R16: a body over 16 MiB is a usage error"
+steps = [
+  { do = "write_file", path = "huge", content = "x", repeat = 16777217 },
+  { do = "run", args = ["-d", "@huge", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R16: a method must be a token"
+steps = [
+  { do = "run", args = ["-X", "GE T", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R16: CONNECT is refused"
+steps = [
+  { do = "run", args = ["-X", "CONNECT", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R16: -I cannot take a body"
+steps = [
+  { do = "run", args = ["-I", "-d", "x", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R16: -I cannot take -X"
+steps = [
+  { do = "run", args = ["-I", "-X", "GET", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "output"
+title = "Write to a file, and show the conversation"
+
+[[stage.test]]
+name = "R17: -o writes the body to a file"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "out.txt", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsaved\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+  { do = "expect_file", path = "out.txt", content = "saved\n" },
+  { do = "expect_dir", path = ".", entries = ["out.txt"] },
+]
+
+[[stage.test]]
+name = "R17: -i goes to the file too"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "--output", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "" } },
+  { do = "expect_file", path = "out", content = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx" },
+]
+
+[[stage.test]]
+name = "R17: -o - is standard output"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "-", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "x" } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R17: an old file is replaced"
+steps = [
+  { do = "write_file", path = "out", content = "old and longer" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnew" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+  { do = "expect_file", path = "out", content = "new" },
+]
+
+[[stage.test]]
+name = "R17: a failure leaves the old file alone"
+steps = [
+  { do = "write_file", path = "out", content = "old" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nnew" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1 } },
+  { do = "expect_file", path = "out", content = "old" },
+  { do = "expect_dir", path = ".", entries = ["out"] },
+]
+
+[[stage.test]]
+name = "R17: a failure creates no file"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R17: a folder that does not exist"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-o", "no/such/file", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["no/such/file"] } },
+]
+
+[[stage.test]]
+name = "R18: -v shows both heads on standard error"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-v", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "hi", stderr_contains = ["> GET / HTTP/1.1", "> Host: 127.0.0.1:{port}", "> Connection: close", "< HTTP/1.1 200 OK", "< Content-Length: 2"] } },
+]
+
+[[stage.test]]
+name = "R18: control characters are replaced"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-v", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX: a" },
+  { do = "send", conn = "a", hex = "1b" },
+  { do = "send", conn = "a", data = "[31mred\r\nContent-Length: 0\r\n\r\n" },
+  { do = "wait", id = "c", check = { stderr_contains = ["< X: a?[31mred"] } },
+]
+
+[[stage]]
+id = "fail"
+title = "Statuses, interim responses and --fail"
+
+[[stage.test]]
+name = "R19: without -f a 404 is a response like any other"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "missing" } },
+]
+
+[[stage.test]]
+name = "R19: -f exits 3 and prints nothing"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-f", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 3, stdout = "", stderr_contains = ["404"] } },
+]
+
+[[stage.test]]
+name = "R19: -f with -i prints nothing"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--fail", "-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: -f creates no file"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-f", "-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 3 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R19: -f with a 500 and -I"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-f", "-I", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 500 Oops\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 3, stdout = "", stderr_contains = ["500"] } },
+]
+
+[[stage.test]]
+name = "R19: -f lets a 200 through"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-f", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfine" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "fine" } },
+]
+
+[[stage.test]]
+name = "R20: interim responses are skipped"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" } },
+]
+
+[[stage.test]]
+name = "R20: an interim response that arrives alone"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 100 Continue\r\n\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" },
+  { do = "wait", id = "c", check = { stdout = "hi" } },
+]
+
+[[stage.test]]
+name = "R20: 101 is an error"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "limits"
+title = "Bound size and time"
+
+[[stage.test]]
+name = "R21: a head of 60000 bytes is fine"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n" },
+  { do = "send", conn = "a", data = "X-Filler: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n", repeat = 60 },
+  { do = "send", conn = "a", data = "Content-Length: 2\r\n\r\nhi" },
+  { do = "wait", id = "c", check = { stdout = "hi" } },
+]
+
+[[stage.test]]
+name = "R21: a head over 65536 bytes is too large"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n" },
+  { do = "send", conn = "a", data = "X-Filler: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n", repeat = 66 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R21: a line with no end is too large"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nX: " },
+  { do = "send", conn = "a", data = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", repeat = 66 },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R22: a body of exactly the limit"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--max-size", "10", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "0123456789" } },
+]
+
+[[stage.test]]
+name = "R22: a declared length over the limit"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--max-size", "10", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n0123456789x" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R22: chunks over the limit"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--max-size", "10", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n01234\r\n6\r\n567890\r\n0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R22: a body to EOF over the limit"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--max-size", "10", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n\r\n0123456789x" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R23: a silent server times out"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--timeout", "1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R23: a trickle does not extend the deadline"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--timeout", "1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\n\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "x" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R23: a connection that never opens times out"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["--connect-timeout", "1", "http://127.0.0.1:{port}/"], check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage]]
+id = "redirect"
+title = "Follow redirects"
+
+[[stage.test]]
+name = "R24: without -L a redirect is the answer"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /new\r\nContent-Length: 8\r\n\r\nsee /new" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 302 Found\r\nLocation: /new\r\nContent-Length: 8\r\n\r\nsee /new" } },
+]
+
+[[stage.test]]
+name = "R24: -L follows 301"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/old"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /old HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 301 Moved Permanently\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "here" } },
+]
+
+[[stage.test]]
+name = "R24: -L follows 302"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/old"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /old HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "here" } },
+]
+
+[[stage.test]]
+name = "R24: -L follows 303"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/old"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /old HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 303 See Other\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "here" } },
+]
+
+[[stage.test]]
+name = "R24: -L follows 307"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/old"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /old HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 307 Temporary Redirect\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "here" } },
+]
+
+[[stage.test]]
+name = "R24: -L follows 308"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/old"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /old HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 308 Permanent Redirect\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "here" } },
+]
+
+[[stage.test]]
+name = "R24: an absolute Location to another server"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "listen", id = "two", port = "{port2}" },
+  { do = "spawn", id = "c", args = ["--location", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port2}/x\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "two" },
+  { do = "expect", conn = "c1", data = "GET /x HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "two" } },
+]
+
+[[stage.test]]
+name = "R24: -L -i shows every head"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-i", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb" } },
+]
+
+[[stage.test]]
+name = "R24: the redirect body is not printed"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 6\r\n\r\nmoved!" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "b" } },
+]
+
+[[stage.test]]
+name = "R24: a redirect status without Location is the answer"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nContent-Length: 7\r\n\r\nnowhere" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "nowhere" } },
+]
+
+[[stage.test]]
+name = "R24: 300 is not followed"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 300 Multiple Choices\r\nLocation: /a\r\nContent-Length: 6\r\n\r\nchoose" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "choose" } },
+]
+
+[[stage.test]]
+name = "R24: -f judges the last response"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-f", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R24: -o keeps only the last body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 2\r\n\r\nno" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nyes" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = {  } },
+  { do = "expect_file", path = "out", content = "yes" },
+]
+
+[[stage.test]]
+name = "R25: --max-redirs stops a loop"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "--max-redirs", "2", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c1" },
+  { do = "accept", conn = "c2", on = "srv" },
+  { do = "expect", conn = "c2", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c2", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c2" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too many redirects"] } },
+]
+
+[[stage.test]]
+name = "R25: exactly the limit is allowed"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "--max-redirs", "1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "b" } },
+]
+
+[[stage.test]]
+name = "R25: a limit of 0"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "--max-redirs", "0", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too many redirects"] } },
+]
+
+[[stage.test]]
+name = "R25: the default limit is 10"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c1" },
+  { do = "accept", conn = "c2", on = "srv" },
+  { do = "expect", conn = "c2", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c2", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c2" },
+  { do = "accept", conn = "c3", on = "srv" },
+  { do = "expect", conn = "c3", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c3", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c3" },
+  { do = "accept", conn = "c4", on = "srv" },
+  { do = "expect", conn = "c4", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c4", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c4" },
+  { do = "accept", conn = "c5", on = "srv" },
+  { do = "expect", conn = "c5", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c5", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c5" },
+  { do = "accept", conn = "c6", on = "srv" },
+  { do = "expect", conn = "c6", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c6", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c6" },
+  { do = "accept", conn = "c7", on = "srv" },
+  { do = "expect", conn = "c7", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c7", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c7" },
+  { do = "accept", conn = "c8", on = "srv" },
+  { do = "expect", conn = "c8", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c8", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c8" },
+  { do = "accept", conn = "c9", on = "srv" },
+  { do = "expect", conn = "c9", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c9", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c9" },
+  { do = "accept", conn = "c10", on = "srv" },
+  { do = "expect", conn = "c10", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c10", data = "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c10" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too many redirects"] } },
+]
+
+[[stage.test]]
+name = "R26: https is unsupported"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: https://example.test/\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["unsupported"] } },
+]
+
+[[stage.test]]
+name = "R26: two Location fields"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /a\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R26: a space in Location"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /a b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R26: a user name in Location"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: http://u@127.0.0.1:{port}/\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage]]
+id = "resolve"
+title = "Resolve relative references"
+
+[[stage.test]]
+name = "R27: d from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: d\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/d HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: . from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: .\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: .. from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ..\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: ../d from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ../d\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/d HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: ../../../g from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ../../../g\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /g HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: /x/./y/../z from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /x/./y/../z\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /x/z HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: g;x?y#s from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: g;x?y#s\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/g;x?y HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: ?y from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ?y\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/c?y HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: #s from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: #s\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: ./g/. from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ./g/.\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/g/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: ..g from /a/b/c?q"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b/c?q"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b/c?q HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: ..g\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /a/b/..g HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R27: //host:port/path keeps the scheme"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "listen", id = "two", port = "{port2}" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: //127.0.0.1:{port2}/p/../q\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "two" },
+  { do = "expect", conn = "c1", data = "GET /q HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "two" } },
+]
+
+[[stage.test]]
+name = "R27: a relative reference uses the latest URL"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "http://127.0.0.1:{port}/a/b"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET /a/b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /c/d/e\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /c/d/e HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 302 Found\r\nLocation: f\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c1" },
+  { do = "accept", conn = "c2", on = "srv" },
+  { do = "expect", conn = "c2", data = "GET /c/d/f HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c2", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c2" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage]]
+id = "methods"
+title = "Rewrite methods and protect secrets"
+
+[[stage.test]]
+name = "R28: 301 turns POST into GET"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 301 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 302 turns POST into GET"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 303 turns POST into GET"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 303 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 307 keeps POST and the body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 307 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "POST /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 308 keeps POST and the body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 308 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "POST /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 302 keeps PUT"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-X", "PUT", "-d", "a=1", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "PUT / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "PUT /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 303 turns DELETE into GET"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-X", "DELETE", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "DELETE / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 303 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R28: 303 keeps HEAD"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-I", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 303 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "HEAD /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\n\r\n" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "HTTP/1.1 303 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\nHTTP/1.1 200 OK\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R28: content fields go with the body"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-H", "Content-Type: a/b", "-H", "Content-Language: en", "-H", "X-Keep: 1", "-d", "z", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Type: a/b\r\nContent-Language: en\r\nX-Keep: 1\r\nContent-Length: 1\r\n\r\nz" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 303 X\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-Keep: 1\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R29: secrets stay on the same origin"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-L", "-H", "Authorization: Bearer s3", "-H", "cookie: k=1", "-H", "Proxy-Authorization: p", "-H", "X-Keep: 1", "-H", "Host: me.test", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: me.test\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nAuthorization: Bearer s3\r\ncookie: k=1\r\nProxy-Authorization: p\r\nX-Keep: 1\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: me.test\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nAuthorization: Bearer s3\r\ncookie: k=1\r\nProxy-Authorization: p\r\nX-Keep: 1\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R29: another port is another origin"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "listen", id = "two", port = "{port2}" },
+  { do = "spawn", id = "c", args = ["-L", "-H", "Authorization: Bearer s3", "-H", "cookie: k=1", "-H", "Proxy-Authorization: p", "-H", "X-Keep: 1", "-H", "Host: me.test", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: me.test\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nAuthorization: Bearer s3\r\ncookie: k=1\r\nProxy-Authorization: p\r\nX-Keep: 1\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port2}/\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "two" },
+  { do = "expect", conn = "c1", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-Keep: 1\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R29: dropped fields do not come back"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "listen", id = "two", port = "{port2}" },
+  { do = "spawn", id = "c", args = ["-L", "-H", "Authorization: s", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nAuthorization: s\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port2}/\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "two" },
+  { do = "expect", conn = "c1", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/back\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c1" },
+  { do = "accept", conn = "c2", on = "srv" },
+  { do = "expect", conn = "c2", data = "GET /back HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c2", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c2" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R29: another host name is another origin"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "listen", id = "two", port = "{port2}" },
+  { do = "spawn", id = "c", args = ["-L", "-H", "Authorization: s", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nAuthorization: s\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port2}/\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "two" },
+  { do = "expect", conn = "c1", data = "GET / HTTP/1.1\r\nHost: localhost:{port2}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R30: the file sets headers and the user agent"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 3\nuser_agent = \"from-file\"\nconnect_timeout = 5\ntimeout = 20\nmax_size = 100\nheaders = [\"X-File: 1\", \"Accept: a/b\"]\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: from-file\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-File: 1\r\nAccept: a/b\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R30: the file is named by HTTPR_CONFIG"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 3\nuser_agent = \"from-file\"\nconnect_timeout = 5\ntimeout = 20\nmax_size = 100\nheaders = [\"X-File: 1\", \"Accept: a/b\"]\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"], env = { HTTPR_CONFIG = "h.toml" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: from-file\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-File: 1\r\nAccept: a/b\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R30: the environment beats the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 3\nuser_agent = \"from-file\"\nconnect_timeout = 5\ntimeout = 20\nmax_size = 100\nheaders = [\"X-File: 1\", \"Accept: a/b\"]\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], env = { HTTPR_USER_AGENT = "from-env" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: from-env\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-File: 1\r\nAccept: a/b\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R30: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 3\nuser_agent = \"from-file\"\nconnect_timeout = 5\ntimeout = 20\nmax_size = 100\nheaders = [\"X-File: 1\", \"Accept: a/b\"]\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "-A", "from-flag", "http://127.0.0.1:{port}/"], env = { HTTPR_USER_AGENT = "from-env" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: from-flag\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-File: 1\r\nAccept: a/b\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R30: -H replaces a configured header"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 3\nuser_agent = \"from-file\"\nconnect_timeout = 5\ntimeout = 20\nmax_size = 100\nheaders = [\"X-File: 1\", \"Accept: a/b\"]\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "-H", "accept: c/d", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: from-file\r\nAccept-Encoding: identity\r\nConnection: close\r\nX-File: 1\r\naccept: c/d\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = {  } },
+]
+
+[[stage.test]]
+name = "R30: follow = true"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "c0", on = "srv" },
+  { do = "expect", conn = "c0", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c0", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "c0" },
+  { do = "accept", conn = "c1", on = "srv" },
+  { do = "expect", conn = "c1", data = "GET /b HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "c1", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb" },
+  { do = "close", conn = "c1" },
+  { do = "wait", id = "c", check = { stdout = "b" } },
+]
+
+[[stage.test]]
+name = "R30: max_redirs from the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\nmax_redirs = 0\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too many redirects"] } },
+]
+
+[[stage.test]]
+name = "R30: max_redirs from the environment"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nfollow = true\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], env = { HTTPR_MAX_REDIRS = "0" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too many redirects"] } },
+]
+
+[[stage.test]]
+name = "R30: max_size from the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nmax_size = 1\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R30: HTTPR_MAX_SIZE"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"], env = { HTTPR_MAX_SIZE = "1" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R30: timeout from the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\ntimeout = 1\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R30: HTTPR_TIMEOUT"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"], env = { HTTPR_TIMEOUT = "1" } },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "wait", id = "c", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R30: an empty file is valid"
+steps = [
+  { do = "write_file", path = "h.toml", content = "" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "c", check = { stdout = "ok" } },
+]
+
+[[stage.test]]
+name = "R30: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\ncolour = 1\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[server]\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: a wrong type is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\ntimeout = \"5\"\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: timeout 0 is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\ntimeout = 0\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: max_redirs 101 is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nmax_redirs = 101\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: max_size 0 is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nmax_size = 0\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: a bad header is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nheaders = [\"nope\"]\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: a bad user agent is refused"
+steps = [
+  { do = "write_file", path = "h.toml", content = "[client]\nuser_agent = \"a\\nb\"\n" },
+  { do = "run", args = ["--config", "h.toml", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: a missing file is an error"
+steps = [
+  { do = "run", args = ["--config", "nope.toml", "http://127.0.0.1:{port}/"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage.test]]
+name = "R30: --timeout 0 is refused"
+steps = [
+  { do = "run", args = ["--timeout", "0", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: --connect-timeout 3601 is refused"
+steps = [
+  { do = "run", args = ["--connect-timeout", "3601", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: --max-redirs 101 is refused"
+steps = [
+  { do = "run", args = ["--max-redirs", "101", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: --max-size 0 is refused"
+steps = [
+  { do = "run", args = ["--max-size", "0", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R30: a bad environment value is refused"
+steps = [
+  { do = "run", args = ["http://127.0.0.1:{port}/"], env = { HTTPR_TIMEOUT = "soon" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "interrupt"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R31: Ctrl-C leaves no file behind"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-v", "-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789" },
+  { do = "await_stderr", id = "c", text = "< Content-Length: 100" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "c" },
+  { do = "wait", id = "c", check = { exit = 130 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R31: Ctrl-C keeps the old file"
+steps = [
+  { do = "write_file", path = "out", content = "old" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["-v", "-o", "out", "http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "a", data = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789" },
+  { do = "await_stderr", id = "c", text = "< Content-Length: 100" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "c" },
+  { do = "wait", id = "c", check = { exit = 130 } },
+  { do = "expect_file", path = "out", content = "old" },
+  { do = "expect_dir", path = ".", entries = ["out"] },
+]
+
+[[stage.test]]
+name = "R31: Ctrl-C while waiting for the head"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "c", args = ["http://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "a", on = "srv" },
+  { do = "expect", conn = "a", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: httpr\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" },
+  { do = "pause", ms = 100 },
+  { do = "interrupt", id = "c" },
+  { do = "wait", id = "c", check = { exit = 130, stdout = "" } },
+]

@@ -1,0 +1,774 @@
+name = "UDP ping"
+
+[[stage]]
+id = "serve"
+title = "Echo datagrams"
+
+[[stage.test]]
+name = "R23: --help lists the serve command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R23: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["udping"] } },
+]
+
+[[stage.test]]
+name = "R21: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1, R8: a datagram comes back unchanged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "hello\r\n" },
+  { do = "udp_expect", sock = "c", data = "hello\r\n" },
+]
+
+[[stage.test]]
+name = "R1: any bytes come back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 ff 0d 0a 80 1b" },
+  { do = "udp_expect", sock = "c", hex = "00 ff 0d 0a 80 1b" },
+  { do = "udp_expect_silence", sock = "c", ms = 200 },
+]
+
+[[stage.test]]
+name = "R2: an empty datagram is echoed as one"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "" },
+  { do = "udp_expect", sock = "c", data = "" },
+  { do = "udp_send", sock = "c", data = "x" },
+  { do = "udp_expect", sock = "c", data = "x" },
+]
+
+[[stage.test]]
+name = "R3: each sender gets its own datagram back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "a" },
+  { do = "udp_open", sock = "b" },
+  { do = "udp_send", sock = "a", data = "one" },
+  { do = "udp_send", sock = "b", data = "two" },
+  { do = "udp_send", sock = "a", data = "three" },
+  { do = "udp_expect", sock = "b", data = "two" },
+  { do = "udp_expect", sock = "a", data = "one" },
+  { do = "udp_expect", sock = "a", data = "three" },
+]
+
+[[stage.test]]
+name = "R7: a port already in use is reported"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R21: the port can come from the environment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve"], env = { UDPING_PORT = "{port}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "hi" },
+  { do = "udp_expect", sock = "c", data = "hi" },
+]
+
+[[stage]]
+id = "server-limits"
+title = "Limits and loss on purpose"
+
+[[stage.test]]
+name = "R4: a datagram of 8192 bytes is echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "abcdefgh", repeat = 1024 },
+  { do = "udp_expect", sock = "c", data = "abcdefgh", repeat = 1024 },
+]
+
+[[stage.test]]
+name = "R4, R9: 8193 bytes get no reply and the server carries on"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "z", repeat = 8193 },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", data = "ok" },
+  { do = "udp_expect", sock = "c", data = "ok" },
+]
+
+[[stage.test]]
+name = "R6: --drop-every 3 drops every third datagram"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--drop-every", "3"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "1" },
+  { do = "udp_expect", sock = "c", data = "1" },
+  { do = "udp_send", sock = "c", data = "2" },
+  { do = "udp_expect", sock = "c", data = "2" },
+  { do = "udp_send", sock = "c", data = "3" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", data = "4" },
+  { do = "udp_expect", sock = "c", data = "4" },
+  { do = "udp_send", sock = "c", data = "5" },
+  { do = "udp_expect", sock = "c", data = "5" },
+  { do = "udp_send", sock = "c", data = "6" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", data = "7" },
+  { do = "udp_expect", sock = "c", data = "7" },
+]
+
+[[stage.test]]
+name = "R6: the count is shared by all senders"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--drop-every", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "a" },
+  { do = "udp_open", sock = "b" },
+  { do = "udp_send", sock = "a", data = "1" },
+  { do = "udp_expect", sock = "a", data = "1" },
+  { do = "udp_send", sock = "b", data = "2" },
+  { do = "udp_expect_silence", sock = "b", ms = 300 },
+  { do = "udp_send", sock = "b", data = "3" },
+  { do = "udp_expect", sock = "b", data = "3" },
+]
+
+[[stage.test]]
+name = "R6: --drop-every 1 drops everything"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--drop-every", "1"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "1" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", data = "2" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R4, R6: a datagram that is too long is not counted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--drop-every", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "z", repeat = 8193 },
+  { do = "udp_expect_silence", sock = "c", ms = 200 },
+  { do = "udp_send", sock = "c", data = "1" },
+  { do = "udp_expect", sock = "c", data = "1" },
+  { do = "udp_send", sock = "c", data = "2" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R21: a negative --drop-every is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--drop-every=-1"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "probe"
+title = "Send a probe and time it"
+
+[[stage.test]]
+name = "R23: --help lists the ping command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["ping"] } },
+]
+
+[[stage.test]]
+name = "R10, R11, R14, R20: one probe, one reply"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 56, at = [{ offset = 0, hex = "44 52 47 50" }, { offset = 8, hex = "00 00 00 01" }, { offset = 12, hex = "0c 0d 0e 0f" }, { offset = 55, hex = "37" }] },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["PING 127.0.0.1:{port}: 56 bytes\n", "56 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R11: --size 12 has no padding"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--size", "12"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 12, at = [{ offset = 0, hex = "44 52 47 50" }, { offset = 8, hex = "00 00 00 01" }] },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["12 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R11: padding repeats after 255"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--size", "300"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 300, at = [{ offset = 255, hex = "ff 00 01" }, { offset = 299, hex = "2b" }] },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["300 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R14: the time is measured in milliseconds"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "pause", ms = 300 },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_between = [{ prefix = "time=", min = 290.0, max = 1500.0 }] } },
+]
+
+[[stage.test]]
+name = "R15, R20: no reply is a timeout and status 1"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "300"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R10: a host name is resolved"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--host", "localhost"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R1, R14: your client works with your server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["ping", "--port", "{port}", "--count", "1"], check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R21: a port of 0 is a usage error"
+steps = [
+  { do = "run", args = ["ping", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: a size of 11 is a usage error"
+steps = [
+  { do = "run", args = ["ping", "--size", "11"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: a size of 8193 is a usage error"
+steps = [
+  { do = "run", args = ["ping", "--size", "8193"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "match"
+title = "Accept only your own replies"
+
+[[stage.test]]
+name = "R13: a reply with the wrong magic is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p", patch = [{ offset = 0, hex = "45" }] },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: a reply from another session is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p", patch = [{ offset = 4, hex = "00 00 00 00" }] },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: a sequence number never sent is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p", patch = [{ offset = 8, hex = "00 00 00 63" }] },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: a reply with altered padding is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p", patch = [{ offset = 55, hex = "00" }] },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: a datagram too short to be a probe is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_send", sock = "s", hex = "44 52 47 50" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: an empty datagram is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_send", sock = "s", data = "" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: a datagram longer than any probe is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_send", sock = "s", data = "x", repeat = 8193 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"], stdout_lacks = ["bytes from"] } },
+]
+
+[[stage.test]]
+name = "R13: the real reply is accepted after noise"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_send", sock = "s", data = "noise" },
+  { do = "udp_replay", sock = "s", saved = "p", patch = [{ offset = 4, hex = "00 00 00 00" }] },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R13: a reply one byte too long is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--size", "12", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 12 },
+  { do = "udp_send", sock = "s", hex = "44 52 47 50 00 00 00 00 00 00 00 01 0c" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout\n"] } },
+]
+
+[[stage]]
+id = "schedule"
+title = "A stream of probes"
+
+[[stage.test]]
+name = "R11, R12: probes do not wait for replies"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "3", "--interval", "100", "--timeout", "4000"] },
+  { do = "udp_recv", sock = "s", save = "p1", at = [{ offset = 8, hex = "00 00 00 01" }], within_ms = 1500 },
+  { do = "udp_recv", sock = "s", save = "p2", at = [{ offset = 8, hex = "00 00 00 02" }], same = { saved = "p1", offset = 0, len = 8 }, within_ms = 1500 },
+  { do = "udp_recv", sock = "s", save = "p3", at = [{ offset = 8, hex = "00 00 00 03" }], same = { saved = "p1", offset = 0, len = 8 }, within_ms = 1500 },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "udp_replay", sock = "s", saved = "p3" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=1 time=", "56 bytes from 127.0.0.1:{port}: seq=2 time=", "56 bytes from 127.0.0.1:{port}: seq=3 time=", "sent=3 received=3 lost=0 duplicates=0 loss=0.0%"] } },
+]
+
+[[stage.test]]
+name = "R12: probes are spaced by the interval"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "2", "--interval", "1000"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_expect_silence", sock = "s", ms = 600 },
+  { do = "udp_recv", sock = "s", save = "p2", at = [{ offset = 8, hex = "00 00 00 02" }] },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=2 time="] } },
+]
+
+[[stage.test]]
+name = "R12: four probes by default"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--interval", "100", "--timeout", "300"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_recv", sock = "s", save = "p3" },
+  { do = "udp_recv", sock = "s", save = "p4", at = [{ offset = 8, hex = "00 00 00 04" }] },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["sent=4 received=0 lost=4 duplicates=0 loss=100.0%"] } },
+]
+
+[[stage.test]]
+name = "R15, R18, R20: a lost probe is reported"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "3", "--interval", "100", "--timeout", "500"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_recv", sock = "s", save = "p3" },
+  { do = "udp_replay", sock = "s", saved = "p3" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=1 time=", "seq=2 timeout\n", "56 bytes from 127.0.0.1:{port}: seq=3 time=", "--- 127.0.0.1:{port} ping statistics ---\n", "sent=3 received=2 lost=1 duplicates=0 loss=33.3%"], stdout_lacks = ["out of order", "duplicate)"] } },
+]
+
+[[stage.test]]
+name = "R18: the run ends when the last reply arrives"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "60000"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["sent=1 received=1 lost=0 duplicates=0 loss=0.0%"] } },
+]
+
+[[stage.test]]
+name = "R6, R12: your client counts what your server drops"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--drop-every", "2"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = ["ping", "--port", "{port}", "--count", "4", "--interval", "50", "--timeout", "300"], check = { stdout_contains = ["seq=2 timeout", "seq=4 timeout", "sent=4 received=2 lost=2 duplicates=0 loss=50.0%"] } },
+]
+
+[[stage.test]]
+name = "R19, R20: nothing listening"
+steps = [
+  { do = "run", args = ["ping", "--port", "{port}", "--count", "3", "--interval", "100", "--timeout", "300"], check = { exit = 1, stdout_contains = ["seq=3 timeout", "sent=3 received=0 lost=3 duplicates=0 loss=100.0%"], stdout_lacks = ["rtt"] } },
+]
+
+[[stage.test]]
+name = "R21: an interval of 9 is a usage error"
+steps = [
+  { do = "run", args = ["ping", "--interval", "9"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: a timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["ping", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "disorder"
+title = "Late, duplicated and reordered"
+
+[[stage.test]]
+name = "R17: replies out of order are marked"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "3", "--interval", "100", "--timeout", "4000"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_recv", sock = "s", save = "p3" },
+  { do = "udp_replay", sock = "s", saved = "p3" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["56 bytes from 127.0.0.1:{port}: seq=3 time=", "56 bytes from 127.0.0.1:{port}: seq=1 time=", "56 bytes from 127.0.0.1:{port}: seq=2 time=", "ms (out of order)\n", "sent=3 received=3 lost=0 duplicates=0 loss=0.0%"] } },
+]
+
+[[stage.test]]
+name = "R17: replies in order are not marked"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "2", "--interval", "100", "--timeout", "4000"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_lacks = ["out of order", "duplicate)"] } },
+]
+
+[[stage.test]]
+name = "R16: a duplicate is marked and counted once"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "2", "--interval", "500"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["ms (duplicate)\n", "sent=2 received=2 lost=0 duplicates=1 loss=0.0%"], stdout_lacks = ["out of order"] } },
+]
+
+[[stage.test]]
+name = "R15: a late reply is ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "3", "--interval", "600", "--timeout", "200"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "pause", ms = 350 },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "udp_recv", sock = "s", save = "p3" },
+  { do = "udp_replay", sock = "s", saved = "p3" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["seq=1 timeout\n", "sent=3 received=2 lost=1 duplicates=0 loss=33.3%"], stdout_lacks = [": seq=1 time="] } },
+]
+
+[[stage]]
+id = "stats"
+title = "Round-trip statistics"
+
+[[stage.test]]
+name = "R18: min, avg, max and stddev"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "2", "--interval", "500", "--timeout", "3000"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "pause", ms = 400 },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_between = [{ prefix = "rtt min=", min = 0.0, max = 150.0 }, { prefix = " avg=", min = 180.0, max = 700.0 }, { prefix = " max=", min = 390.0, max = 1500.0 }, { prefix = " stddev=", min = 150.0, max = 700.0 }] } },
+]
+
+[[stage.test]]
+name = "R18: one reply has no deviation"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "pause", ms = 200 },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["stddev=0.000 ms\n"], stdout_between = [{ prefix = "rtt min=", min = 190.0, max = 1500.0 }, { prefix = " max=", min = 190.0, max = 1500.0 }] } },
+]
+
+[[stage.test]]
+name = "R16, R18: duplicates are left out of the times"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "2", "--interval", "600"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "pause", ms = 300 },
+  { do = "udp_replay", sock = "s", saved = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_replay", sock = "s", saved = "p2" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["sent=2 received=2 lost=0 duplicates=1 loss=0.0%"], stdout_between = [{ prefix = " max=", min = 0.0, max = 200.0 }] } },
+]
+
+[[stage.test]]
+name = "R18: no replies, no rtt line"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "1", "--timeout", "300"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["sent=1 received=0 lost=1 duplicates=0 loss=100.0%"], stdout_lacks = ["rtt"] } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R21: ping takes its settings from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ncount = 1\nsize = 20\ntimeout = 300\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--config", "c.toml"] },
+  { do = "udp_recv", sock = "s", save = "p", len = 20 },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["20 bytes from 127.0.0.1:{port}: seq=1 time=", "sent=1 received=1 lost=0 duplicates=0 loss=0.0%"] } },
+]
+
+[[stage.test]]
+name = "R21: UDPING_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ncount = 1\nsize = 20\ntimeout = 300\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping"], env = { UDPING_CONFIG = "c.toml" } },
+  { do = "udp_recv", sock = "s", save = "p", len = 20 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["seq=1 timeout"] } },
+]
+
+[[stage.test]]
+name = "R21: the environment beats the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ncount = 1\nsize = 20\ntimeout = 300\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--config", "c.toml"], env = { UDPING_SIZE = "30" } },
+  { do = "udp_recv", sock = "s", save = "p", len = 30 },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["30 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R21: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ncount = 1\nsize = 20\ntimeout = 300\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--config", "c.toml", "--size", "40"], env = { UDPING_SIZE = "30" } },
+  { do = "udp_recv", sock = "s", save = "p", len = 40 },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["40 bytes from 127.0.0.1:{port}: seq=1 time="] } },
+]
+
+[[stage.test]]
+name = "R21: count and interval come from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ncount = 2\ninterval = 100\ntimeout = 300\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--config", "c.toml"] },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["sent=2 received=0 lost=2 duplicates=0 loss=100.0%"] } },
+]
+
+[[stage.test]]
+name = "R21: ping reads UDPING_COUNT, UDPING_INTERVAL and UDPING_TIMEOUT"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}"], env = { UDPING_COUNT = "2", UDPING_INTERVAL = "100", UDPING_TIMEOUT = "300" } },
+  { do = "udp_recv", sock = "s", save = "p1" },
+  { do = "udp_recv", sock = "s", save = "p2" },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["sent=2 received=0 lost=2 duplicates=0 loss=100.0%"] } },
+]
+
+[[stage.test]]
+name = "R21: serve takes its settings from the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[server]\nport = {port}\ndrop_every = 2\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "1" },
+  { do = "udp_expect", sock = "c", data = "1" },
+  { do = "udp_send", sock = "c", data = "2" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R21: UDPING_DROP_EVERY beats the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[server]\nport = {port}\ndrop_every = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"], env = { UDPING_DROP_EVERY = "0" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "1" },
+  { do = "udp_expect", sock = "c", data = "1" },
+]
+
+[[stage.test]]
+name = "R21: an invalid environment value is a usage error"
+steps = [
+  { do = "run", args = ["ping"], env = { UDPING_PORT = "seven" }, check = { exit = 2, stderr_contains = ["seven"] } },
+]
+
+[[stage.test]]
+name = "R21: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ncolour = 1\n" },
+  { do = "run", args = ["ping", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R21: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[sevrer]\nport = 1\n" },
+  { do = "run", args = ["ping", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["sevrer"] } },
+]
+
+[[stage.test]]
+name = "R21: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ninterval = 5\n" },
+  { do = "run", args = ["ping", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["interval"] } },
+]
+
+[[stage.test]]
+name = "R21: a value of the wrong type is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ncount = \"many\"\n" },
+  { do = "run", args = ["ping", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["count"] } },
+]
+
+[[stage.test]]
+name = "R21: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["ping", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R22: Ctrl-C ends an endless ping with a summary"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "0", "--interval", "5000", "--timeout", "30000"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "udp_replay", sock = "s", saved = "p" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["sent=1 received=1 lost=0 duplicates=0 loss=0.0%", "rtt min="] } },
+]
+
+[[stage.test]]
+name = "R22: a pending probe counts as lost"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--interval", "5000", "--timeout", "30000"] },
+  { do = "udp_recv", sock = "s", save = "p" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["sent=1 received=0 lost=1 duplicates=0 loss=100.0%"] } },
+]
+
+[[stage.test]]
+name = "R12, R22: --count 0 keeps sending"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = ["ping", "--port", "{port}", "--count", "0", "--interval", "50", "--timeout", "10000"] },
+  { do = "udp_recv", sock = "s", save = "a" },
+  { do = "udp_recv", sock = "s", save = "b" },
+  { do = "udp_recv", sock = "s", save = "c" },
+  { do = "udp_recv", sock = "s", save = "d" },
+  { do = "udp_recv", sock = "s", save = "e" },
+  { do = "udp_recv", sock = "s", save = "f", at = [{ offset = 8, hex = "00 00 00 06" }] },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout_contains = ["ping statistics"] } },
+]
+
+[[stage.test]]
+name = "R22: Ctrl-C stops the server with status 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "x" },
+  { do = "udp_expect", sock = "c", data = "x" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R22: an idle server stops too"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "0"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "" } },
+]

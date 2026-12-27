@@ -1,0 +1,1270 @@
+name = "Ident server and client"
+
+[[stage]]
+id = "query"
+title = "Ask a question"
+
+[[stage.test]]
+name = "R29: --help lists the query command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["query"] } },
+]
+
+[[stage.test]]
+name = "R29: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["whose"] } },
+]
+
+[[stage.test]]
+name = "R27: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1, R4: the query is sent and the user ID printed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R1: ports are sent in the order given"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "23", "6193", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "23,6193\r\n" },
+  { do = "send", conn = "s", data = "23,6193:USERID:UNIX:anna\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "anna\n" } },
+]
+
+[[stage.test]]
+name = "R1: leading zeros are dropped"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "006193", "023", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R2: the client does not wait for the close"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R2: a reply sent in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:US" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", data = "ERID:UNIX:st" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", data = "johns\r" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", data = "\n" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R2: what follows the first line is ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\njunk\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R27: a port argument of 0 is a usage error"
+steps = [
+  { do = "run", args = ["query", "0", "23"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R27: a port argument over 65535 is a usage error"
+steps = [
+  { do = "run", args = ["query", "6193", "65536"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R27: one port argument is a usage error"
+steps = [
+  { do = "run", args = ["query", "6193"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "replies"
+title = "Read every reply"
+
+[[stage.test]]
+name = "R3: white space around the separators"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "  6193 ,\t23 : USERID\t:  UNIX :stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R3: a space after the last colon belongs to the user ID"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193, 23 : USERID : UNIX : stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = " stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R3: colons and spaces inside the user ID"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:OTHER:Ren: desk 2 \r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Ren: desk 2 \n" } },
+]
+
+[[stage.test]]
+name = "R2: a bare LF ends the line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R4: US-ASCII named in any case"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX,us-ascii:stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R4: control and high bytes become question marks"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", hex = "36 31 39 33 2c 32 33 3a 55 53 45 52 49 44 3a 55 4e 49 58 3a 61 1b 5b 32 4a ff 09 62 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a?[2J??b\n" } },
+]
+
+[[stage.test]]
+name = "R4: the operating system name is logged"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"], env = { RUST_LOG = "debug" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:OTHER:x y\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "x y\n", stderr_contains = ["OTHER"] } },
+]
+
+[[stage.test]]
+name = "R5: another charset is printed in hex"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"], env = { RUST_LOG = "debug" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX , UTF-8 :zoë\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "7a6fc3ab\n", stderr_contains = ["UTF-8"] } },
+]
+
+[[stage.test]]
+name = "R6: NO-USER"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:ERROR:NO-USER\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["NO-USER"] } },
+]
+
+[[stage.test]]
+name = "R6: HIDDEN-USER with white space"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193 , 23 : ERROR : HIDDEN-USER \r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["HIDDEN-USER"] } },
+]
+
+[[stage.test]]
+name = "R6: INVALID-PORT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:ERROR:INVALID-PORT\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["INVALID-PORT"] } },
+]
+
+[[stage.test]]
+name = "R6: UNKNOWN-ERROR"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:ERROR:UNKNOWN-ERROR\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["UNKNOWN-ERROR"] } },
+]
+
+[[stage.test]]
+name = "R6: a non-standard error code"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:ERROR:XBUSY\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["XBUSY"] } },
+]
+
+[[stage.test]]
+name = "R7: not a reply at all"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 400 Bad Request\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R7: an unknown reply type"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:MAYBE:UNIX:stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R7: an unknown error type without X"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:ERROR:OOPS\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R7: USERID without a user ID field"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R7: an empty user ID"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R7: an empty line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["malformed"] } },
+]
+
+[[stage.test]]
+name = "R8: a reply about other ports"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "23,6193:USERID:UNIX:stjohns\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["does not match"] } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Fail cleanly"
+
+[[stage.test]]
+name = "R9: nothing listening is reported with the address"
+steps = [
+  { do = "run", args = ["query", "6193", "23", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R10: closing without a reply"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["UNKNOWN-ERROR"] } },
+]
+
+[[stage.test]]
+name = "R10: closing in the middle of a reply"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stj" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["UNKNOWN-ERROR"] } },
+]
+
+[[stage.test]]
+name = "R11: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R11: the timeout covers the whole line, not each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = ",23:" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "USERID:UNIX:stjohns\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R12: a line of 1000 bytes is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\n" } },
+]
+
+[[stage.test]]
+name = "R12: a line of 1001 bytes is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R12: an endless line is refused at once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R27: a timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["query", "6193", "23", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R27: port 0 is a usage error for the client"
+steps = [
+  { do = "run", args = ["query", "6193", "23", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "parse"
+title = "Read queries, answer with errors"
+
+[[stage.test]]
+name = "R14: a valid query with no table is NO-USER"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R14: white space is accepted and not echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = " \t6193 ,\t 23  \r\n" },
+  { do = "expect", conn = "a", data = "6193,23:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a bare LF ends the query"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\n" },
+  { do = "expect", conn = "a", data = "6193,23:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R14: the highest ports are valid"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "65535,1\r\n" },
+  { do = "expect", conn = "a", data = "65535,1:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a query sent in pieces"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "61" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "93,2" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "3\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "6193,23:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a port of 0 is echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "0,23\r\n" },
+  { do = "expect", conn = "a", data = "0,23:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: ports above 65535 are echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "70000,65536\r\n" },
+  { do = "expect", conn = "a", data = "70000,65536:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: leading zeros are not echoed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "00023,0\r\n" },
+  { do = "expect", conn = "a", data = "23,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a negative port"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "-1,23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a plus sign"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "+1,23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a space inside a number"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "61 93,23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: six digits"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "006193,23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: no comma"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193 23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: three numbers"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1,2,3\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: text after the query"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23 x\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a missing number"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: letters"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "USER anna\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: an empty line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a CR inside the line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,\r23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R15: bytes that are not text"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "ff fe 00 2c 31 0d 0a" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a port already in use is reported"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "table"
+title = "Answer from the table"
+
+[[stage.test]]
+name = "R14: a user ID from the table"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R17: the port order matters"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "23,6193\r\n" },
+  { do = "expect", conn = "a", data = "23,6193:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R17: both ports must match"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,24:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a hidden user"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6195,23\r\n" },
+  { do = "expect", conn = "a", data = "6195,23:ERROR:HIDDEN-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R17: another remote address is NO-USER"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6200,25\r\n" },
+  { do = "expect", conn = "a", data = "6200,25:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R17: another local address is NO-USER"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6203,25\r\n" },
+  { do = "expect", conn = "a", data = "6203,25:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R17: matching addresses, os OTHER"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6202,25\r\n" },
+  { do = "expect", conn = "a", data = "6202,25:USERID:OTHER:Ren Ode, room 4: desk 2\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a charset follows the os"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6201,25\r\n" },
+  { do = "expect", conn = "a", data = "6201,25:USERID:UNIX,UTF-8:zoë\r\n" },
+]
+
+[[stage.test]]
+name = "R17: the first matching entry wins"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6204,25\r\n" },
+  { do = "expect", conn = "a", data = "6204,25:USERID:UNIX:second\r\n" },
+]
+
+[[stage.test]]
+name = "R19: --hide-errors hides NO-USER"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--hide-errors"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,24:ERROR:UNKNOWN-ERROR\r\n" },
+]
+
+[[stage.test]]
+name = "R19: --hide-errors hides HIDDEN-USER"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--hide-errors"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6195,23\r\n" },
+  { do = "expect", conn = "a", data = "6195,23:ERROR:UNKNOWN-ERROR\r\n" },
+]
+
+[[stage.test]]
+name = "R19: --hide-errors leaves INVALID-PORT"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--hide-errors"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "0,23\r\n" },
+  { do = "expect", conn = "a", data = "0,23:ERROR:INVALID-PORT\r\n" },
+]
+
+[[stage.test]]
+name = "R19: --hide-errors leaves a user ID"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--hide-errors=true"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R16: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"a\"\ncolour = 1\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R16: a missing user is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["user"] } },
+]
+
+[[stage.test]]
+name = "R16: a port of 0 is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 0\nclient_port = 2\nuser = \"a\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["server_port"] } },
+]
+
+[[stage.test]]
+name = "R16: an empty user is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["user"] } },
+]
+
+[[stage.test]]
+name = "R16: a line break in a user is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"a\\r\\nb\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["user"] } },
+]
+
+[[stage.test]]
+name = "R16: a 513-byte user is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["user"] } },
+]
+
+[[stage.test]]
+name = "R16: non-ASCII without a charset is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"zoë\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["charset"] } },
+]
+
+[[stage.test]]
+name = "R16: a colon in os is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"a\"\nos = \"A:B\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["os"] } },
+]
+
+[[stage.test]]
+name = "R16: a bad remote address is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[[connection]]\nserver_port = 1\nclient_port = 2\nuser = \"a\"\nremote = \"somewhere\"\n" },
+  { do = "run", args = ["serve", "--port", "0", "--table", "bad.toml"], check = { exit = 2, stderr_contains = ["remote"] } },
+]
+
+[[stage.test]]
+name = "R16: a missing table file is an error"
+steps = [
+  { do = "run", args = ["serve", "--port", "0", "--table", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "persistent"
+title = "Many queries, one connection"
+
+[[stage.test]]
+name = "R20: a second query on the same connection"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "send", conn = "a", data = "6195,23\r\n" },
+  { do = "expect", conn = "a", data = "6195,23:ERROR:HIDDEN-USER\r\n" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R20: several queries in one read"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n6195,23\r\n6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n6195,23:ERROR:HIDDEN-USER\r\n6193,24:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a line and a half, then the rest"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n61" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "95,23\r\n" },
+  { do = "expect", conn = "a", data = "6195,23:ERROR:HIDDEN-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R15: an invalid query does not end the connection"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "nonsense\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:INVALID-PORT\r\n" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R20: the server closes when the client does"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: an unfinished line gets no reply"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: a line of 1000 bytes is answered"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R21: a line of 1001 bytes is refused"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  6193,23\r\n" },
+  { do = "expect", conn = "a", data = "0,0:ERROR:UNKNOWN-ERROR\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: an endless line is refused and the server carries on"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "exchange", conn = "a", send = "1111111111", expect = "", repeat = 300 },
+  { do = "expect", conn = "a", data = "0,0:ERROR:UNKNOWN-ERROR\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "6193,23\r\n" },
+  { do = "expect", conn = "b", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Time limits and many clients"
+
+[[stage.test]]
+name = "R23: a silent client is closed"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: trickled bytes do not restart the timer"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "a", data = "1" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "a", data = "93,23\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a reply restarts the timer"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--idle-timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24: idle clients do not delay others"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "c0" },
+  { do = "connect", conn = "c1" },
+  { do = "connect", conn = "c2" },
+  { do = "connect", conn = "c3" },
+  { do = "connect", conn = "c4" },
+  { do = "connect", conn = "c5" },
+  { do = "connect", conn = "c6" },
+  { do = "connect", conn = "c7" },
+  { do = "send", conn = "c0", data = "61" },
+  { do = "connect", conn = "z" },
+  { do = "send", conn = "z", data = "6193,23\r\n" },
+  { do = "expect", conn = "z", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R25: at most --max-connections, and places are freed"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "6193,23\r\n" },
+  { do = "expect", conn = "b", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "6193,23\r\n" },
+  { do = "expect", conn = "d", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R26: a client that vanishes does not stop the server"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--table", "t.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n6193,23\r\n" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "6193,23\r\n" },
+  { do = "expect", conn = "b", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R27: an idle timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--port", "0", "--idle-timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R27: a limit of 0 connections is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--port", "0", "--max-connections", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R27: serve takes its settings from the file"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\ntable = \"t.toml\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R27: WHOSE_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\ntable = \"t.toml\"\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { WHOSE_CONFIG = "c.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R27: the environment beats the file"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\ntable = \"nope.toml\"\nhide_errors = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml"], env = { WHOSE_TABLE = "t.toml", WHOSE_HIDE_ERRORS = "false" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,24:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R27: hide_errors from the file"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\ntable = \"t.toml\"\nhide_errors = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,24:ERROR:UNKNOWN-ERROR\r\n" },
+]
+
+[[stage.test]]
+name = "R27: --hide-errors=false beats the file and environment"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\ntable = \"t.toml\"\nhide_errors = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml", "--hide-errors=false"], env = { WHOSE_HIDE_ERRORS = "true" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,24\r\n" },
+  { do = "expect", conn = "a", data = "6193,24:ERROR:NO-USER\r\n" },
+]
+
+[[stage.test]]
+name = "R27: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "t.toml", content = "[[connection]]\nserver_port = 6193\nclient_port = 23\nuser = \"stjohns\"\n\n[[connection]]\nserver_port = 6195\nclient_port = 23\nuser = \"mallory\"\nhidden = true\n\n[[connection]]\nserver_port = 6200\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"far\"\n\n[[connection]]\nserver_port = 6201\nclient_port = 25\nuser = \"zoë\"\ncharset = \"UTF-8\"\n\n[[connection]]\nserver_port = 6202\nclient_port = 25\nremote = \"127.0.0.1\"\nlocal = \"127.0.0.1\"\nuser = \"Ren Ode, room 4: desk 2\"\nos = \"OTHER\"\n\n[[connection]]\nserver_port = 6203\nclient_port = 25\nlocal = \"192.0.2.9\"\nuser = \"elsewhere\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nremote = \"192.0.2.7\"\nuser = \"first\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"second\"\n\n[[connection]]\nserver_port = 6204\nclient_port = 25\nuser = \"third\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--table", "t.toml", "--port", "{port}"], env = { WHOSE_TABLE = "nope.toml", WHOSE_PORT = "1" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "6193,23\r\n" },
+  { do = "expect", conn = "a", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+]
+
+[[stage.test]]
+name = "R27: serve reads WHOSE_PORT and WHOSE_IDLE_TIMEOUT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve"], env = { WHOSE_PORT = "{port}", WHOSE_IDLE_TIMEOUT = "1" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R27: query takes the port from [client]"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server]\nport = 1\n[client]\nport = {port}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R27: WHOSE_PORT overrides the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--config", "c.toml"], env = { WHOSE_PORT = "{port}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "6193,23\r\n" },
+  { do = "send", conn = "s", data = "6193,23:USERID:UNIX:stjohns\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "stjohns\n" } },
+]
+
+[[stage.test]]
+name = "R27: query takes the timeout from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ntimeout = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "6193", "23", "--port", "{port}", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R27: an invalid environment value is a usage error"
+steps = [
+  { do = "run", args = ["query", "6193", "23"], env = { WHOSE_PORT = "ident" }, check = { exit = 2, stderr_contains = ["ident"] } },
+]
+
+[[stage.test]]
+name = "R27: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ncolour = 1\n" },
+  { do = "run", args = ["query", "6193", "23", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R27: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[sevrer]\nport = 1\n" },
+  { do = "run", args = ["query", "6193", "23", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["sevrer"] } },
+]
+
+[[stage.test]]
+name = "R27: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[server]\nidle_timeout = 601\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["idle_timeout"] } },
+]
+
+[[stage.test]]
+name = "R27: a value of the wrong type is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ntimeout = \"soon\"\n" },
+  { do = "run", args = ["query", "6193", "23", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["timeout"] } },
+]
+
+[[stage.test]]
+name = "R27: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["query", "6193", "23", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R13, R28: Ctrl-C exits 0 with nothing on stdout"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1,1\r\n" },
+  { do = "expect", conn = "a", data = "1,1:ERROR:NO-USER\r\n" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "", stderr_contains = ["listening on 127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R28: an idle connection does not hold the server up"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "1,1\r\n" },
+  { do = "expect", conn = "a", data = "1,1:ERROR:NO-USER\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = {  } },
+]
+
+[[stage.test]]
+name = "R28: port 0 is accepted and an idle server stops"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "0"] },
+  { do = "pause", ms = 800 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_contains = ["listening on 127.0.0.1:"] } },
+]

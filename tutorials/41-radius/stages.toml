@@ -1,0 +1,857 @@
+name = "RADIUS server and test client"
+
+[[stage]]
+id = "cli"
+title = "Command line and configuration"
+
+[[stage.test]]
+name = "R1: --help lists the commands"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "serve", "auth" ] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "warden" ] } },
+]
+
+[[stage.test]]
+name = "R1: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--bogus" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a missing config file is reported by name"
+steps = [
+  { do = "run", args = [ "serve", "--config", "{dir}/no.toml" ], check = { exit = 1, stderr_contains = [ "no.toml" ] } },
+]
+
+[[stage.test]]
+name = "R2: an unknown key is an error"
+steps = [
+  { do = "write_file", path = "w.toml", content = "colour = \"red\"\n[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/w.toml" ], check = { exit = 1, stderr_contains = [ "colour" ] } },
+]
+
+[[stage.test]]
+name = "R2: an empty secret is an error"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/w.toml" ], check = { exit = 1, stderr_contains = [ "secret" ] } },
+]
+
+[[stage.test]]
+name = "R2: a server without clients is an error"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[user]]\nname = \"a\"\npassword = \"b\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/w.toml" ], check = { exit = 1, stderr_contains = [ "client" ] } },
+]
+
+[[stage.test]]
+name = "R2: a user listed twice is an error"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n[[user]]\nname = \"nemo\"\npassword = \"x\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/w.toml" ], check = { exit = 1, stderr_contains = [ "nemo" ] } },
+]
+
+[[stage.test]]
+name = "R3: the server says where it listens"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R3: a taken port is reported with the address"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "run", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port}" ] } },
+]
+
+[[stage]]
+id = "answer"
+title = "Read a request and answer it"
+
+[[stage.test]]
+name = "R6, R9: a wrong password gets a signed Access-Reject"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R9: the identifier and authenticator of this request are used"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 fd 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 37 07 c9 3c 55 36 a2 0a 84 6b ff 48 98 bf 53 49 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 fd 00 26 a6 66 fc 17 e7 a5 93 cf 0f f0 91 52 56 84 85 98 50 12 dd a7 3e 41 ee ea b9 3a 01 08 39 f5 1e 92 e3 1c" },
+]
+
+[[stage.test]]
+name = "R4: padding after Length is ignored"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R4: short, truncated, oversized and wrong-code packets are dropped"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 13 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_send", sock = "c", hex = "01 01 10 e2 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 db 33 02 ba 45 9a 6d 88 08 24 a3 b3 52 c3 14 07 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 fc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "04 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_send", sock = "c", hex = "02 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+]
+
+[[stage.test]]
+name = "R6: an attribute with a bad length drops the packet"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 17 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 01 78" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 18 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 19 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 09 61 62 63" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 15 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+]
+
+[[stage.test]]
+name = "R5: a source address that is not a client gets no answer"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"192.0.2.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+]
+
+[[stage]]
+id = "integrity"
+title = "Check the Message-Authenticator"
+
+[[stage.test]]
+name = "R7: a wrong, altered, repeated or short one drops the packet"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 63 bf 65 2b c8 2f 46 65 b1 84 60 46 c5 7a 9f 24 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6f" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 7b ca 7b 06 8f c1 7e 52 95 00 69 8e 30 44 92 e9 01 06 6e 65 6d 6f 02 12 cc 92 cb 8d 8b ce 8b ca 64 82 60 c4 b8 e9 b5 67 20 08 77 61 72 64 65 6e" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 58 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 fc 73 a6 f1 a5 18 0f 5d f1 13 1e 56 1b 54 05 13 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 45 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 11 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+]
+
+[[stage.test]]
+name = "R7: it may stand anywhere in the packet"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 50 12 33 d4 81 45 11 76 91 43 d2 62 52 2a 92 51 09 b6" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R8: a request without one is dropped by default"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 34 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+]
+
+[[stage.test]]
+name = "R8: a client may be allowed to leave it out"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\nrequire_message_authenticator = false\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 34 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R8: even then, not together with Proxy-State"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\nrequire_message_authenticator = false\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 38 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 21 04 70 31" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 02 00 4a 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 44 36 89 a6 a3 32 cb fd fc fa 54 67 1a 17 87 0b 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 21 04 70 31" },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 2a 4c 67 d6 97 71 ef 77 1f 70 4c 22 dc 18 03 94 6f 50 12 25 fa fa b9 5e fc 33 b0 f6 5b 75 eb 14 3d 7b 80 21 04 70 31" },
+]
+
+[[stage]]
+id = "pap"
+title = "Verify a PAP password"
+
+[[stage.test]]
+name = "R12: the right password is accepted"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 02 9b a6 61 21 7b c8 3e 5e f0 78 8b 72 e8 b5 fb 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+]
+
+[[stage.test]]
+name = "R12: a password longer than one block"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 66 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 68 76 53 44 42 5e 72 1b af 8a 79 ab 16 da 74 1e 01 06 6c 6f 6e 67 02 32 f7 ce 79 ab 07 8e 0a 72 62 27 74 41 20 60 ea ea 0d 92 31 7d 44 f0 d5 71 80 7d f1 41 52 cc 11 11 4b 0c 25 c2 28 58 7a 4a 00 ca 03 8a 71 d9 3f 3d 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+]
+
+[[stage.test]]
+name = "R12: a prefix and a longer password are wrong"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 6a 84 66 e5 ad e9 bf 67 9b a5 8c 8e 02 f3 45 91 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+  { do = "udp_send", sock = "c", hex = "01 02 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 e7 8b e0 aa 7b c3 1c 62 57 69 01 5f 93 59 86 c8 01 06 6e 65 6d 6f 02 12 db fc bf 33 6f 8a 03 9e 14 e3 6b ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 26 5c 89 00 74 e0 30 38 a5 79 eb 65 7d 90 26 75 98 50 12 5a 4f 69 b6 84 16 0a 7e da c3 a2 f0 a3 fe 24 b9" },
+]
+
+[[stage.test]]
+name = "R12: a User-Password that is not whole blocks is rejected"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 45 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 0b 96 da 65 d6 ad b8 60 70 e9 eb 92 09 14 7b ac 01 06 6e 65 6d 6f 02 11 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R14: an unknown user is rejected the same way"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 48 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 de c1 ed 4f a3 da 8b 20 84 9a ff a1 18 9c 16 92 01 08 6e 6f 62 6f 64 79 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R11: no User-Name, or two"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 40 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 c3 39 4a 5b 38 ed a0 6e fd c4 b7 9c e7 db 64 74 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+  { do = "udp_send", sock = "c", hex = "01 02 00 4c 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 19 84 ed 34 39 45 41 f9 ef e1 0c fb 3f b3 5d 7b 01 06 6e 65 6d 6f 01 06 6e 65 6d 6f 02 12 db fc bf 33 6f 8a 03 9e 14 e3 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 26 5c 89 00 74 e0 30 38 a5 79 eb 65 7d 90 26 75 98 50 12 5a 4f 69 b6 84 16 0a 7e da c3 a2 f0 a3 fe 24 b9" },
+]
+
+[[stage.test]]
+name = "R11: no password, or neither NAS attribute"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 34 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 5c 05 c1 db 63 8c 32 ea 5a 30 02 e5 11 bf 6b 44 01 06 6e 65 6d 6f 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+  { do = "udp_send", sock = "c", hex = "01 02 00 3e 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 d6 73 2c 67 89 ff b1 8c a3 27 08 29 b7 f7 fc 25 01 06 6e 65 6d 6f 02 12 db fc bf 33 6f 8a 03 9e 14 e3 5a ba b9 c9 a5 b6" },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 26 5c 89 00 74 e0 30 38 a5 79 eb 65 7d 90 26 75 98 50 12 5a 4f 69 b6 84 16 0a 7e da c3 a2 f0 a3 fe 24 b9" },
+]
+
+[[stage.test]]
+name = "R11: NAS-IP-Address serves as well, and unknown attributes are ignored"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 48 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 bf 8d 48 54 8a 6f 11 95 ae 50 81 cd 6f df c3 e4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 04 06 c0 a8 01 10 c8 04 3f 3f" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+]
+
+[[stage]]
+id = "attributes"
+title = "Send reply attributes"
+
+[[stage.test]]
+name = "R15: the user's attributes, in order"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"flopsy\"\npassword = \"arctangent\"\nservice_type = 2\nframed_ip = \"10.0.0.7\"\nreply_message = \"Welcome, flopsy\"\nsession_timeout = 3600\n\n[[user.vendor]]\nid = 32473\ntype = 1\nvalue = \"netadmin\"\n\n[[user.vendor]]\nid = 32473\ntype = 2\nvalue = \"floor-3\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 48 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 82 79 5f 91 8a 72 2f 3b 01 e7 e2 ff 98 2d ec 09 01 08 66 6c 6f 70 73 79 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 68 11 44 52 55 0f 3c fc 21 c6 e5 20 10 f6 33 ca 87 50 12 5e 22 85 31 fc 5a 03 13 29 da 54 c0 0f d3 5c 33 06 06 00 00 00 02 08 06 0a 00 00 07 12 11 57 65 6c 63 6f 6d 65 2c 20 66 6c 6f 70 73 79 1b 06 00 00 0e 10 1a 10 00 00 7e d9 01 0a 6e 65 74 61 64 6d 69 6e 1a 0f 00 00 7e d9 02 09 66 6c 6f 6f 72 2d 33" },
+]
+
+[[stage.test]]
+name = "R10: Proxy-State comes back unchanged, in order, at the end"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"flopsy\"\npassword = \"arctangent\"\nservice_type = 2\nframed_ip = \"10.0.0.7\"\nreply_message = \"Welcome, flopsy\"\nsession_timeout = 3600\n\n[[user.vendor]]\nid = 32473\ntype = 1\nvalue = \"netadmin\"\n\n[[user.vendor]]\nid = 32473\ntype = 2\nvalue = \"floor-3\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 90 a4 54 48 0c 29 04 b3 b6 da 4e 81 24 e5 45 9d 01 08 66 6c 6f 70 73 79 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 21 0b 70 72 6f 78 79 2d 6f 6e 65 21 06 00 01 02 ff" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 79 d1 d5 7f 1b 26 c1 c2 fd 19 30 32 8a ff 60 10 3a 50 12 3b 3b ce d3 69 c9 91 0b ae f2 fa 35 79 94 e0 24 06 06 00 00 00 02 08 06 0a 00 00 07 12 11 57 65 6c 63 6f 6d 65 2c 20 66 6c 6f 70 73 79 1b 06 00 00 0e 10 1a 10 00 00 7e d9 01 0a 6e 65 74 61 64 6d 69 6e 1a 0f 00 00 7e d9 02 09 66 6c 6f 6f 72 2d 33 21 0b 70 72 6f 78 79 2d 6f 6e 65 21 06 00 01 02 ff" },
+]
+
+[[stage.test]]
+name = "R10, R15: a reject carries Proxy-State and no user attributes"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"flopsy\"\npassword = \"arctangent\"\nservice_type = 2\nframed_ip = \"10.0.0.7\"\nreply_message = \"Welcome, flopsy\"\nsession_timeout = 3600\n\n[[user.vendor]]\nid = 32473\ntype = 1\nvalue = \"netadmin\"\n\n[[user.vendor]]\nid = 32473\ntype = 2\nvalue = \"floor-3\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4b 25 bc 1e e4 59 2c b8 47 0c d6 85 23 fa b5 6b 01 08 66 6c 6f 70 73 79 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 21 0b 70 72 6f 78 79 2d 6f 6e 65 21 06 00 01 02 ff" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 37 78 0d ea f1 aa f6 2c 61 ac 2a 86 31 c4 09 e3 17 50 12 bb d0 e1 b3 5a 57 ce 34 13 29 b5 93 08 cf 47 9f 21 0b 70 72 6f 78 79 2d 6f 6e 65 21 06 00 01 02 ff" },
+]
+
+[[stage.test]]
+name = "R10: a reply that would pass 4096 bytes is not sent"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"flopsy\"\npassword = \"arctangent\"\nservice_type = 2\nframed_ip = \"10.0.0.7\"\nreply_message = \"Welcome, flopsy\"\nsession_timeout = 3600\n\n[[user.vendor]]\nid = 32473\ntype = 1\nvalue = \"netadmin\"\n\n[[user.vendor]]\nid = 32473\ntype = 2\nvalue = \"floor-3\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 0f f9 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b1 2d 1d a8 e9 d2 ee 1f 42 70 7d e1 36 dd c8 83 01 08 66 6c 6f 70 73 79 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 c0 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+]
+
+[[stage]]
+id = "chap"
+title = "Verify a CHAP response"
+
+[[stage.test]]
+name = "R13: the challenge is the Request Authenticator"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 80 4d 16 e2 bf 57 7e 93 97 b3 97 2c 7d 19 bd 58 01 06 6e 65 6d 6f 03 13 05 90 a9 e9 d1 a7 82 9b 60 34 19 cb 7d cd 4c 0f 31 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+]
+
+[[stage.test]]
+name = "R13: or the CHAP-Challenge attribute when there is one"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 5e 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 56 1f 3e 0b e9 38 23 0d 40 41 f4 3f 83 69 c3 d7 01 06 6e 65 6d 6f 03 13 05 0b 72 70 0e 30 0d 7d b3 d9 55 d2 02 da ca 1c 3f 20 08 77 61 72 64 65 6e 3c 17 61 20 63 68 61 6c 6c 65 6e 67 65 20 6f 66 20 32 31 20 62 79 74" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+]
+
+[[stage.test]]
+name = "R13: a wrong response is rejected"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 cb dc 54 5b ce 94 b6 28 cb be 43 1a c3 b5 f2 b4 01 06 6e 65 6d 6f 03 13 05 57 11 06 0b cf 79 d0 ae 18 fc ce 89 52 6a 7b 0d 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R13: a CHAP-Password of the wrong size is rejected"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 ed f4 da 0d 09 5d 47 89 4d 33 31 fd 65 93 5f 20 01 06 6e 65 6d 6f 03 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R11: PAP and CHAP together are rejected"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 c4 64 3f 71 6f 78 fd 90 c8 95 38 30 02 9f 20 33 01 06 6e 65 6d 6f 03 13 05 90 a9 e9 d1 a7 82 9b 60 34 19 cb 7d cd 4c 0f 31 20 08 77 61 72 64 65 6e 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage]]
+id = "request"
+title = "Build an Access-Request"
+
+[[stage.test]]
+name = "R19: a PAP request, byte for byte"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+]
+
+[[stage.test]]
+name = "R19: --nas-id and a long password"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "a passphrase that is longer than one block", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--nas-id", "edge-1" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 102, at = [ { offset = 0, hex = "01 07 00 66 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 0d 0e 99 24 dc 2f ef 50 d1 ac 04 38 6d 97 bd 67 01 06 6e 65 6d 6f 02 32 f7 ce 79 ab 07 8e 0a 72 62 27 74 41 20 60 ea ea 0d 92 31 7d 44 f0 d5 71 80 7d f1 41 52 cc 11 11 4b 0c 25 c2 28 58 7a 4a 00 ca 03 8a 71 d9 3f 3d 20 08 65 64 67 65 2d 31" } ] },
+]
+
+[[stage.test]]
+name = "R19: --method chap uses the identifier and authenticator"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--method", "chap" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 71, at = [ { offset = 0, hex = "01 07 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 1a 64 67 43 e6 1e 7e 93 e5 ab 71 08 31 65 2b 41 01 06 6e 65 6d 6f 03 13 07 3f 01 70 ae 59 f5 61 d1 de 37 c0 76 bd a6 ec bd 20 08 77 61 72 64 65 6e" } ] },
+]
+
+[[stage.test]]
+name = "R20: without --authenticator each run picks a new one"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "a", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent" ] },
+  { do = "udp_recv", sock = "s", save = "a", len = 70 },
+  { do = "spawn", id = "b", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent" ] },
+  { do = "udp_recv", sock = "s", save = "b", len = 70, differs = { saved = "a", offset = 4, len = 16 }, same_sender = false },
+]
+
+[[stage.test]]
+name = "R2, R19: the secret and password can come from the environment"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ], env = { WARDEN_SECRET = "testing123", WARDEN_PASSWORD = "arctangent" } },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+]
+
+[[stage.test]]
+name = "R19: the password can be read from standard input"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ], stdin = "arctangent\n" },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+]
+
+[[stage.test]]
+name = "R1: a bad authenticator or a password over 128 bytes is a usage error"
+steps = [
+  { do = "run", args = [ "auth", "nemo", "--secret", "x", "--password", "y", "--authenticator", "abc" ], check = { exit = 2 } },
+  { do = "run", args = [ "auth", "nemo", "--secret", "x", "--password", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "replies"
+title = "Check and print the reply"
+
+[[stage.test]]
+name = "R21, R22: an accept is printed, exit 0"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "02 07 00 59 bb a6 0c 77 be 27 7b 94 4d 02 43 32 71 d1 80 cb 50 12 9e c6 bb 02 f3 e4 85 6b 0a ff 65 7b 9e 4e 49 ff 06 06 00 00 00 02 08 06 0a 00 00 07 12 09 57 65 6c 63 6f 6d 65 1b 06 00 00 0e 10 1a 10 00 00 7e d9 01 0a 6e 65 74 61 64 6d 69 6e 19 04 01 02 21 04 61 62" },
+  { do = "wait", id = "cli", check = { stdout = "Access-Accept\nService-Type: 2\nFramed-IP-Address: 10.0.0.7\nReply-Message: Welcome\nSession-Timeout: 3600\nVendor-Specific: 32473/1 netadmin\nAttribute-25: 0x0102\nProxy-State: 0x6162\n" } },
+]
+
+[[stage.test]]
+name = "R22: a reject exits 3"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "03 07 00 26 65 76 87 5d 3c c6 25 58 1c 8d ea a0 5e 81 ef 29 50 12 25 53 82 d4 1c 92 98 9a f8 87 4f 15 c2 e7 2d 50" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "Access-Reject\n" } },
+]
+
+[[stage.test]]
+name = "R21: replies that do not verify are ignored"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--timeout-ms", "3000", "--retries", "0" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "03 08 00 26 6f ac d2 e5 60 9b 86 43 e2 b0 ed c9 5f bd 11 a8 50 12 62 13 78 33 d8 9b c1 0c a7 74 76 20 04 ae 63 c2" },
+  { do = "udp_send", sock = "s", hex = "03 07 00 26 bb ae 52 ef 06 d2 7a 48 93 2c 06 3a 51 75 e8 44 50 12 c2 29 2e 1a 5d 87 0b e5 f1 48 5a 67 6c 82 be 5c" },
+  { do = "udp_send", sock = "s", hex = "03 07 00 26 92 52 d4 b1 12 fb a2 b4 77 53 d4 f9 fc 87 ec 24 50 12 28 b0 d4 37 23 47 09 41 e1 90 b9 11 18 70 34 09" },
+  { do = "udp_send", sock = "s", hex = "03 07 00 14 b8 99 13 a0 84 2d 73 83 c6 7c 94 e5 78 8f 08 08" },
+  { do = "udp_send", sock = "s", hex = "03 07 00 26 b8 ae 87 df 35 b2 56 63 76 69 1c 2a a2 0b c4 c6 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "s", hex = "01 07 00 26 db 11 42 11 e9 83 1e b4 0e 3e 43 66 75 10 d1 94 50 12 1d 81 9e fe e1 32 86 c5 b0 49 19 d1 d3 53 8e d0" },
+  { do = "udp_send", sock = "s", hex = "02 07 00 26 f2 7b ca 37 af 82 db 2c d5 5c 37 0f ff a6 53 db 50 12 84 fd 9b f6 87 f8 ea 1d" },
+  { do = "udp_send", sock = "s", hex = "02 07 00 26 f2 7b ca 37 af 82 db 2c d5 5c 37 0f ff a6 53 db 50 12 84 fd 9b f6 87 f8 ea 1d a3 a3 02 0a 4f e5 5b 04" },
+  { do = "wait", id = "cli", check = { stdout = "Access-Accept\n" } },
+]
+
+[[stage.test]]
+name = "R22: control characters from the server never reach the terminal"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "02 07 00 2f 0b b5 e5 f9 d4 7d a3 b5 c4 ed 80 d7 dc d5 e7 ae 50 12 b0 54 36 b9 02 b3 cb f8 36 2e a8 d3 9b 81 d9 72 12 09 61 1b 5b 32 4a 62 0a" },
+  { do = "wait", id = "cli", check = { stdout = "Access-Accept\nReply-Message: a?[2Jb?\n" } },
+]
+
+[[stage]]
+id = "retransmit"
+title = "Retransmit when nothing comes back"
+
+[[stage.test]]
+name = "R23: the same bytes from the same port, then give up"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--timeout-ms", "200", "--retries", "2" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_recv", sock = "s", save = "b", len = 70, same = { saved = "r", offset = 0, len = 70 }, same_sender = true },
+  { do = "udp_recv", sock = "s", save = "c", len = 70, same = { saved = "r", offset = 0, len = 70 }, same_sender = true },
+  { do = "udp_expect_silence", sock = "s", ms = 1200 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = [ "no reply" ] } },
+]
+
+[[stage.test]]
+name = "R23: a late reply to a retransmission is accepted"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--timeout-ms", "200", "--retries", "2" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_recv", sock = "s", save = "b", len = 70, same = { saved = "r", offset = 0, len = 70 }, same_sender = true },
+  { do = "udp_send", sock = "s", hex = "02 07 00 26 f2 7b ca 37 af 82 db 2c d5 5c 37 0f ff a6 53 db 50 12 84 fd 9b f6 87 f8 ea 1d a3 a3 02 0a 4f e5 5b 04" },
+  { do = "wait", id = "cli", check = { stdout = "Access-Accept\n" } },
+]
+
+[[stage]]
+id = "challenge"
+title = "Challenge and response"
+
+[[stage.test]]
+name = "R16: a user with a code is challenged, then accepted"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 59 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 88 ba ea 7f 3f d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "02 02 00 36 85 f9 12 bc 65 56 ff 83 76 11 03 d4 00 5b f2 9e 50 12 04 8c b8 cb 03 a3 7c 2d 0d 6c 53 29 b9 af 5e 59 12 10 57 65 6c 63 6f 6d 65 2c 20 61 6c 69 63 65" },
+]
+
+[[stage.test]]
+name = "R16: a wrong password is rejected without a challenge"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 c0 2b de 78 2b 6f 80 2f b3 4f 74 a2 aa ed ca 5d 01 07 61 6c 69 63 65 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R17: a wrong code is rejected, and the State is used up"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 59 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 8a be ec 77 3e d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 26 5c 89 00 74 e0 30 38 a5 79 eb 65 7d 90 26 75 98 50 12 5a 4f 69 b6 84 16 0a 7e da c3 a2 f0 a3 fe 24 b9" },
+  { do = "udp_send", sock = "c", hex = "01 03 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 a4 da 3f f2 45 cd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "03 03 00 26 1d 59 76 0d c1 60 35 87 f4 62 9b c6 d7 9e b8 d1 50 12 30 44 56 0e 2c 36 b8 f3 6e ec af df 5e 2a 8b 04" },
+]
+
+[[stage.test]]
+name = "R17: a State works once"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 59 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 88 ba ea 7f 3f d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "02 02 00 36 85 f9 12 bc 65 56 ff 83 76 11 03 d4 00 5b f2 9e 50 12 04 8c b8 cb 03 a3 7c 2d 0d 6c 53 29 b9 af 5e 59 12 10 57 65 6c 63 6f 6d 65 2c 20 61 6c 69 63 65" },
+  { do = "udp_send", sock = "c", hex = "01 03 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 a4 da 3f f2 45 cd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "03 03 00 26 1d 59 76 0d c1 60 35 87 f4 62 9b c6 d7 9e b8 d1 50 12 30 44 56 0e 2c 36 b8 f3 6e ec af df 5e 2a 8b 04" },
+]
+
+[[stage.test]]
+name = "R17: a State belongs to one user"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 57 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 05 62 6f 62 02 12 8b bd e9 70 37 d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 71 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "03 02 00 26 5c 89 00 74 e0 30 38 a5 79 eb 65 7d 90 26 75 98 50 12 5a 4f 69 b6 84 16 0a 7e da c3 a2 f0 a3 fe 24 b9" },
+]
+
+[[stage.test]]
+name = "R17: a State the server never issued is rejected"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 59 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 97 61 e2 ca 24 ae f4 c6 ac b1 9e 6a 4a 23 30 71 01 07 61 6c 69 63 65 02 12 a4 da 3f f2 45 cd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "03 01 00 26 13 b1 2f f0 26 26 4e 4a 8d 19 5e f2 9d 64 4b b2 50 12 98 fe e0 cf ac 22 da cc 1f 5d 5f 86 46 46 70 0a" },
+]
+
+[[stage.test]]
+name = "R16: each challenge has its own State"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "x", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 47 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 32 5f bb 95 84 77 69 e5 40 c9 07 68 c3 28 81 1a 01 07 61 6c 69 63 65 02 12 cd e1 b2 23 6b 96 08 9a 14 f3 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "y", differs = { saved = "x", offset = 57, len = 16 } },
+]
+
+[[stage.test]]
+name = "R16: a challenge returns Proxy-State"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 4b 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 51 e7 90 38 d1 ef 26 6a 49 4d a4 1d 3b f9 b2 51 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e 21 04 70 31" },
+  { do = "udp_recv", sock = "c", save = "x", len = 77, at = [ { offset = 73, hex = "21 04 70 31" } ] },
+]
+
+[[stage.test]]
+name = "R24: --answer sends a new request holding the State"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--answer", "246810", "--timeout-ms", "200", "--retries", "0" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "0b 07 00 49 5b 6c 17 ae 36 fd 1a 10 cd a6 81 51 e3 af 19 8f 50 12 cc 04 be 0a 9b 93 d3 ca ef 8c 37 af 92 99 03 a5 12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12 73 74 61 74 65 2d 31 32 33 34 35 36 37 38 39 30" },
+  { do = "udp_recv", sock = "s", save = "two", len = 88, at = [ { offset = 0, hex = "01 08 00 58" }, { offset = 38, hex = "01 06 6e 65 6d 6f 02 12" }, { offset = 62, hex = "20 08 77 61 72 64 65 6e 18 12 73 74 61 74 65 2d 31 32 33 34 35 36 37 38 39 30" } ], differs = { saved = "r", offset = 4, len = 16 } },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "Access-Challenge\nReply-Message: Enter your code\nState: 0x73746174652d31323334353637383930\n" } },
+]
+
+[[stage.test]]
+name = "R24: without --answer the code is read from standard input"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f", "--timeout-ms", "200", "--retries", "0" ], stdin = "246810\n" },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "0b 07 00 49 5b 6c 17 ae 36 fd 1a 10 cd a6 81 51 e3 af 19 8f 50 12 cc 04 be 0a 9b 93 d3 ca ef 8c 37 af 92 99 03 a5 12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12 73 74 61 74 65 2d 31 32 33 34 35 36 37 38 39 30" },
+  { do = "udp_recv", sock = "s", save = "two", len = 88, at = [ { offset = 0, hex = "01 08 00 58" }, { offset = 38, hex = "01 06 6e 65 6d 6f 02 12" }, { offset = 62, hex = "20 08 77 61 72 64 65 6e 18 12 73 74 61 74 65 2d 31 32 33 34 35 36 37 38 39 30" } ], differs = { saved = "r", offset = 4, len = 16 } },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R22, R24: no code to give ends with exit 3"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--port", "{port}", "--secret", "testing123", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "udp_send", sock = "s", hex = "0b 07 00 49 5b 6c 17 ae 36 fd 1a 10 cd a6 81 51 e3 af 19 8f 50 12 cc 04 be 0a 9b 93 d3 ca ef 8c 37 af 92 99 03 a5 12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12 73 74 61 74 65 2d 31 32 33 34 35 36 37 38 39 30" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "Access-Challenge\nReply-Message: Enter your code\nState: 0x73746174652d31323334353637383930\n" } },
+]
+
+[[stage.test]]
+name = "R16, R24: your client and server, end to end"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "run", args = [ "auth", "alice", "--port", "{port}", "--secret", "testing123", "--password", "wonderland", "--answer", "246810" ], check = { stdout_ordered = [ "Access-Challenge\n", "Access-Accept\n", "Reply-Message: Welcome, alice\n" ] } },
+  { do = "run", args = [ "auth", "alice", "--port", "{port}", "--secret", "testing123", "--password", "wonderland", "--method", "chap", "--answer", "246810" ], check = { stdout_contains = [ "Access-Accept\n" ] } },
+  { do = "run", args = [ "auth", "alice", "--port", "{port}", "--secret", "testing123", "--password", "wonderland", "--answer", "1" ], check = { exit = 3, stdout_ordered = [ "Access-Challenge\n", "Access-Reject\n" ] } },
+]
+
+[[stage]]
+id = "duplicates"
+title = "Answer a retransmission once"
+
+[[stage.test]]
+name = "R18: a retransmitted request gets the very same reply"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "d", len = 73, same = { saved = "ch", offset = 0, len = 73 } },
+]
+
+[[stage.test]]
+name = "R18: a new authenticator under the same identifier is a new request"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 7c 33 35 34 e9 49 1c f4 e3 6e 97 12 dc 96 46 1e 01 07 61 6c 69 63 65 02 12 cd e1 b2 23 6b 96 08 9a 14 f3 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "d", differs = { saved = "ch", offset = 57, len = 16 } },
+]
+
+[[stage.test]]
+name = "R18: another source port is another client"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_open", sock = "c2" },
+  { do = "udp_send", sock = "c2", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c2", save = "d", differs = { saved = "ch", offset = 57, len = 16 } },
+]
+
+[[stage.test]]
+name = "R18: the answer to a challenge is not processed twice"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 02 00 59 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 88 ba ea 7f 3f d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "02 02 00 36 85 f9 12 bc 65 56 ff 83 76 11 03 d4 00 5b f2 9e 50 12 04 8c b8 cb 03 a3 7c 2d 0d 6c 53 29 b9 af 5e 59 12 10 57 65 6c 63 6f 6d 65 2c 20 61 6c 69 63 65" },
+  { do = "udp_send", sock = "c", hex = "01 02 00 59 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 07 61 6c 69 63 65 02 12 88 ba ea 7f 3f d4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e 18 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [ { saved = "ch", from = 57, len = 16, to = 73 } ], hmac_md5 = { offset = 22, key = "testing123" } },
+  { do = "udp_expect", sock = "c", hex = "02 02 00 36 85 f9 12 bc 65 56 ff 83 76 11 03 d4 00 5b f2 9e 50 12 04 8c b8 cb 03 a3 7c 2d 0d 6c 53 29 b9 af 5e 59 12 10 57 65 6c 63 6f 6d 65 2c 20 61 6c 69 63 65" },
+]
+
+[[stage.test]]
+name = "R7, R18: a forged packet does not disturb the cache"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n\n[[user]]\nname = \"alice\"\npassword = \"wonderland\"\ncode = \"246810\"\nreply_message = \"Welcome, alice\"\n\n[[user]]\nname = \"bob\"\npassword = \"builder\"\ncode = \"135790\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "ch", len = 73, at = [ { offset = 0, hex = "0b 01 00 49" }, { offset = 20, hex = "50 12" }, { offset = 38, hex = "12 11 45 6e 74 65 72 20 79 6f 75 72 20 63 6f 64 65 18 12" } ] },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "01 01 00 47 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 b6 d8 1a fa e2 d3 6a 97 eb b3 98 2e fd 3a ad d9 01 07 61 6c 69 63 65 02 12 e1 81 67 ae 11 8f 16 7b 7e 22 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_recv", sock = "c", save = "d", same = { saved = "ch", offset = 0, len = 73 } },
+]
+
+[[stage]]
+id = "finish"
+title = "Settings, shutdown and logs"
+
+[[stage.test]]
+name = "R25: Ctrl-C stops the server with exit 0"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 c8 00 46 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 50 12 54 73 47 68 55 5f 98 0b e8 ee ed 0e 29 28 97 68 01 06 6e 65 6d 6f 02 12 d4 e1 ac 22 0e e4 64 fb 7a 97 5a ba b9 c9 a5 b6 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "03 c8 00 26 c6 4b 60 f3 23 bb d7 d6 ff 90 f3 00 0b 37 a2 59 50 12 fd eb 5b c5 97 54 f6 31 45 3c a8 75 4d d5 ff 8d" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R26: passwords and secrets are never logged"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ], env = { RUST_LOG = "trace" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 02 9b a6 61 21 7b c8 3e 5e f0 78 8b 72 e8 b5 fb 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect", sock = "c", hex = "02 01 00 26 6a 7e ec e8 05 65 be 9d 0b 2d 62 63 a7 cc be 9c 50 12 9a 39 9f 23 38 8d d3 5f f4 18 b6 7c 60 42 8f 8f" },
+  { do = "udp_send", sock = "c", hex = "01 01 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 06 6e 65 6d 6f 02 12 f8 81 79 af 74 fd 7a 1a 10 46 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_lacks = [ "arctangent", "testing123" ] } },
+]
+
+[[stage.test]]
+name = "R2: the port comes from a flag, the environment, then the file"
+steps = [
+  { do = "write_file", path = "w.toml", content = "port = 1\n[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve" ], env = { WARDEN_CONFIG = "{dir}/w.toml", WARDEN_PORT = "{port}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "w.toml", content = "[[client]]\naddress = \"127.0.0.1\"\nsecret = \"testing123\"\n\n[[user]]\nname = \"nemo\"\npassword = \"arctangent\"\n\n[[user]]\nname = \"long\"\npassword = \"a passphrase that is longer than one block\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/w.toml", "--port", "{port}" ], env = { WARDEN_PORT = "{port2}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: the client reads secret, port and timers from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "port = {port}\nsecret = \"testing123\"\ntimeout_ms = 200\nretries = 0\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "auth", "nemo", "--config", "{dir}/c.toml", "--password", "arctangent", "--id", "7", "--authenticator", "000102030405060708090a0b0c0d0e0f" ] },
+  { do = "udp_recv", sock = "s", save = "r", len = 70, at = [ { offset = 0, hex = "01 07 00 46 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 50 12 4c bc f9 5f 08 c1 5b b6 e7 7d fc c8 14 df 9a f4 01 06 6e 65 6d 6f 02 12 f7 9c 6a be 15 93 1d 7f 7e 32 07 24 00 14 82 8b 20 08 77 61 72 64 65 6e" } ] },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]

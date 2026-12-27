@@ -1,0 +1,2292 @@
+name = "Gopher server and client"
+
+[[stage]]
+id = "fetch"
+title = "Ask for an item, keep what comes back"
+
+[[stage.test]]
+name = "R30: --help lists the get command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["get"] } },
+]
+
+[[stage.test]]
+name = "R30: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["gophr"] } },
+]
+
+[[stage.test]]
+name = "Errors and exit codes: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a bare host and port asks for the top menu with an empty selector"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "127.0.0.1:{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "1docs\t/docs\texample.org\t70\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "1docs\t/docs\texample.org\t70\r\n.\r\n" } },
+]
+
+[[stage.test]]
+name = "R1: the selector is what follows the type"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/docs/a.txt"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/docs/a.txt\r\n" },
+  { do = "send", conn = "s", data = "hello\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hello\r\n.\r\n" } },
+]
+
+[[stage.test]]
+name = "R1: a selector need not start with a slash"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0Stuff:About"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "Stuff:About\r\n" },
+  { do = "send", conn = "s", data = "x\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "x\r\n.\r\n" } },
+]
+
+[[stage.test]]
+name = "R6: a binary item is written unchanged"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/tool.bin"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/tool.bin\r\n" },
+  { do = "send", conn = "s", hex = "00 2e 0d 0a 2e 0d 0a ff" },
+  { do = "close", conn = "s" },
+  { do = "expect_stdout", id = "cli", hex = "00 2e 0d 0a 2e 0d 0a ff" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R1: a reply that arrives in pieces is kept whole"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "one\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\ntwo\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = ".\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "one\r\ntwo\r\n.\r\n" } },
+]
+
+[[stage]]
+id = "url"
+title = "Read a Gopher URL, and refuse a bad one"
+
+[[stage.test]]
+name = "R1: percent escapes are decoded before sending"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/read%20me%2e%74XT"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/read me.tXT\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\r\n" } },
+]
+
+[[stage.test]]
+name = "R1: the scheme may be left out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "127.0.0.1:{port}/1/docs"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/docs\r\n" },
+  { do = "send", conn = "s", data = ".\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = ".\r\n" } },
+]
+
+[[stage.test]]
+name = "R1: a slash with nothing after it is the top menu"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = ".\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = ".\r\n" } },
+]
+
+[[stage.test]]
+name = "R2: another scheme is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "http://127.0.0.1:{port}/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an encoded TAB is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%09b"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an encoded CR is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%0D"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an encoded LF is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%0ab"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an encoded NUL is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%00"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a cut-off escape is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%2"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an escape that is not hex is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a%zz"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: port 0 is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:0/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a port above 65535 is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:65536/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a port that is not a number is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher://127.0.0.1:gopher/"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: no host is a usage error"
+steps = [
+  { do = "run", args = ["get", "--raw", "gopher:///0/a"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type 7 cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/7/x"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type 2 cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/2/x"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type 8 cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/8/x"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type i cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/i/x"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type 3 cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/3/x"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: type h cannot be fetched"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/h/x"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "text"
+title = "Unframe a text document and make it safe"
+
+[[stage.test]]
+name = "R3: CRLF becomes a newline and the terminator is removed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "Hello\r\nworld\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "Hello\nworld\n" } },
+]
+
+[[stage.test]]
+name = "R3: the added dot is removed from lines that start with one"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "..hidden\r\n..\r\n...\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = ".hidden\n.\n..\n" } },
+]
+
+[[stage.test]]
+name = "R3: a line with a single dot ends the document"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\r\n.\r\nb\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\n" } },
+]
+
+[[stage.test]]
+name = "R3: a server that closes without the terminator is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\r\nb\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\nb\n" } },
+]
+
+[[stage.test]]
+name = "R3: a last line with no line ending is kept"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\r\nb" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\nb\n" } },
+]
+
+[[stage.test]]
+name = "R3: a bare LF also ends a line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\n.\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\n" } },
+]
+
+[[stage.test]]
+name = "R3: empty lines are kept"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\r\n\r\nb\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\n\nb\n" } },
+]
+
+[[stage.test]]
+name = "R3: an empty document prints nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = ".\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R3: the terminator split across reads still ends the document"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "a\r\n." },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = ".b\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\n." },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a\n.b\n" } },
+]
+
+[[stage.test]]
+name = "R5: control characters become question marks, TAB stays"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", hex = "1b 5b 32 4a 09 41 00 7f 7e 0d 0a 2e 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?[2J\tA??~\n" } },
+]
+
+[[stage.test]]
+name = "R5: a lone CR cannot overwrite a line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "safe\rEVIL\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "safe?EVIL\n" } },
+]
+
+[[stage.test]]
+name = "R5: non-ASCII text is kept"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "café 日本\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "café 日本\n" } },
+]
+
+[[stage.test]]
+name = "R5: C1 controls are replaced"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", hex = "c2 9b 32 4a 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?2J\n" } },
+]
+
+[[stage.test]]
+name = "R5: each invalid UTF-8 sequence is one question mark"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", hex = "61 ff 62 e6 97 63 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a?b?c\n" } },
+]
+
+[[stage.test]]
+name = "R6: --raw writes a text reply unchanged, dots, controls and all"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--raw", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", hex = "2e 2e 1b 0d 0a 2e 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "expect_stdout", id = "cli", hex = "2e 2e 1b 0d 0a 2e 0d 0a" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage]]
+id = "menu"
+title = "Parse and print a menu"
+
+[[stage.test]]
+name = "R4: each item is printed with its kind, name and URL"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\texample.org\t70\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "info\tWelcome\ntext\tAbout\tgopher://127.0.0.1:{port}/0/about.txt\ndir\tdocs\tgopher://example.org:70/1/docs\n" } },
+]
+
+[[stage.test]]
+name = "R4: every item type has its name"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "2n\ts\th\t1\r\n5n\ts\th\t1\r\n7n\ts\th\t1\r\n9n\ts\th\t1\r\ngn\ts\th\t1\r\nIn\ts\th\t1\r\nhn\ts\th\t1\r\nXn\ts\th\t1\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?2\tn\tgopher://h:1/2s\nbinary\tn\tgopher://h:1/5s\nsearch\tn\tgopher://h:1/7s\nbinary\tn\tgopher://h:1/9s\nimage\tn\tgopher://h:1/gs\nimage\tn\tgopher://h:1/Is\nhtml\tn\tgopher://h:1/hs\n?X\tn\tgopher://h:1/Xs\n" } },
+]
+
+[[stage.test]]
+name = "R4: an h item with URL: shows the address"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "hWeb\tURL:https://example.org/a b\th\t70\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "html\tWeb\thttps://example.org/a b\n" } },
+]
+
+[[stage.test]]
+name = "R4: the selector is percent-encoded in the URL"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "0n\t/my docs/é?#%.txt\texample.org\t70\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "text\tn\tgopher://example.org:70/0/my%20docs/%C3%A9%3F%23%25.txt\n" } },
+]
+
+[[stage.test]]
+name = "R4: info and error lines need only a display string, and fields after the port are ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "iBare\r\n3Oops\r\n0n\ts\th\t70\t+\textra\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "info\tBare\nerror\tOops\ntext\tn\tgopher://h:70/0s\n" } },
+]
+
+[[stage.test]]
+name = "R4: broken lines are skipped"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "0no fields\r\n0two\ts\th\r\n0port\ts\th\t0\r\n0port\ts\th\t65536\r\n0port\ts\th\tx\r\n0host\ts\t\t70\r\n0host\ts\ta b\t70\r\n0host\ts\ta/b\t70\r\n\r\n0ok\ts\th\t65535\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "text\tok\tgopher://h:65535/0s\n" } },
+]
+
+[[stage.test]]
+name = "R3, R4: lines after the terminator are ignored, and a missing terminator is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "iOne\r\niTwo" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "info\tOne\ninfo\tTwo\n" } },
+]
+
+[[stage.test]]
+name = "R4: an empty menu prints nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = ".\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R5: names are made safe"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "i\u001b[31mred\r\n0a\rb\ts\th\t70\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "info\t?[31mred\ntext\ta?b\tgopher://h:70/0s\n" } },
+]
+
+[[stage.test]]
+name = "R4: a menu split across reads is parsed the same"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "1do" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "cs\t/docs\th\t7" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "0\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "dir\tdocs\tgopher://h:70/1/docs\n" } },
+]
+
+[[stage.test]]
+name = "R7: a server error fails with its message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["gophr: not found"] } },
+]
+
+[[stage.test]]
+name = "R7: an error answer to a text request is not printed as the document"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/x"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/x\r\n" },
+  { do = "send", conn = "s", data = "3No such file\t\terror.host\t1\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["No such file"] } },
+]
+
+[[stage.test]]
+name = "R7: an error answer to a binary request fails too"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/x"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/x\r\n" },
+  { do = "send", conn = "s", data = "3Gone\t\terror.host\t1\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["Gone"] } },
+]
+
+[[stage.test]]
+name = "R7: a type 3 line followed by other items is just a menu"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "3Oops\t\terror.host\t1\r\niStill here\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "error\tOops\ninfo\tStill here\n" } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Fail cleanly, and save to a file"
+
+[[stage.test]]
+name = "R8: a refused connection names the host and port"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1"], check = { exit = 1, stdout = "", stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R9: an empty reply to a type 0 request is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["no reply"] } },
+]
+
+[[stage.test]]
+name = "R9: an empty reply to a type 1 request is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["no reply"] } },
+]
+
+[[stage.test]]
+name = "R9: an empty binary file is fine"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R10: a silent server makes the client give up"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R10: the timeout covers the whole reply, not each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/1", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "send", conn = "s", data = "i1\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "s", data = "i2\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "s", data = "i3\r\n" },
+  { do = "pause", ms = 500 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R11: a reply over --max-size is refused and nothing is written"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--max-size", "5"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R11: a reply of exactly --max-size is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--max-size", "5"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "12345" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "12345" } },
+]
+
+[[stage.test]]
+name = "R11: the default limit is 10 MiB"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "-o", "out.bin"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "0123456789abcdef", repeat = 655360 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = {} },
+  { do = "expect_file", path = "out.bin", content = "0123456789abcdef", repeat = 655360 },
+]
+
+[[stage.test]]
+name = "R12: -o writes a binary item to the file"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/I/p.png", "-o", "p.png"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/p.png\r\n" },
+  { do = "send", conn = "s", hex = "89 50 4e 47 0d 0a 00 ff" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+  { do = "expect_file", path = "p.png", hex = "89 50 4e 47 0d 0a 00 ff" },
+]
+
+[[stage.test]]
+name = "R12: -o replaces the file with the unframed text"
+steps = [
+  { do = "write_file", path = "a.txt", content = "an older and much longer file\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/0/a", "--output", "a.txt"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "..x\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+  { do = "expect_file", path = "a.txt", content = ".x\n" },
+]
+
+[[stage.test]]
+name = "R7, R12: nothing is created when the server reports an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "-o", "out"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "3no\t\terror.host\t1\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R11, R12: nothing is created when the reply is too large"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "-o", "out", "--max-size", "2"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "Errors and exit codes: an output file that cannot be written is status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "-o", "no/such/dir/out"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "data" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "browse"
+title = "Walk from menu to menu"
+
+[[stage.test]]
+name = "R13: the first menu is printed with numbered items, and q exits"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: end of input exits with status 0"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_close", id = "cli" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: a number opens a text document and the menu stays current"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "1\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "/about.txt\r\n" },
+  { do = "send", conn = "b", data = "..dot\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "cli", data = ".dot\n" },
+  { do = "stdin_send", id = "cli", data = "2\n" },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "/docs\r\n" },
+  { do = "send", conn = "c", data = "iInside\r\n0b\t/docs/b.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1/docs\n\tinfo\tInside\n1\ttext\tb\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: b goes back and fetches the previous menu again"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "2\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "/docs\r\n" },
+  { do = "send", conn = "b", data = "iInside\r\n0b\t/docs/b.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1/docs\n\tinfo\tInside\n1\ttext\tb\n" },
+  { do = "stdin_send", id = "cli", data = "b\n" },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "\r\n" },
+  { do = "send", conn = "c", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: r fetches the current menu again"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "r\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "\r\n" },
+  { do = "send", conn = "b", data = "iNew\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tNew\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: r adds nothing to the history"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "2\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "/docs\r\n" },
+  { do = "send", conn = "b", data = "iInside\r\n0b\t/docs/b.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1/docs\n\tinfo\tInside\n1\ttext\tb\n" },
+  { do = "stdin_send", id = "cli", data = "r\n" },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "/docs\r\n" },
+  { do = "send", conn = "c", data = "iInside\r\n0b\t/docs/b.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1/docs\n\tinfo\tInside\n1\ttext\tb\n" },
+  { do = "stdin_send", id = "cli", data = "b\n" },
+  { do = "accept", conn = "d", on = "l" },
+  { do = "expect", conn = "d", data = "\r\n" },
+  { do = "send", conn = "d", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "d" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: a binary item is not fetched; the command to save it goes to stderr"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "3\n" },
+  { do = "await_stderr", id = "cli", text = "gophr get gopher://127.0.0.1:{port}/9/tool.bin -o" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: an h link shows its address on stderr"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "4\n" },
+  { do = "await_stderr", id = "cli", text = "https://example.org/" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: wrong numbers, unknown commands and b on the first menu change nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "0\n" },
+  { do = "stdin_send", id = "cli", data = "9\n" },
+  { do = "stdin_send", id = "cli", data = "zz\n" },
+  { do = "stdin_send", id = "cli", data = "\n" },
+  { do = "stdin_send", id = "cli", data = "b\n" },
+  { do = "stdin_send", id = "cli", data = "1\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "/about.txt\r\n" },
+  { do = "send", conn = "b", data = "still here\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "cli", data = "still here\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: a fetch that fails leaves the current menu"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["browse", "gopher://127.0.0.1:{port}"], stdin_open = true },
+  { do = "accept", conn = "a", on = "l" },
+  { do = "expect", conn = "a", data = "\r\n" },
+  { do = "send", conn = "a", data = "iWelcome\t\terror.host\t1\r\n0About\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool\t/tool.bin\t127.0.0.1\t{port}\r\nhWeb\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "cli", data = "== gopher://127.0.0.1:{port}/1\n\tinfo\tWelcome\n1\ttext\tAbout\n2\tdir\tdocs\n3\tbinary\ttool\n4\thtml\tWeb\n" },
+  { do = "stdin_send", id = "cli", data = "2\n" },
+  { do = "accept", conn = "b", on = "l" },
+  { do = "expect", conn = "b", data = "/docs\r\n" },
+  { do = "send", conn = "b", data = "3gone away\t\terror.host\t1\r\n.\r\n" },
+  { do = "close", conn = "b" },
+  { do = "await_stderr", id = "cli", text = "gone away" },
+  { do = "stdin_send", id = "cli", data = "1\n" },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "expect", conn = "c", data = "/about.txt\r\n" },
+  { do = "send", conn = "c", data = "ok\r\n.\r\n" },
+  { do = "close", conn = "c" },
+  { do = "expect_stdout", id = "cli", data = "ok\n" },
+  { do = "stdin_send", id = "cli", data = "q\n" },
+  { do = "wait", id = "cli", check = {} },
+]
+
+[[stage.test]]
+name = "R13: browse needs a menu URL"
+steps = [
+  { do = "run", args = ["browse", "gopher://127.0.0.1:{port}/0/a"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R13: a first menu that cannot be fetched is a failure"
+steps = [
+  { do = "run", args = ["browse", "gopher://127.0.0.1:{port}"], stdin = "q\n", check = { exit = 1, stdout = "", stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "serve"
+title = "Serve files"
+
+[[stage.test]]
+name = "R14: the address is logged once listening"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R14: port 0 lets the system choose"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "0"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:" },
+]
+
+[[stage.test]]
+name = "R14: a missing root is reported with its path, with status 2"
+steps = [
+  { do = "run", args = ["serve", "--root", "nowhere", "--port", "{port}"], check = { exit = 2, stderr_contains = ["nowhere"] } },
+]
+
+[[stage.test]]
+name = "R14: a root that is a file is refused"
+steps = [
+  { do = "write_file", path = "plain", content = "x" },
+  { do = "run", args = ["serve", "--root", "plain", "--port", "{port}"], check = { exit = 2, stderr_contains = ["plain"] } },
+]
+
+[[stage.test]]
+name = "R14: serve without a root is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R14: a port in use is status 1"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--root", "site", "--port", "{port}"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R16: a text file is sent with CRLF, stuffed dots and a terminator"
+steps = [
+  { do = "write_file", path = "site/notes.txt", content = "Hello\n.hidden\n.\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "Hello\r\n..hidden\r\n..\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: CRLF files are not doubled, and a missing final newline is supplied"
+steps = [
+  { do = "write_file", path = "site/a.md", content = "one\r\n\r\ntwo" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.md\r\n" },
+  { do = "expect", conn = "c", data = "one\r\n\r\ntwo\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: an empty text file is only the terminator"
+steps = [
+  { do = "write_file", path = "site/empty.txt", content = "" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/empty.txt\r\n" },
+  { do = "expect", conn = "c", data = ".\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: the extension is matched without regard to case"
+steps = [
+  { do = "write_file", path = "site/A.TXT", content = "x\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/A.TXT\r\n" },
+  { do = "expect", conn = "c", data = "x\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: other files are sent unchanged"
+steps = [
+  { do = "write_file", path = "site/tool.bin", hex = "00 2e 0d 0a 2e 0d 0a ff" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/tool.bin\r\n" },
+  { do = "expect", conn = "c", hex = "00 2e 0d 0a 2e 0d 0a ff" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: a file with no extension is binary"
+steps = [
+  { do = "write_file", path = "site/README", content = ".x\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/README\r\n" },
+  { do = "expect", conn = "c", data = ".x\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15, R17: files in folders are found by their path"
+steps = [
+  { do = "write_file", path = "site/a/b/c.txt", content = "deep\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a/b/c.txt\r\n" },
+  { do = "expect", conn = "c", data = "deep\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: the file is read at each request"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "old\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n" },
+  { do = "expect", conn = "c", data = "old\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "write_file", path = "site/a.txt", content = "new\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "new\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage]]
+id = "paths"
+title = "Refuse everything outside the root"
+
+[[stage.test]]
+name = "R18: a missing file is answered with an error menu"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/nope.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R18: a file used as a folder is not found"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt/x\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: .. cannot climb out"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/../secret.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: .. is refused even when it would stay inside"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/docs/../a.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: . as a name is refused"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "docs/./b.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: percent escapes are not decoded"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/%2e%2e/secret.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: a control character is refused"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a\u001b.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: a NUL byte is refused"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\u0000\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: a CR inside the selector is refused"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a\r.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: an absolute filesystem path stays inside the root"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "{dir}/secret.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R19: a selector that is not UTF-8 is refused"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "2f ff 0d 0a" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R19: a selector over 255 bytes is bad, and one of 255 is merely not found"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "a", repeat = 256 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad selector\t\terror.host\t1\r\n.\r\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "a", repeat = 255 },
+  { do = "send", conn = "d", data = "\r\n" },
+  { do = "expect", conn = "d", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R19: empty pieces are dropped"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "//docs//b.txt\r\n" },
+  { do = "expect", conn = "c", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "docs/b.txt\r\n" },
+  { do = "expect", conn = "d", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20: a hidden file is not served"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/.env\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/a.txt\r\n" },
+  { do = "expect", conn = "d", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20: nothing under a hidden folder is served"
+steps = [
+  { do = "write_file", path = "site/.git/config.txt", content = "x\n" },
+  { do = "write_file", path = "site/.env", content = "KEY\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/.git/config.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/.env\r\n" },
+  { do = "expect", conn = "d", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20: a symbolic link to a file is not followed"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "symlink", path = "site/link.txt", target = "../secret.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/link.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20: a symbolic link to a folder is not followed"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "symlink", path = "site/up", target = ".." },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/up/secret.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20: a link that stays inside the root is still not served"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "symlink", path = "site/alias.txt", target = "a.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/alias.txt\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20: the root itself may be a link"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "TOP SECRET\n" },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/docs/b.txt", content = "b\n" },
+  { do = "symlink", path = "pub", target = "site" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "pub", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20: a gophermap is not served as a file"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "hi\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/gophermap\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage]]
+id = "menus"
+title = "List directories"
+
+[[stage.test]]
+name = "R15: the empty selector lists the root, sorted by name"
+steps = [
+  { do = "write_file", path = "site/tool.bin", content = "x" },
+  { do = "write_file", path = "site/about.txt", content = "x" },
+  { do = "write_file", path = "site/docs/a.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0about.txt\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool.bin\t/tool.bin\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: / is the root too"
+steps = [
+  { do = "write_file", path = "site/tool.bin", content = "x" },
+  { do = "write_file", path = "site/about.txt", content = "x" },
+  { do = "write_file", path = "site/docs/a.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/\r\n" },
+  { do = "expect", conn = "c", data = "0about.txt\t/about.txt\t127.0.0.1\t{port}\r\n1docs\t/docs\t127.0.0.1\t{port}\r\n9tool.bin\t/tool.bin\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: a folder is listed with full selectors, however it is spelled"
+steps = [
+  { do = "write_file", path = "site/tool.bin", content = "x" },
+  { do = "write_file", path = "site/about.txt", content = "x" },
+  { do = "write_file", path = "site/docs/a.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/docs\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/docs/a.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "//docs/\r\n" },
+  { do = "expect", conn = "d", data = "0a.txt\t/docs/a.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R15: the item type comes from the extension"
+steps = [
+  { do = "write_file", path = "site/A.GIF", content = "x" },
+  { do = "write_file", path = "site/b.jpeg", content = "x" },
+  { do = "write_file", path = "site/c.jpg", content = "x" },
+  { do = "write_file", path = "site/d.png", content = "x" },
+  { do = "write_file", path = "site/e.md", content = "x" },
+  { do = "write_file", path = "site/f.zip", content = "x" },
+  { do = "write_file", path = "site/g", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "gA.GIF\t/A.GIF\t127.0.0.1\t{port}\r\nIb.jpeg\t/b.jpeg\t127.0.0.1\t{port}\r\nIc.jpg\t/c.jpg\t127.0.0.1\t{port}\r\nId.png\t/d.png\t127.0.0.1\t{port}\r\n0e.md\t/e.md\t127.0.0.1\t{port}\r\n9f.zip\t/f.zip\t127.0.0.1\t{port}\r\n9g\t/g\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: an empty folder is only the terminator"
+steps = [
+  { do = "make_dir", path = "site" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = ".\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: names may hold spaces and non-ASCII letters"
+steps = [
+  { do = "write_file", path = "site/my café.txt", content = "x\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0my café.txt\t/my café.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/my café.txt\r\n" },
+  { do = "expect", conn = "d", data = "x\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R20: hidden names, links and control characters are not listed"
+steps = [
+  { do = "write_file", path = "secret.txt", content = "s" },
+  { do = "write_file", path = "site/.env", content = "x" },
+  { do = "write_file", path = "site/.git/c", content = "x" },
+  { do = "write_file", path = "site/ok.txt", content = "x" },
+  { do = "write_file", path = "site/bad\tname.txt", content = "x" },
+  { do = "symlink", path = "site/link", target = "../secret.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0ok.txt\t/ok.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: an entry whose selector would pass 255 bytes is left out"
+steps = [
+  { do = "write_file", path = "site/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.txt", content = "x" },
+  { do = "write_file", path = "site/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ok.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\r\n" },
+  { do = "expect", conn = "c", data = "0ok.txt\t/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/ok.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: menus name the public host and port"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--public-host", "gopher.example.org", "--public-port", "70"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/a.txt\tgopher.example.org\t70\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: the public host defaults to --host"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--host", "127.1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/a.txt\t127.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R28: binding to 0.0.0.0 without a public host is refused"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "run", args = ["serve", "--root", "site", "--host", "0.0.0.0", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a public host with a space is refused"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "run", args = ["serve", "--root", "site", "--public-host", "a b", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "gophermap"
+title = "Hand-written menus"
+
+[[stage.test]]
+name = "R21: a gophermap replaces the listing"
+steps = [
+  { do = "write_file", path = "site/about.txt", content = "me\n" },
+  { do = "write_file", path = "site/gophermap", content = "Welcome to my hole.\n0About me\tabout.txt\n1Another place\t/\tgopher.example.org\nhMy web page\tURL:https://example.org/\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "iWelcome to my hole.\t\terror.host\t1\r\n0About me\t/about.txt\t127.0.0.1\t{port}\r\n1Another place\t/\tgopher.example.org\t70\r\nhMy web page\tURL:https://example.org/\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: relative selectors start from the folder, however it was asked for"
+steps = [
+  { do = "write_file", path = "site/docs/gophermap", content = "0A\ta.txt\n0Root\t/b.txt\n1Top\t\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "docs/\r\n" },
+  { do = "expect", conn = "c", data = "0A\t/docs/a.txt\t127.0.0.1\t{port}\r\n0Root\t/b.txt\t127.0.0.1\t{port}\r\n1Top\t\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: with a host the selector is used as written, and the port may be given"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "0A\ta.txt\texample.org\t7071\n0B\t\texample.org\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0A\ta.txt\texample.org\t7071\r\n0B\t\texample.org\t70\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: an empty host means this server, and extra fields are ignored"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "0A\ta.txt\t\t9\n0B\t/b\texample.org\t70\tmore\tstuff\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0A\t/a.txt\t127.0.0.1\t{port}\r\n0B\t/b\texample.org\t70\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: CRLF, blank lines and a lone dot are handled"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "one\r\n\r\n.\nlast" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "ione\t\terror.host\t1\r\ni\t\terror.host\t1\r\ni.\t\terror.host\t1\r\nilast\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: control characters in the display string are replaced"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "a\u001bb\n0c\rd\t/x\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "ia?b\t\terror.host\t1\r\n0c?d\t/x\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: broken lines are skipped"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "\tno type\n\u001bbad type\t/x\n0port\t/x\th\t0\n0port\t/x\th\t65536\n0port\t/x\th\t\n0host\t/x\ta b\n0host\t/x\ta/b\n0sel\ta\u001bb\n0long\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n0ok\t/ok\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0ok\t/ok\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: an empty gophermap is an empty menu"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "write_file", path = "site/gophermap", content = "" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = ".\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R21: a gophermap of 65536 bytes is accepted"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "x\n", repeat = 32768 },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "ix\t\terror.host\t1\r\n", repeat = 32768 },
+  { do = "expect", conn = "c", data = ".\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a larger gophermap is an error"
+steps = [
+  { do = "write_file", path = "site/gophermap", content = "x", repeat = 65537 },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad gophermap\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: a gophermap that is not UTF-8 is an error"
+steps = [
+  { do = "write_file", path = "site/gophermap", hex = "61 ff 0a" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: bad gophermap\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20, R21: a gophermap that is a link is ignored"
+steps = [
+  { do = "write_file", path = "evil", content = "gotcha\n" },
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "symlink", path = "site/gophermap", target = "../evil" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/a.txt\t127.0.0.1\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage]]
+id = "framing"
+title = "Read the request with care"
+
+[[stage.test]]
+name = "R22: a bare LF ends the request"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: what follows a TAB is ignored"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\tsearch words\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: a request split across reads is one request"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a." },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "txt\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: only the first line is answered"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n/b.txt\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: 1024 bytes without LF are too long"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "a", repeat = 1024 },
+  { do = "expect", conn = "c", data = "3gophr: request too long\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: a much longer request gets the same answer, not a reset"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "a", repeat = 8000 },
+  { do = "expect", conn = "c", data = "3gophr: request too long\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: a line of exactly 1024 bytes is processed"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\t" },
+  { do = "send", conn = "c", data = "x", repeat = 1016 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: end of input before LF gets no answer"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R22: a silent client is dropped after the timeout"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "concurrency"
+title = "Many clients, within limits"
+
+[[stage.test]]
+name = "R23: a slow client delays nobody"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "/a" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/b.txt\r\n" },
+  { do = "expect", conn = "c", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "send", conn = "slow", data = ".txt\r\n" },
+  { do = "expect", conn = "slow", data = "a\r\n.\r\n" },
+]
+
+[[stage.test]]
+name = "R24: a connection over the limit is closed without data, and places are freed"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "/a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = ".txt\r\n" },
+  { do = "expect", conn = "a", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/b.txt\r\n" },
+  { do = "expect", conn = "d", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R22, R24: the timeout covers the whole request, not each read"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--max-connections", "1", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "/" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "a" },
+  { do = "pause", ms = 1400 },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "/b.txt\r\n" },
+  { do = "expect", conn = "d", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "d" },
+]
+
+[[stage.test]]
+name = "R25: clients that vanish do not stop the server"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "/a.txt\r\n" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R26: requests are logged"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/zebra-selector\r\n" },
+  { do = "expect", conn = "c", data = "3gophr: not found\t\terror.host\t1\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "await_stderr", id = "srv", text = "zebra-selector" },
+]
+
+[[stage.test]]
+name = "R23, R27: a large file arrives whole while another client is served"
+steps = [
+  { do = "write_file", path = "site/big.bin", content = "0123456789abcdef", repeat = 524288 },
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "big" },
+  { do = "send", conn = "big", data = "/big.bin\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "expect", conn = "big", data = "0123456789abcdef", repeat = 524288 },
+  { do = "expect_eof", conn = "big" },
+]
+
+[[stage.test]]
+name = "R27: a large text file is framed correctly"
+steps = [
+  { do = "write_file", path = "site/big.txt", content = ".line of text\n", repeat = 50000 },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/big.txt\r\n" },
+  { do = "expect", conn = "c", data = "..line of text\r\n", repeat = 50000 },
+  { do = "expect", conn = "c", data = ".\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R28: the file sets a client value"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_size = 3\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R28: GOPHR_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_size = 3\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a"], env = { GOPHR_CONFIG = "c.toml" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R28: the environment beats the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_size = 3\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--config", "c.toml"], env = { GOPHR_MAX_SIZE = "6" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "123456" } },
+]
+
+[[stage.test]]
+name = "R28: a flag beats the environment"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--max-size", "6"], env = { GOPHR_MAX_SIZE = "3" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "123456" } },
+]
+
+[[stage.test]]
+name = "R28: the file sets the server"
+steps = [
+  { do = "write_file", path = "pub/a.txt", content = "x" },
+  { do = "write_file", path = "c.toml", content = "[server]\nroot = \"pub\"\nport = {port}\npublic_host = \"from.file\"\npublic_port = 70\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/a.txt\tfrom.file\t70\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R28: environment and flags beat the file for the server"
+steps = [
+  { do = "write_file", path = "pub/a.txt", content = "x" },
+  { do = "write_file", path = "c.toml", content = "[server]\nroot = \"missing\"\nport = 1\npublic_host = \"from.file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml", "--port", "{port}"], env = { GOPHR_ROOT = "pub", GOPHR_PUBLIC_HOST = "from.env", GOPHR_PORT = "2" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "0a.txt\t/a.txt\tfrom.env\t{port}\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+]
+
+[[stage.test]]
+name = "R28: a client command ignores the server table"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server]\ntimeout = 3\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "gopher://127.0.0.1:{port}/9/a", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "/a\r\n" },
+  { do = "send", conn = "s", data = "123456" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "123456" } },
+]
+
+[[stage.test]]
+name = "R28: an unknown table is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[sever]\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: an unknown key is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmaxsize = 3\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: an unknown server key, even for a client command is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server]\nrot = \"x\"\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a value of the wrong type is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_size = \"big\"\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a value out of range is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\ntimeout = 0\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a size over the maximum is status 2"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_size = 1073741825\n" },
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "c.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a named file that cannot be read is status 2"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage.test]]
+name = "R28: max_connections 0 in the file is status 2"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "x" },
+  { do = "write_file", path = "c.toml", content = "[server]\nmax_connections = 0\n" },
+  { do = "run", args = ["serve", "--config", "c.toml", "--root", "site", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: --timeout 0 is status 2"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: --timeout 3601 is status 2"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--timeout", "3601"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: --max-size 0 is status 2"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1", "--max-size", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a bad environment value is status 2"
+steps = [
+  { do = "run", args = ["get", "gopher://127.0.0.1:{port}/1"], env = { GOPHR_TIMEOUT = "soon" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R29: Ctrl-C exits 0 with nothing on stdout"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "/a.txt\r\n" },
+  { do = "expect", conn = "c", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R29: a request in progress is still answered"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "/a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "/b.txt\r\n" },
+  { do = "expect", conn = "b", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = ".txt\r\n" },
+  { do = "expect", conn = "a", data = "a\r\n.\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "srv", check = {} },
+]
+
+[[stage.test]]
+name = "R29: an idle client does not keep the server running"
+steps = [
+  { do = "write_file", path = "site/a.txt", content = "a\n" },
+  { do = "write_file", path = "site/b.txt", content = "b\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--root", "site", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "/b.txt\r\n" },
+  { do = "expect", conn = "b", data = "b\r\n.\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = {} },
+]

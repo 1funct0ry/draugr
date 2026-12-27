@@ -1,0 +1,784 @@
+# Stages for tutorial 26. Each test starts in an empty directory.
+name = "Mail sender with attachments"
+
+[[stage]]
+id = "cli"
+title = "Parse the CLI and validate inputs"
+
+[[stage.test]]
+name = "R1: --help lists all four subcommands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["probe", "compose", "send", "encode"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names missive"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["missive"] } },
+]
+
+[[stage.test]]
+name = "R2: missing recipient is exit 2"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: invalid address syntax is exit 2"
+steps = [
+  { do = "run", args = ["compose", "--from", "<alice@example.com>", "--to", "bob@example.com", "--body", "hi"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice..x@example.com", "--to", "bob@example.com", "--body", "hi"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@-bad.example", "--body", "hi"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "no-at-sign", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: CR or LF in --subject is rejected before connecting"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "ok\r\nBcc: evil@example.com", "--body", "hi"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "ok\nline2", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: conflicting --body and --body-file, or missing content, is exit 2"
+steps = [
+  { do = "write_file", path = "body.txt", content = "hi" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "a", "--body-file", "body.txt"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: unreadable attachment or body file is exit 2"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi", "--attach", "missing.pdf"], check = { exit = 2 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body-file", "missing.txt"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "base64"
+title = "Implement RFC 2045 Base64 encoding"
+
+[[stage.test]]
+name = "R3: empty input produces empty output"
+steps = [
+  { do = "run", args = ["encode", "base64"], stdin = "", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R3: 1, 2, and 3 byte padding vectors"
+steps = [
+  { do = "run", args = ["encode", "base64"], stdin = "f", check = { stdout = "Zg==\r\n" } },
+  { do = "run", args = ["encode", "base64"], stdin = "fo", check = { stdout = "Zm8=\r\n" } },
+  { do = "run", args = ["encode", "base64"], stdin = "foo", check = { stdout = "Zm9v\r\n" } },
+  { do = "run", args = ["encode", "base64"], stdin = "foobar", check = { stdout = "Zm9vYmFy\r\n" } },
+]
+
+[[stage.test]]
+name = "R3: lines wrap at 76 characters with CRLF"
+steps = [
+  { do = "run", args = ["encode", "base64"], stdin = "foo", stdin_repeat = 19, check = { stdout = "Zm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9v\r\n" } },
+  { do = "run", args = ["encode", "base64"], stdin = "foofoofoofoofoofoofoofoofoofoofoofoofoofoofoofoofoofoofoof", check = { stdout = "Zm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9v\r\nZg==\r\n" } },
+]
+
+[[stage.test]]
+name = "R3: binary bytes encode cleanly"
+steps = [
+  { do = "run", args = ["encode", "base64"], stdin = "\u0000\u0001\u0002", check = { stdout = "AAEC\r\n" } },
+]
+
+[[stage]]
+id = "qp"
+title = "Implement Quoted-Printable and RFC 2047 Q-encoding"
+
+[[stage.test]]
+name = "R4: empty input produces empty output"
+steps = [
+  { do = "run", args = ["encode", "qp"], stdin = "", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4: equals sign and non-ASCII UTF-8 bytes are escaped in uppercase hex"
+steps = [
+  { do = "run", args = ["encode", "qp"], stdin = "a=b café", check = { stdout = "a=3Db caf=C3=A9" } },
+]
+
+[[stage.test]]
+name = "R4: trailing spaces and tabs before line break or EOF are escaped"
+steps = [
+  { do = "run", args = ["encode", "qp"], stdin = "hi \t\nnext ", check = { stdout = "hi =09\r\nnext=20" } },
+  { do = "run", args = ["encode", "qp"], stdin = "a  b\r\nc", check = { stdout = "a  b\r\nc" } },
+]
+
+[[stage.test]]
+name = "R4: soft line breaks keep encoded lines within 76 characters"
+steps = [
+  { do = "run", args = ["encode", "qp"], stdin = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", check = { stdout = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\r\naaaaa" } },
+]
+
+[[stage.test]]
+name = "R4: bare LF and bare CR canonicalize to CRLF"
+steps = [
+  { do = "run", args = ["encode", "qp"], stdin = "one\ntwo\rthree\r\nfour", check = { stdout = "one\r\ntwo\r\nthree\r\nfour" } },
+]
+
+[[stage.test]]
+name = "R5: non-ASCII Subject uses RFC 2047 UTF-8 Q-encoding"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "Café 100%?", "--body", "hi"], check = { stdout_contains = ["Subject: =?UTF-8?Q?Caf=C3=A9_100=25=3F?=\r\n"], stdout_suffix = "\r\n\r\nhi\r\n" } },
+]
+
+[[stage.test]]
+name = "R5: long non-ASCII Subject folds into short lines without splitting a character"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "éééééééééééééééééééééééé", "--body", "hi"], check = { stdout_contains = ["Subject: =?UTF-8?Q?", "?=\r\n =?UTF-8?Q?", "?=\r\n"], stdout_lacks = ["é", "=C3?=", "?Q?=A9"], stdout_max_line = 76 } },
+]
+
+[[stage.test]]
+name = "R5: a long ASCII Subject, or one holding =?, is encoded"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "This subject is plain ASCII but it is far too long to sit on a single header line of a message", "--body", "hi"], check = { stdout_contains = ["Subject: =?UTF-8?Q?This_subject", "?=\r\n =?UTF-8?Q?"], stdout_max_line = 76 } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--subject", "a =? b", "--body", "hi"], check = { stdout_contains = ["Subject: =?UTF-8?Q?a_=3D=3F_b?=\r\n"] } },
+]
+
+[[stage]]
+id = "mime-single"
+title = "Compose single-part RFC 5322 and MIME messages"
+
+[[stage.test]]
+name = "R6: required headers are present and Bcc is omitted"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--cc", "carol@example.com", "--bcc", "secret@example.com", "--subject", "Hello", "--body", "Hi Bob."], check = { stdout_contains = [
+    "From: alice@example.com\r\n",
+    "To: bob@example.com\r\n",
+    "Cc: carol@example.com\r\n",
+    "Subject: Hello\r\n",
+    "Date: ",
+    "Message-ID: <",
+    "@example.com>\r\n",
+    "MIME-Version: 1.0\r\n",
+    "Content-Type: text/plain; charset=utf-8\r\n",
+    "Content-Transfer-Encoding: 7bit\r\n",
+    "\r\n\r\nHi Bob.",
+  ], stdout_lacks = ["Bcc:", "secret@example.com"] } },
+]
+
+[[stage.test]]
+name = "R8: a long recipient list is folded after commas"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "first.recipient@example.com", "--to", "second.recipient@example.com", "--to", "third.recipient@example.com", "--cc", "fourth.recipient@example.com", "--body", "hi"], check = { stdout_contains = ["To: first.recipient@example.com, second.recipient@example.com,\r\n third.recipient@example.com\r\n"], stdout_max_line = 78 } },
+]
+
+[[stage.test]]
+name = "R7: auto selects quoted-printable for non-ASCII or long lines"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "café"], check = { stdout_contains = ["Content-Transfer-Encoding: quoted-printable\r\n", "caf=C3=A9"] } },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], check = { stdout_contains = ["Content-Transfer-Encoding: quoted-printable\r\n", "=\r\naaaaa"] } },
+]
+
+[[stage.test]]
+name = "R7: explicit 7bit rejects non-ASCII and lines over 998 bytes"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--text-encoding", "7bit", "--body", "café"], check = { exit = 2 } },
+  { do = "write_file", path = "long.txt", content = "a", repeat = 999 },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--text-encoding", "7bit", "--body-file", "long.txt"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R7: explicit base64 encodes body in base64"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--text-encoding", "base64", "--body", "foo"], check = { stdout_contains = ["Content-Transfer-Encoding: base64\r\n", "\r\nZm9v\r\n"] } },
+]
+
+[[stage.test]]
+name = "R8: body-file - reads stdin and canonicalizes bare LF to CRLF"
+steps = [
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body-file", "-"], stdin = "line1\nline2\n", check = { stdout_contains = ["line1\r\nline2\r\n"], stdout_lacks = ["line1\nline2"] } },
+]
+
+[[stage.test]]
+name = "R8: HTML-only message uses text/html"
+steps = [
+  { do = "write_file", path = "msg.html", content = "<p>Hi</p>\n" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--html-file", "msg.html"], check = { stdout_contains = ["Content-Type: text/html; charset=utf-8\r\n", "<p>Hi</p>\r\n"] } },
+]
+
+[[stage]]
+id = "mime-multipart"
+title = "Compose multipart/alternative and multipart/mixed messages"
+
+[[stage.test]]
+name = "R9: plain plus HTML builds multipart/alternative with plain first"
+steps = [
+  { do = "write_file", path = "msg.html", content = "<p>Hello</p>" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "Hello", "--html-file", "msg.html"], check = { stdout_ordered = [
+    "Content-Type: multipart/alternative; boundary=\"missive-",
+    "Content-Type: text/plain; charset=utf-8\r\n",
+    "Hello\r\n",
+    "Content-Type: text/html; charset=utf-8\r\n",
+    "<p>Hello</p>\r\n",
+    "--\r\n",
+  ], stdout_suffix = "--\r\n" } },
+]
+
+[[stage.test]]
+name = "R10: attachment builds multipart/mixed with base64 and sanitized filename"
+steps = [
+  { do = "write_file", path = "sub/note.txt", content = "hello\n" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "See file.", "--attach", "sub/note.txt"], check = { stdout_contains = [
+    "Content-Type: multipart/mixed; boundary=\"missive-",
+    "Content-Type: text/plain\r\n",
+    "Content-Transfer-Encoding: base64\r\n",
+    "Content-Disposition: attachment; filename=\"note.txt\"\r\n",
+    "aGVsbG8K\r\n",
+  ], stdout_lacks = ["sub/note.txt"], stdout_suffix = "--\r\n" } },
+]
+
+[[stage.test]]
+name = "R10: unknown extension uses application/octet-stream and unsafe filename chars become _"
+steps = [
+  { do = "write_file", path = "dir/a;b.bin", hex = "00 01 02" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--attach", "dir/a;b.bin"], check = { stdout_contains = [
+    "Content-Type: application/octet-stream\r\n",
+    "Content-Disposition: attachment; filename=\"a_b.bin\"\r\n",
+    "AAEC\r\n",
+  ] } },
+]
+
+[[stage.test]]
+name = "R11: plain, HTML, and attachment nest multipart/alternative inside multipart/mixed"
+steps = [
+  { do = "write_file", path = "msg.html", content = "<b>Hi</b>" },
+  { do = "write_file", path = "doc.pdf", content = "foo" },
+  { do = "run", args = ["compose", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "Hi", "--html-file", "msg.html", "--attach", "doc.pdf"], check = { stdout_ordered = [
+    "Content-Type: multipart/mixed; boundary=\"missive-",
+    "Content-Type: multipart/alternative; boundary=\"missive-",
+    "Content-Type: text/plain; charset=utf-8\r\n",
+    "Content-Type: text/html; charset=utf-8\r\n",
+    "--\r\n",
+    "Content-Type: application/pdf\r\n",
+    "Content-Disposition: attachment; filename=\"doc.pdf\"\r\n",
+    "Zm9v\r\n",
+    "--\r\n",
+  ], stdout_suffix = "--\r\n" } },
+]
+
+[[stage]]
+id = "probe"
+title = "Connect, parse EHLO capabilities, and handle HELO fallback"
+
+[[stage.test]]
+name = "R12: probe prints hostname and extensions and sends QUIT"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}", "--ehlo-name", "client.example"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP ready\r\n" },
+  { do = "expect", conn = "c", data = "EHLO client.example\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com Hello\r\n250-SIZE 10485760\r\n250-AUTH PLAIN LOGIN\r\n250-8BITMIME\r\n250 STARTTLS\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["hostname: mail.example.com", "SIZE 10485760", "AUTH PLAIN LOGIN", "8BITMIME", "STARTTLS"] } },
+]
+
+[[stage.test]]
+name = "R13: EHLO 500 falls back to HELO"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 legacy.example SMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "500 Command not recognized\r\n" },
+  { do = "expect", conn = "c", data = "HELO localhost\r\n" },
+  { do = "send", conn = "c", data = "250 legacy.example\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["hostname: legacy.example", "mode: HELO"] } },
+]
+
+[[stage.test]]
+name = "R14: final reply line with no text (code CRLF) is accepted"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R15: refused connection reports cannot connect and HOST:PORT"
+steps = [
+  { do = "run", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"], check = { exit = 1, stderr_contains = ["cannot connect", "127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "deliver"
+title = "Deliver messages with dot-stuffing, SIZE, and commit semantics"
+
+[[stage.test]]
+name = "R16, R17: full delivery with SIZE, Bcc, dedup, and dot-stuffing"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = [
+    "send", "--host", "127.0.0.1", "--port", "{port}",
+    "--from", "alice@example.com",
+    "--to", "bob@example.com",
+    "--cc", "carol@example.com",
+    "--bcc", "audit@example.com",
+    "--bcc", "BOB@example.com",
+    "--subject", "Hello",
+    "--body", ".leading dot\nplain",
+  ] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 SIZE 1048576\r\n" },
+  { do = "expect_line", conn = "c", prefix = "MAIL FROM:<alice@example.com> SIZE=" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<carol@example.com>\r\n" },
+  { do = "send", conn = "c", data = "251 Will forward\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<audit@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 End data with <CR><LF>.<CR><LF>\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = [
+    "From: alice@example.com\r\n",
+    "To: bob@example.com\r\n",
+    "Cc: carol@example.com\r\n",
+    "\r\n..leading dot\r\nplain\r\n.\r\n",
+  ], lacks = ["Bcc:", "audit@example.com"] },
+  { do = "send", conn = "c", data = "250 OK: queued as 42\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "OK: queued as 42\n" } },
+]
+
+[[stage.test]]
+name = "R17: MAIL FROM omits SIZE when server did not advertise SIZE"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 queued\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "queued\n" } },
+]
+
+[[stage.test]]
+name = "R18: message exceeding --max-size fails with exit 2 before connecting"
+steps = [
+  { do = "write_file", path = "big.txt", content = "x", repeat = 2000 },
+  { do = "run", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--max-size", "1024", "--from", "alice@example.com", "--to", "bob@example.com", "--body-file", "big.txt"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R18: message exceeding server SIZE fails with exit 5 before MAIL FROM"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hello world"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 SIZE 10\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 5 } },
+]
+
+[[stage.test]]
+name = "R19: rejected RCPT sends RSET and QUIT, never DATA, and exits 3"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--from", "alice@example.com", "--to", "ok@example.com", "--to", "nope@example.com", "--body", "hi"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<ok@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<nope@example.com>\r\n" },
+  { do = "send", conn = "c", data = "550 No such user\r\n" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["550"] } },
+]
+
+[[stage.test]]
+name = "R20: failed QUIT after DATA 250 still exits 0 with warning"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 queued ok\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "queued ok\n" } },
+]
+
+[[stage]]
+id = "auth-plain"
+title = "Authenticate with SMTP AUTH PLAIN"
+
+[[stage.test]]
+name = "R21: AUTH PLAIN sends initial response and completes delivery"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN LOGIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH PLAIN AGFsaWNlAHNlY3JldA==\r\n" },
+  { do = "send", conn = "c", data = "235 2.7.0 OK\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 ok\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R21: long AUTH PLAIN (>512 bytes) uses two-step exchange"
+steps = [
+  { do = "write_file", path = "pw.txt", content = "a", repeat = 200 },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "user_with_a_long_name_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789", "--password-file", "pw.txt", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH PLAIN\r\n" },
+  { do = "send", conn = "c", data = "334 \r\n" },
+  { do = "expect_line", conn = "c", prefix = "AHVzZXJfd2l0aF" },
+  { do = "send", conn = "c", data = "235 2.7.0 OK\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 ok\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R22, R23: password-file beats env and secret never appears in trace logs"
+steps = [
+  { do = "write_file", path = "pw.txt", content = "secret\r\n" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--password-file", "pw.txt", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "wrong", RUST_LOG = "trace" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH PLAIN AGFsaWNlAHNlY3JldA==\r\n" },
+  { do = "send", conn = "c", data = "235 OK\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 ok\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stderr_lacks = ["secret", "AGFsaWNlAHNlY3JldA=="] } },
+]
+
+[[stage.test]]
+name = "R22: missing password with --user exits 2 before connecting"
+steps = [
+  { do = "run", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: non-loopback host with credentials refuses without --allow-cleartext"
+steps = [
+  { do = "run", args = ["send", "--host", "192.0.2.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "secret" }, check = { exit = 2, stderr_contains = ["cleartext"] } },
+]
+
+[[stage]]
+id = "auth-login"
+title = "Authenticate with AUTH LOGIN and handle auth errors"
+
+[[stage.test]]
+name = "R25: auto falls back to AUTH LOGIN when only LOGIN is advertised"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "secret", RUST_LOG = "trace" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH LOGIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH LOGIN\r\n" },
+  { do = "send", conn = "c", data = "334 VXNlcm5hbWU6\r\n" },
+  { do = "expect", conn = "c", data = "YWxpY2U=\r\n" },
+  { do = "send", conn = "c", data = "334 UGFzc3dvcmQ6\r\n" },
+  { do = "expect", conn = "c", data = "c2VjcmV0\r\n" },
+  { do = "send", conn = "c", data = "235 2.7.0 OK\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "RCPT TO:<bob@example.com>\r\n" },
+  { do = "send", conn = "c", data = "250 OK\r\n" },
+  { do = "expect", conn = "c", data = "DATA\r\n" },
+  { do = "send", conn = "c", data = "354 Go\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n.\r\n", contains = ["\r\n\r\nhi\r\n.\r\n"] },
+  { do = "send", conn = "c", data = "250 ok\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stderr_lacks = ["secret", "c2VjcmV0"] } },
+]
+
+[[stage.test]]
+name = "R26: 535 invalid credentials sends QUIT and exits 4"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "wrong" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH PLAIN AGFsaWNlAHdyb25n\r\n" },
+  { do = "send", conn = "c", data = "535 5.7.8 Authentication credentials invalid\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 4, stderr_contains = ["535"] } },
+]
+
+[[stage.test]]
+name = "R26: 530 auth required on MAIL FROM exits 4"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "MAIL FROM:<alice@example.com>\r\n" },
+  { do = "send", conn = "c", data = "530 5.7.0 Authentication required\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 4 } },
+]
+
+[[stage.test]]
+name = "R26: unexpected 334 after initial response sends * abort and exits 4"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN\r\n" },
+  { do = "expect", conn = "c", data = "AUTH PLAIN AGFsaWNlAHNlY3JldA==\r\n" },
+  { do = "send", conn = "c", data = "334 \r\n" },
+  { do = "expect", conn = "c", data = "*\r\n" },
+  { do = "send", conn = "c", data = "501 Cancelled\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 4 } },
+]
+
+[[stage.test]]
+name = "R26: missing requested AUTH mechanism exits 4"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["send", "--host", "127.0.0.1", "--port", "{port}", "-u", "alice", "--auth", "login", "--from", "alice@example.com", "--to", "bob@example.com", "--body", "hi"], env = { MISSIVE_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com ESMTP\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.example.com\r\n250 AUTH PLAIN\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 4 } },
+]
+
+[[stage]]
+id = "errors"
+title = "Handle split, joined, malformed, oversized, truncated, and timed-out replies"
+
+[[stage.test]]
+name = "R27: multi-line reply split across sends"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.ex" },
+  { do = "pause", ms = 80 },
+  { do = "send", conn = "c", data = "ample.com\r" },
+  { do = "pause", ms = 80 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-mail.ex" },
+  { do = "pause", ms = 80 },
+  { do = "send", conn = "c", data = "ample.com\r\n250 8BITMIME\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { stdout_contains = ["hostname: mail.example.com", "8BITMIME"] } },
+]
+
+[[stage.test]]
+name = "R27: mismatched continuation code exits 1"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "EHLO localhost\r\n" },
+  { do = "send", conn = "c", data = "250-first\r\n251 second\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R27: bare LF in reply exits 1"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R27: reply line over 512 bytes exits 1"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 " },
+  { do = "send", conn = "c", data = "x", repeat = 520 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R27: truncated multi-line reply on EOF exits 1"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220-part one\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R28: silent server times out with exit 1"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "pause", ms = 1500 },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R28: trickling server hits overall reply deadline"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}", "--timeout", "2"] },
+  { do = "accept", conn = "c", on = "srv" },
+  # A byte arrives within every two-second read, but the whole reply takes too
+  # long. A client that only limits each read gets the rest and exits 0.
+  { do = "send", conn = "c", data = "220 " },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "\r\n250 ok\r\n221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage]]
+id = "config"
+title = "Load TOML configuration with precedence and strict validation"
+
+[[stage.test]]
+name = "R29: config supplies defaults, env beats config, flag beats env"
+steps = [
+  { do = "write_file", path = "missive.toml", content = """
+host = "127.0.0.1"
+port = 1
+ehlo_name = "from-file.example"
+from = "file@example.com"
+to = ["bob@example.com"]
+""" },
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--config", "missive.toml", "--port", "{port}"], env = { MISSIVE_EHLO_NAME = "from-env.example", MISSIVE_PORT = "{port2}" } },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "send", conn = "c", data = "220 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "EHLO from-env.example\r\n" },
+  { do = "send", conn = "c", data = "250 mail.example.com\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "221 Bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R29: unknown key in config exits 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "bogus = 123\n" },
+  { do = "run", args = ["compose", "--config", "bad.toml", "--from", "a@example.com", "--to", "b@example.com", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R29: unreadable config file exits 2"
+steps = [
+  { do = "run", args = ["compose", "--config", "nope.toml", "--from", "a@example.com", "--to", "b@example.com", "--body", "hi"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R30: SIGINT while waiting for server reply exits 130"
+steps = [
+  { do = "listen", id = "srv" },
+  { do = "spawn", id = "cli", args = ["probe", "--host", "127.0.0.1", "--port", "{port}", "--timeout", "10"] },
+  { do = "accept", conn = "c", on = "srv" },
+  { do = "pause", ms = 100 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 130 } },
+]

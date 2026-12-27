@@ -1,0 +1,1758 @@
+# Stages for tutorial 13. Each test starts in an empty directory.
+name = "DICT server and client"
+
+[[stage]]
+id = "greet"
+title = "Greet, and say goodbye"
+
+[[stage.test]]
+name = "R36: --help lists the serve command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R36: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["dictr"] } },
+]
+
+[[stage.test]]
+name = "R35: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: the listening address is logged"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2, R3: greeting, QUIT, 221 and close"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R3: command words are not case sensitive"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "quit\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R2: the next client is greeted too"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "QUIT\r\n" },
+  { do = "expect", conn = "b", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage]]
+id = "lines"
+title = "Read command lines and answer with status codes"
+
+[[stage.test]]
+name = "R4: STATUS and CLIENT"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+  { do = "send", conn = "a", data = "CLIENT dictr 1.0\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "CLIENT\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "status\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R4: HELP"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "HELP\r\n" },
+  { do = "expect", conn = "a", data = "113 help text follows\r\nDEFINE database word\r\nMATCH database strategy word\r\nSHOW DB\r\nSHOW STRAT\r\nSHOW INFO database\r\nSHOW SERVER\r\nCLIENT text\r\nSTATUS\r\nHELP\r\nQUIT\r\nOPTION MIME\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R5: unknown, unimplemented and wrong parameter count"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "FROB\r\n" },
+  { do = "expect", conn = "a", data = "500 unknown command\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "500 unknown command\r\n" },
+  { do = "send", conn = "a", data = "AUTH joe 0123\r\n" },
+  { do = "expect", conn = "a", data = "502 command not implemented\r\n" },
+  { do = "send", conn = "a", data = "SASLAUTH x\r\n" },
+  { do = "expect", conn = "a", data = "502 command not implemented\r\n" },
+  { do = "send", conn = "a", data = "saslresp\r\n" },
+  { do = "expect", conn = "a", data = "502 command not implemented\r\n" },
+  { do = "send", conn = "a", data = "STATUS now\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "HELP me\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "QUIT now\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: a command split across reads"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STA" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "TUS\r" },
+  { do = "pause", ms = 100 },
+  { do = "expect_silence", conn = "a", ms = 100 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: several commands in one write, answered in order"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\r\nCLIENT x\r\nQUIT\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n250 ok\r\n221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R6: a bare LF ends a line"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\nSTATUS\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: a line of exactly 1024 characters is accepted"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT " },
+  { do = "send", conn = "a", data = "a", repeat = 1015 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: the limit counts characters, not bytes"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT " },
+  { do = "send", conn = "a", data = "é", repeat = 1015 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: 1025 characters are too long, and the session goes on"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT " },
+  { do = "send", conn = "a", data = "a", repeat = 1016 },
+  { do = "send", conn = "a", data = "\r\nSTATUS\r\n" },
+  { do = "expect", conn = "a", data = "500 line too long\r\n210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R6: 6144 bytes without LF end the session"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "a", repeat = 6144 },
+  { do = "expect", conn = "a", data = "500 line too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R6: a partial line at EOF is ignored"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\r\nSTAT" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: commands are logged"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT marker-7351\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "await_stderr", id = "srv", text = "marker-7351" },
+]
+
+[[stage]]
+id = "words"
+title = "Split a line into words, quotes and all"
+
+[[stage.test]]
+name = "R7: tabs, repeated spaces and quotes"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "  CLIENT \t \"two words\"  'and more' \r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "STATUS   \r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a quoted command word is the same word"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "\"STA\"TUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: an empty quoted string is a word"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS \"\"\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT \"\"\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a backslash makes a quote ordinary"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT \\\"\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "CLIENT \"a\\\"b\"\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "CLIENT 'Bob\\'s'\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: unbalanced quotes are illegal"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT \"open\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT 'Bob's'\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT a\"b\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a backslash at the end is illegal"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT a\\\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R7: control characters are illegal"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "CLIENT a\u0001b\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT \"a\tb\"\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT a\rb\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "CLIENT \r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+]
+
+[[stage.test]]
+name = "R7: bytes that are not UTF-8 are illegal"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", hex = "43 4c 49 45 4e 54 20 ff 0d 0a" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage]]
+id = "databases"
+title = "Load dictionaries and list them"
+
+[[stage.test]]
+name = "R8: check counts databases and entries"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { stdout = "databases: 2\nentries: 6\n" } },
+]
+
+[[stage.test]]
+name = "R8: an empty directory holds nothing"
+steps = [
+  { do = "make_dir", path = "dicts" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { stdout = "databases: 0\nentries: 0\n" } },
+]
+
+[[stage.test]]
+name = "R8: other files are ignored"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dicts/notes.txt", content = "x" },
+  { do = "write_file", path = "dicts/Upper.toml", content = "not toml [" },
+  { do = "write_file", path = "dicts/a b.toml", content = "[" },
+  { do = "write_file", path = "dicts/sub.toml/x", content = "x" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { stdout = "databases: 2\nentries: 6\n" } },
+]
+
+[[stage.test]]
+name = "R9: a missing directory is reported with its path"
+steps = [
+  { do = "run", args = ["check", "--dicts", "nowhere"], check = { exit = 2, stderr_contains = ["nowhere"] } },
+]
+
+[[stage.test]]
+name = "R9: a description is required"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "\n[[entry]]\nword = \"a\"\ntext = \"a\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\nauthor = \"me\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: an unknown key in an entry is refused"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\n\n[[entry]]\nword = \"a\"\ntext = \"a\"\nsee = \"b\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a description cannot be two lines"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"a\\nb\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a word needs letters or digits"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\n[[entry]]\nword = \"?!\"\ntext = \"t\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a word cannot start with a space"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\n[[entry]]\nword = \" a\"\ntext = \"t\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a text cannot be empty"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\n[[entry]]\nword = \"a\"\ntext = \"\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a text cannot hold control characters"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "description = \"d\"\n[[entry]]\nword = \"a\"\ntext = \"\\u001b[2J\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: a text line of 1021 characters is accepted"
+steps = [
+  { do = "write_file", path = "dicts/long.toml", content = "description = \"d\"\n[[entry]]\nword = \"a\"\ntext = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { stdout = "databases: 1\nentries: 1\n" } },
+]
+
+[[stage.test]]
+name = "R9: a text line of 1022 characters is refused"
+steps = [
+  { do = "write_file", path = "dicts/long.toml", content = "description = \"d\"\n[[entry]]\nword = \"a\"\ntext = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n" },
+  { do = "run", args = ["check", "--dicts", "dicts"], check = { exit = 2, stderr_contains = ["long.toml"] } },
+]
+
+[[stage.test]]
+name = "R9: serve refuses to start with a bad dictionary"
+steps = [
+  { do = "write_file", path = "dicts/broken.toml", content = "[" },
+  { do = "run", args = ["serve", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["broken.toml"] } },
+]
+
+[[stage.test]]
+name = "R10: SHOW DB lists databases in name order"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW DB\r\n" },
+  { do = "expect", conn = "a", data = "110 2 databases present\r\nanimals \"Animals\"\r\nplants \"Plants and \\\"trees\\\"\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "show databases\r\n" },
+  { do = "expect", conn = "a", data = "110 2 databases present\r\nanimals \"Animals\"\r\nplants \"Plants and \\\"trees\\\"\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R10: no databases"
+steps = [
+  { do = "make_dir", path = "dicts" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW DB\r\n" },
+  { do = "expect", conn = "a", data = "554 no databases present\r\n" },
+]
+
+[[stage.test]]
+name = "R10, R12: SHOW INFO, dot-stuffed"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW INFO animals\r\n" },
+  { do = "expect", conn = "a", data = "112 database information follows\r\nWritten for this tutorial.\r\n..dot first\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R10: without info, the description is sent"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW INFO plants\r\n" },
+  { do = "expect", conn = "a", data = "112 database information follows\r\nPlants and \"trees\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R10, R5: bad SHOW commands"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW INFO minerals\r\n" },
+  { do = "expect", conn = "a", data = "550 invalid database\r\n" },
+  { do = "send", conn = "a", data = "SHOW INFO *\r\n" },
+  { do = "expect", conn = "a", data = "550 invalid database\r\n" },
+  { do = "send", conn = "a", data = "SHOW INFO\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "SHOW\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "SHOW DB now\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "SHOW PRICES\r\n" },
+  { do = "expect", conn = "a", data = "503 parameter not implemented\r\n" },
+]
+
+[[stage]]
+id = "define"
+title = "Define a word"
+
+[[stage.test]]
+name = "R11: a definition"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE animals penguin\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n  A bird that swims instead of flying.\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R11, R12: a text line starting with a period is stuffed"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE plants penguin\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"Penguin\" plants \"Plants and \\\"trees\\\"\"\r\nPenguin\r\n..is also a variety of fig.\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R12: blank lines, and lines of periods"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE plants fig\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"fig\" plants \"Plants and \\\"trees\\\"\"\r\nfig\r\n\r\n...two dots\r\n..\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R11: case and punctuation are ignored"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "define  animals\t'P.E.N'\\GUIN\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n  A bird that swims instead of flying.\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R11: white space runs are one space"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE animals \"SEA   LION\"\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"sea lion\" animals \"Animals\"\r\nsea lion\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals sea-lion\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage.test]]
+name = "R11: every entry for a word, in file order"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE animals emu\r\n" },
+  { do = "expect", conn = "a", data = "150 2 definitions retrieved\r\n151 \"emu\" animals \"Animals\"\r\nemu, first sense\r\n.\r\n151 \"emu\" animals \"Animals\"\r\nemu, second sense\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R11: no match, and a word with an empty key"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE animals dodo\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals \"?!\"\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals \"\"\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage.test]]
+name = "R11, R5: bad database and parameter count"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE minerals penguin\r\n" },
+  { do = "expect", conn = "a", data = "550 invalid database\r\n" },
+  { do = "send", conn = "a", data = "DEFINE Animals penguin\r\n" },
+  { do = "expect", conn = "a", data = "550 invalid database\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals sea lion\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "DEFINE\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+]
+
+[[stage]]
+id = "search"
+title = "Search every database"
+
+[[stage.test]]
+name = "R13: * returns matches from all databases, in order"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE * penguin\r\n" },
+  { do = "expect", conn = "a", data = "150 2 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n  A bird that swims instead of flying.\r\n.\r\n151 \"Penguin\" plants \"Plants and \\\"trees\\\"\"\r\nPenguin\r\n..is also a variety of fig.\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R13: ! stops at the first database that matches"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE ! penguin\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n  A bird that swims instead of flying.\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R13: ! goes on when a database has nothing"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE ! fig\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"fig\" plants \"Plants and \\\"trees\\\"\"\r\nfig\r\n\r\n...two dots\r\n..\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R13: nothing anywhere"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE * dodo\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "DEFINE ! dodo\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage]]
+id = "match"
+title = "Match words with a strategy"
+
+[[stage.test]]
+name = "R14: exact"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals exact PENGUIN\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals exact pen\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage.test]]
+name = "R14: prefix across all databases"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH * prefix pen\r\n" },
+  { do = "expect", conn = "a", data = "152 2 matches found\r\nanimals \"penguin\"\r\nplants \"Penguin\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R14: ! stops at the first database"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH ! prefix pen\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH ! exact fig\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nplants \"fig\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R14: substring, and words with spaces are quoted"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals substring \"a l\"\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"sea lion\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals substring e\r\n" },
+  { do = "expect", conn = "a", data = "152 3 matches found\r\nanimals \"penguin\"\r\nanimals \"emu\"\r\nanimals \"sea lion\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R14: a headword is listed once"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals exact emu\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"emu\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R14: an empty key matches nothing"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH * prefix \"\"\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "MATCH * substring \"-\"\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage.test]]
+name = "R14, R5: database is checked before strategy"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH minerals soundex pen\r\n" },
+  { do = "expect", conn = "a", data = "550 invalid database\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals soundex pen\r\n" },
+  { do = "expect", conn = "a", data = "551 invalid strategy\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals Exact emu\r\n" },
+  { do = "expect", conn = "a", data = "551 invalid strategy\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals exact\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+]
+
+[[stage]]
+id = "fuzzy"
+title = "Suggest words that are one edit away"
+
+[[stage.test]]
+name = "R14: SHOW STRAT"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW STRAT\r\n" },
+  { do = "expect", conn = "a", data = "111 4 strategies available\r\nexact \"Match words exactly\"\r\nprefix \"Match word prefixes\"\r\nsubstring \"Match anywhere in the word\"\r\nlev \"Match words one edit away\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "show strategies\r\n" },
+  { do = "expect", conn = "a", data = "111 4 strategies available\r\nexact \"Match words exactly\"\r\nprefix \"Match word prefixes\"\r\nsubstring \"Match anywhere in the word\"\r\nlev \"Match words one edit away\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a missing, an extra and a wrong letter"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals lev pengin\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev penguiin\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev penguim\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev enguin\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev penguins\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R15: an exact word is zero edits away"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH * lev penguin\r\n" },
+  { do = "expect", conn = "a", data = "152 2 matches found\r\nanimals \"penguin\"\r\nplants \"Penguin\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R15: two edits are too many"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals lev pengiun\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev pengu\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals lev penguinss\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+]
+
+[[stage.test]]
+name = "R15: . is the default strategy"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH animals . pengin\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nanimals \"penguin\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R15: edits are counted in characters"
+steps = [
+  { do = "write_file", path = "dicts/fr.toml", content = "description = \"French\"\n[[entry]]\nword = \"été\"\ntext = \"summer\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "MATCH fr lev ete\r\n" },
+  { do = "expect", conn = "a", data = "552 no match\r\n" },
+  { do = "send", conn = "a", data = "MATCH fr lev étè\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\nfr \"été\"\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage]]
+id = "mime"
+title = "Negotiate MIME headers and describe the server"
+
+[[stage.test]]
+name = "R17: SHOW SERVER, default text"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\ndictr dictionary server\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R17, R12: SHOW SERVER with --info, line by line"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--info", "Hello.\n.hidden\n"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "show server\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\nHello.\r\n..hidden\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R16: after OPTION MIME, bodies start with an empty line"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "OPTION MIME\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\n\r\ndictr dictionary server\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "SHOW DB\r\n" },
+  { do = "expect", conn = "a", data = "110 2 databases present\r\n\r\nanimals \"Animals\"\r\nplants \"Plants and \\\"trees\\\"\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "SHOW INFO plants\r\n" },
+  { do = "expect", conn = "a", data = "112 database information follows\r\n\r\nPlants and \"trees\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "DEFINE animals penguin\r\n" },
+  { do = "expect", conn = "a", data = "150 1 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\n\r\npenguin\r\n  A bird that swims instead of flying.\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "MATCH animals exact emu\r\n" },
+  { do = "expect", conn = "a", data = "152 1 matches found\r\n\r\nanimals \"emu\"\r\n.\r\n250 ok\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R16: the option belongs to one connection"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "option mime\r\n" },
+  { do = "expect", conn = "a", data = "250 ok\r\n" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "b", data = "114 server information follows\r\ndictr dictionary server\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R5: other options"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "OPTION COMPRESS\r\n" },
+  { do = "expect", conn = "a", data = "503 parameter not implemented\r\n" },
+  { do = "send", conn = "a", data = "OPTION\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+  { do = "send", conn = "a", data = "OPTION MIME now\r\n" },
+  { do = "expect", conn = "a", data = "501 illegal parameters\r\n" },
+]
+
+[[stage]]
+id = "client"
+title = "Ask a server for a definition"
+
+[[stage.test]]
+name = "R24: waits for the greeting, then sends three lines"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "penguin", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect_silence", conn = "s", ms = 200 },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"penguin\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 1 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n  A bird.\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "From Animals (animals):\npenguin\n  A bird.\n" } },
+]
+
+[[stage.test]]
+name = "R24: two definitions, with --database"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "penguin", "-d", "*", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE * \"penguin\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 2 definitions retrieved\r\n151 \"penguin\" animals \"Animals\"\r\npenguin\r\n.\r\n151 \"Penguin\" plants \"Plants and \\\"trees\\\"\"\r\nPenguin\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "From Animals (animals):\npenguin\n\nFrom Plants and \"trees\" (plants):\nPenguin\n" } },
+]
+
+[[stage.test]]
+name = "R24: quotes and backslashes in the word are escaped"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "say \"hi\" \\o/", "--database", "animals", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE animals \"say \\\"hi\\\" \\\\o/\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n552 no match\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R25: an empty word is a usage error"
+steps = [
+  { do = "run", args = ["define", "", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: a word holding CRLF is a usage error"
+steps = [
+  { do = "run", args = ["define", "a\r\nQUIT", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: a word holding TAB is a usage error"
+steps = [
+  { do = "run", args = ["define", "a\tb", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: a database with a space is a usage error"
+steps = [
+  { do = "run", args = ["define", "a", "-d", "my db", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: a database with a quote is a usage error"
+steps = [
+  { do = "run", args = ["define", "a", "-d", "x\"", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R25: a line over 1024 characters is a usage error"
+steps = [
+  { do = "run", args = ["define", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: your client reads your server"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "run", args = ["define", "PENGUIN", "--port", "{port}"], check = { stdout = "From Animals (animals):\npenguin\n  A bird that swims instead of flying.\n" } },
+]
+
+[[stage]]
+id = "client-text"
+title = "Un-stuff, sanitize and report failures"
+
+[[stage.test]]
+name = "R26: stuffed periods are removed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"a\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 1 definitions retrieved\r\n151 \"a\" x \"X\"\r\n..hidden\r\n...\r\n..\r\n\r\nend.\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "From X (x):\n.hidden\n..\n.\n\nend.\n" } },
+]
+
+[[stage.test]]
+name = "R26: control characters become ?, other text is kept"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"a\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 1 definitions retrieved\r\n151 \"a\" x \"X\u001b\"\r\ncafé\t\u001b[2J\u0007\rz\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "From X? (x):\ncafé\t?[2J???z\n" } },
+]
+
+[[stage.test]]
+name = "R26: bytes that are not UTF-8 become ?"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "server", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW SERVER\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n114 follows\r\n" },
+  { do = "send", conn = "s", hex = "61 ff 62 0d 0a 2e 0d 0a" },
+  { do = "send", conn = "s", data = "250 ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "a?b\n" } },
+]
+
+[[stage.test]]
+name = "R28: no match is status 3 with nothing on stdout"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "dodo", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"dodo\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n552 no match\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["no match"] } },
+]
+
+[[stage.test]]
+name = "R29: an unexpected status is reported"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "-d", "nope", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE nope \"a\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n550 invalid database\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["550 invalid database"] } },
+]
+
+[[stage.test]]
+name = "R29: a refusal instead of a greeting"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "420 server temporarily unavailable\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["420"] } },
+]
+
+[[stage.test]]
+name = "R29: the status line is made safe"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "530 go\u001baway\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["530 go?away"] } },
+]
+
+[[stage.test]]
+name = "R24: a failing CLIENT reply is ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "dodo", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"dodo\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "500 what?\r\n552 no match\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+]
+
+[[stage]]
+id = "client-more"
+title = "Match and show"
+
+[[stage.test]]
+name = "R27: match prints one line per word"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["match", "pen", "-d", "*", "-s", "prefix", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nMATCH * prefix \"pen\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n152 2 matches found\r\nanimals \"penguin\"\r\nplants \"sea \\\"lion\\\"\"\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "animals: penguin\nplants: sea \"lion\"\n" } },
+]
+
+[[stage.test]]
+name = "R27: match defaults to ! and ."
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["match", "pen", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nMATCH ! . \"pen\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n552 no match\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R27: show db"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "db", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW DB\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n110 2 databases present\r\nanimals \"Animals\"\r\nwn \"WordNet \\\"3\\\"\"\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "animals: Animals\nwn: WordNet \"3\"\n" } },
+]
+
+[[stage.test]]
+name = "R27: show strat, unquoted description"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "strat", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW STRAT\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n111 1 strategies available\r\nexact exactly\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "exact: exactly\n" } },
+]
+
+[[stage.test]]
+name = "R27: show info"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "info", "animals", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW INFO animals\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n112 database information follows\r\none\r\n..two\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "one\n.two\n" } },
+]
+
+[[stage.test]]
+name = "R27: show server"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "server", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW SERVER\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n114 server information follows\r\nhello\r\n.\r\n250 ok\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R28: no databases"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "db", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW DB\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n554 no databases present\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["no databases"] } },
+]
+
+[[stage.test]]
+name = "R28: no strategies"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "strat", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW STRAT\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n555 no strategies\r\n221 bye\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["no strategies"] } },
+]
+
+[[stage.test]]
+name = "R25: a bad database for show info is a usage error"
+steps = [
+  { do = "run", args = ["show", "info", "a b", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Survive a slow, broken or endless server"
+
+[[stage.test]]
+name = "R30: nothing is listening"
+steps = [
+  { do = "run", args = ["define", "a", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R31: closed before the greeting"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R31: closed in the middle of a text"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"a\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 1 definitions retrieved\r\n151 \"a\" x \"X\"\r\nhalf\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R31: closed before the final 250"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "server", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW SERVER\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n114 follows\r\nhello\r\n.\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R32: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R32: the timeout covers the whole session"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "a", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "2" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "s", data = "20 " },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "s", data = "slow <1@x>" },
+  { do = "pause", ms = 400 },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R33: a reply over --max-size"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "server", "--max-size", "200", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 fake server <mime> <1@fake>\r\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nSHOW SERVER\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n114 follows\r\n" },
+  { do = "send", conn = "s", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n", repeat = 10 },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R33: an endless line is cut off too"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "server", "--max-size", "200", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "x", repeat = 300 },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R34: a reply in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["define", "penguin", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "22" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "0 hi <1@x>\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "\n" },
+  { do = "expect", conn = "s", data = "CLIENT dictr\r\nDEFINE ! \"penguin\"\r\nQUIT\r\n" },
+  { do = "send", conn = "s", data = "250 ok\r\n150 1 definitions retrieved\r\n151 \"penguin\" ani" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "mals \"Animals\"\r\npenguin\r\n  A bi" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "rd.\r\n." },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "\r\n250" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = " ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "From Animals (animals):\npenguin\n  A bird.\n" } },
+]
+
+[[stage]]
+id = "concurrency"
+title = "Serve many clients, within limits"
+
+[[stage.test]]
+name = "R18: an idle client delays nobody"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STAT" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "210 ok\r\n" },
+  { do = "send", conn = "a", data = "US\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R19: a client over the limit gets 420"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "420 server temporarily unavailable\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R19: a finished connection frees its place"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R20: an idle connection is closed after the timeout"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: dripping bytes does not extend the deadline"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "S" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "a", data = "T" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "a", data = "A" },
+  { do = "pause", ms = 600 },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: each command gets its own time"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R21: an abrupt disconnect does not stop the server"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "DEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\nDEFINE * penguin\r\n" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "210 ok\r\n" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R35: the server reads the file"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ndicts = \"dicts\"\nport = {port}\ninfo = \"from file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "dictr.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\nfrom file\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R35: the environment beats the file"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ndicts = \"dicts\"\nport = {port}\ninfo = \"from file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "dictr.toml"], env = { DICTR_INFO = "from env" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\nfrom env\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R35: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ndicts = \"dicts\"\nport = {port}\ninfo = \"from file\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "dictr.toml", "--info", "from flag"], env = { DICTR_INFO = "from env" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "SHOW SERVER\r\n" },
+  { do = "expect", conn = "a", data = "114 server information follows\r\nfrom flag\r\n.\r\n250 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R35: environment variables alone"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { DICTR_DICTS = "dicts", DICTR_PORT = "{port}", DICTR_HOST = "127.0.0.1" } },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+]
+
+[[stage.test]]
+name = "R35: DICTR_CONFIG names the file, and check reads it"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ndicts = \"dicts\"\nport = {port}\ninfo = \"from file\"\n" },
+  { do = "run", args = ["check"], env = { DICTR_CONFIG = "dictr.toml" }, check = { stdout = "databases: 2\nentries: 6\n" } },
+]
+
+[[stage.test]]
+name = "R35: the client uses the [client] table"
+steps = [
+  { do = "write_file", path = "dictr.toml", content = "[server]\nport = 1\n[client]\nport = {port}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["show", "db", "--config", "dictr.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+]
+
+[[stage.test]]
+name = "R35: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ncolour = 1\n" },
+  { do = "run", args = ["serve", "--config", "dictr.toml", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R35: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[daemon]\n" },
+  { do = "run", args = ["serve", "--config", "dictr.toml", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["daemon"] } },
+]
+
+[[stage.test]]
+name = "R35: a wrong type is refused"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\nport = \"x\"\n" },
+  { do = "run", args = ["serve", "--config", "dictr.toml", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["port"] } },
+]
+
+[[stage.test]]
+name = "R35: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\nmax_connections = 0\n" },
+  { do = "run", args = ["serve", "--config", "dictr.toml", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["max_connections"] } },
+]
+
+[[stage.test]]
+name = "R35: a control character in info is refused"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "write_file", path = "dictr.toml", content = "[server]\ninfo = \"\\u001b\"\n" },
+  { do = "run", args = ["serve", "--config", "dictr.toml", "--dicts", "dicts", "--port", "{port}"], check = { exit = 2, stderr_contains = ["info"] } },
+]
+
+[[stage.test]]
+name = "R35: a config file that cannot be read"
+steps = [
+  { do = "run", args = ["check", "--config", "absent.toml"], check = { exit = 2, stderr_contains = ["absent.toml"] } },
+]
+
+[[stage.test]]
+name = "R35: serve needs a dictionary directory"
+steps = [
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 2, stderr_contains = ["dicts"] } },
+]
+
+[[stage.test]]
+name = "R35: values out of range are usage errors"
+steps = [
+  { do = "run", args = ["define", "a", "--port", "0"], check = { exit = 2 } },
+  { do = "run", args = ["define", "a", "--timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["define", "a", "--max-size", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--dicts", "d", "--max-connections", "0"], check = { exit = 2 } },
+  { do = "run", args = ["show", "db"], env = { DICTR_PORT = "70000" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R23: an idle session is told 421, and the exit status is 0"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "210 ok\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "421 server shutting down\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R23: every open session is told"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "connect", conn = "b" },
+  { do = "expect_line", conn = "b", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "210 ok\r\n" },
+  { do = "send", conn = "a", data = "STAT" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "421 server shutting down\r\n" },
+  { do = "expect", conn = "b", data = "421 server shutting down\r\n" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R23: with no sessions, it just exits"
+steps = [
+  { do = "write_file", path = "dicts/plants.toml", content = "description = 'Plants and \"trees\"'\n\n[[entry]]\nword = \"Penguin\"\ntext = \"Penguin\\n.is also a variety of fig.\"\n\n[[entry]]\nword = \"fig\"\ntext = \"fig\\r\\n\\n..two dots\\n.\"\n" },
+  { do = "write_file", path = "dicts/animals.toml", content = "description = \"Animals\"\ninfo = \"\"\"\nWritten for this tutorial.\n.dot first\n\"\"\"\n\n[[entry]]\nword = \"penguin\"\ntext = \"\"\"\npenguin\n  A bird that swims instead of flying.\n\"\"\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, first sense\"\n\n[[entry]]\nword = \"sea lion\"\ntext = \"sea lion\"\n\n[[entry]]\nword = \"emu\"\ntext = \"emu, second sense\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dicts", "dicts", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_line", conn = "a", prefix = "220 ", contains = [" <mime> <"], suffix = "@dictr>" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "221 closing connection\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]

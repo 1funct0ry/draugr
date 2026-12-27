@@ -1,0 +1,1344 @@
+name = "Key-value store"
+
+[[stage]]
+id = "start"
+title = "Listen and answer PING"
+
+[[stage.test]]
+name = "R1: --help lists the serve command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["stash"] } },
+]
+
+[[stage.test]]
+name = "R2: the address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R6: PING is answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R3: a port out of range is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--port", "70000"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a taken port is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 3, stderr_contains = ["{port}"] } },
+]
+
+[[stage]]
+id = "lines"
+title = "Frame lines and report errors"
+
+[[stage.test]]
+name = "R5: a command split across reads"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PI" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "NG\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R5: several commands in one write are answered in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\nPING\r\nPING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n", repeat = 3 },
+]
+
+[[stage.test]]
+name = "R5: a bare LF ends a line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\nPING\n" },
+  { do = "expect", conn = "a", data = "PONG\r\nPONG\r\n" },
+]
+
+[[stage.test]]
+name = "R6: command names are accepted in any case"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ping\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "send", conn = "a", data = "PiNg\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R7: unknown commands and empty lines keep the connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "FETCH k\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "PINGS\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R7: extra words are wrong arguments"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING now\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "PING \r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "QUIT now\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R6: QUIT says BYE, closes, and ignores what follows"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\nQUIT\r\nPING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\nBYE\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R5: a client that closes mid-line gets nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PI" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a line of 8192 bytes is still read"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a", repeat = 8190 },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R15: 8192 bytes without LF are refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a", repeat = 8192 },
+  { do = "expect", conn = "a", data = "ERR line too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R15: the error reaches a client that is still sending"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a", repeat = 100000 },
+  { do = "expect", conn = "a", data = "ERR line too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "store"
+title = "SET, GET and DEL"
+
+[[stage.test]]
+name = "R8: a missing key"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "DEL k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R8: store, replace, read and delete"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k one\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE one\r\n" },
+  { do = "send", conn = "a", data = "SET k two\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE two\r\n" },
+  { do = "send", conn = "a", data = "DEL k\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a value is the rest of the line, spaces and all"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k hello  big world \r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE hello  big world \r\n" },
+  { do = "send", conn = "a", data = "SET s  two\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET s\r\n" },
+  { do = "expect", conn = "a", data = "VALUE  two\r\n" },
+  { do = "send", conn = "a", data = "SET e \r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET e\r\n" },
+  { do = "expect", conn = "a", data = "VALUE \r\n" },
+]
+
+[[stage.test]]
+name = "R8: values are bytes, not text"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "53 45 54 20 6b 20 ff 00 0d 0a" },
+  { do = "expect", conn = "a", data = "ERR bad value\r\n" },
+  { do = "send", conn = "a", hex = "53 45 54 20 6b 20 ff fe 09 80 0d 0a" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", hex = "56 41 4c 55 45 20 ff fe 09 80 0d 0a" },
+]
+
+[[stage.test]]
+name = "R8: keys are case-sensitive"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET Name a\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET name\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "get Name\r\n" },
+  { do = "expect", conn = "a", data = "VALUE a\r\n" },
+]
+
+[[stage.test]]
+name = "R11: the store outlives a connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k kept\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "GET k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE kept\r\n" },
+]
+
+[[stage.test]]
+name = "R7: the wrong number of words"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET a b\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET  a\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET a \r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "SET k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "SET  k v\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "DEL\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R7: keys are visible ASCII, at most 256 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET a\tb\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+  { do = "send", conn = "a", data = "SET k\u00e9 v\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+  { do = "send", conn = "a", data = "GET " },
+  { do = "send", conn = "a", data = "k", repeat = 257 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+  { do = "send", conn = "a", data = "GET " },
+  { do = "send", conn = "a", data = "k", repeat = 256 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R7: CR and NUL may not be in a value, and nothing changes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k old\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET k a\rb\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad value\r\n" },
+  { do = "send", conn = "a", data = "SET k a\u0000b\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad value\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE old\r\n" },
+]
+
+[[stage.test]]
+name = "R7: the key is checked before the value"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a\tb c\rd\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+]
+
+[[stage]]
+id = "shared"
+title = "One store, many clients"
+
+[[stage.test]]
+name = "R13: an idle connection does not delay another"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R13: half a line does not delay another"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "SET k b\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "GET k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE b\r\n" },
+  { do = "send", conn = "a", data = "a\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "GET k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE a\r\n" },
+]
+
+[[stage.test]]
+name = "R11: every connection sees the same store"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "a", data = "SET k from-a\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "GET k\r\n" },
+  { do = "expect", conn = "b", data = "VALUE from-a\r\n" },
+  { do = "send", conn = "b", data = "DEL k\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R12: many clients write at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "race", parts = [
+    { conn = "a", send = "SET a 1\r\nGET a\r\n", repeat = 2000, expect = "OK\r\nVALUE 1\r\n" },
+    { conn = "b", send = "SET b 2\r\nGET b\r\n", repeat = 2000, expect = "OK\r\nVALUE 2\r\n" },
+    { conn = "c", send = "SET c 3\r\nDEL c\r\n", repeat = 2000, expect = "OK\r\nOK\r\n" },
+  ] },
+]
+
+[[stage.test]]
+name = "R18: a client that vanishes does not stop the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k v\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n", repeat = 2000 },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+]
+
+[[stage]]
+id = "atomic"
+title = "Change values atomically"
+
+[[stage.test]]
+name = "R9: ADD stores only if absent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ADD k first\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "ADD k second\r\n" },
+  { do = "expect", conn = "a", data = "EXISTS\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE first\r\n" },
+]
+
+[[stage.test]]
+name = "R9: APPEND creates and extends"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND k ab\r\n" },
+  { do = "expect", conn = "a", data = "LENGTH 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND k  c\r\n" },
+  { do = "expect", conn = "a", data = "LENGTH 4\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE ab c\r\n" },
+  { do = "send", conn = "a", data = "APPEND k \r\n" },
+  { do = "expect", conn = "a", data = "LENGTH 4\r\n" },
+]
+
+[[stage.test]]
+name = "R9: INCR counts from zero"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "INCR n 10\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 11\r\n" },
+  { do = "send", conn = "a", data = "INCR n -20\r\n" },
+  { do = "expect", conn = "a", data = "VALUE -9\r\n" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE -9\r\n" },
+  { do = "send", conn = "a", data = "SET m 007\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR m\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 8\r\n" },
+  { do = "send", conn = "a", data = "GET m\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 8\r\n" },
+]
+
+[[stage.test]]
+name = "R9: INCR refuses what is not a number"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET w word\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR w\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "SET p +1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR p\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "SET s  1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR s\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "INCR n +1\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "INCR n x\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "GET w\r\n" },
+  { do = "expect", conn = "a", data = "VALUE word\r\n" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R9: INCR does not wrap around"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET n 9223372036854775807\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "ERR overflow\r\n" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 9223372036854775807\r\n" },
+  { do = "send", conn = "a", data = "SET m -9223372036854775808\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR m -1\r\n" },
+  { do = "expect", conn = "a", data = "ERR overflow\r\n" },
+  { do = "send", conn = "a", data = "INCR m\r\n" },
+  { do = "expect", conn = "a", data = "VALUE -9223372036854775807\r\n" },
+]
+
+[[stage.test]]
+name = "R7: wrong words for the new commands"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "INCR\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "INCR n 1 2\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "INCR n \r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "ADD k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "APPEND k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+]
+
+[[stage.test]]
+name = "R12: no increment is lost"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "race", parts = [
+    { conn = "a", send = "INCR n\r\n", repeat = 5000, lines = 5000, prefix = "VALUE " },
+    { conn = "b", send = "INCR n\r\n", repeat = 5000, lines = 5000, prefix = "VALUE " },
+    { conn = "c", send = "INCR n\r\n", repeat = 5000, lines = 5000, prefix = "VALUE " },
+    { conn = "d", send = "INCR n\r\n", repeat = 5000, lines = 5000, prefix = "VALUE " },
+  ] },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 20000\r\n" },
+]
+
+[[stage.test]]
+name = "R12: no append is lost"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "race", parts = [
+    { conn = "a", send = "APPEND k x\r\n", repeat = 1000, lines = 1000, prefix = "LENGTH " },
+    { conn = "b", send = "APPEND k x\r\n", repeat = 1000, lines = 1000, prefix = "LENGTH " },
+    { conn = "c", send = "APPEND k x\r\n", repeat = 1000, lines = 1000, prefix = "LENGTH " },
+    { conn = "d", send = "APPEND k x\r\n", repeat = 1000, lines = 1000, prefix = "LENGTH " },
+  ] },
+  { do = "send", conn = "a", data = "APPEND k \r\n" },
+  { do = "expect", conn = "a", data = "LENGTH 4000\r\n" },
+]
+
+[[stage]]
+id = "keys"
+title = "Work with several keys"
+
+[[stage.test]]
+name = "R10: RENAME moves a value"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET b 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "RENAME a b\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET a\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "GET b\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "RENAME b b\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET b\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "RENAME a b\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "GET b\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "RENAME z z\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R10: EXISTS counts every argument"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "EXISTS a\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 1\r\n" },
+  { do = "send", conn = "a", data = "EXISTS a b a\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 2\r\n" },
+  { do = "send", conn = "a", data = "EXISTS b\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 0\r\n" },
+]
+
+[[stage.test]]
+name = "R10: SIZE and KEYS"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SIZE\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 0\r\n" },
+  { do = "send", conn = "a", data = "KEYS\r\n" },
+  { do = "expect", conn = "a", data = "END\r\n" },
+  { do = "send", conn = "a", data = "SET b 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET ab 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET B 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SIZE\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 4\r\n" },
+  { do = "send", conn = "a", data = "KEYS\r\n" },
+  { do = "expect", conn = "a", data = "KEY B\r\nKEY a\r\nKEY ab\r\nKEY b\r\nEND\r\n" },
+  { do = "send", conn = "a", data = "KEYS a\r\n" },
+  { do = "expect", conn = "a", data = "KEY a\r\nKEY ab\r\nEND\r\n" },
+  { do = "send", conn = "a", data = "KEYS zz\r\n" },
+  { do = "expect", conn = "a", data = "END\r\n" },
+]
+
+[[stage.test]]
+name = "R7: wrong words and bad keys"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "RENAME a\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "EXISTS\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "SIZE x\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "KEYS a b\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "KEYS \r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "KEYS a\tb\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+  { do = "send", conn = "a", data = "RENAME a b\tc\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad key\r\n" },
+  { do = "send", conn = "a", data = "EXISTS k k k k k k k k k k k k k k k k k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "EXISTS k k k k k k k k k k k k k k k k\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 0\r\n" },
+]
+
+[[stage.test]]
+name = "R12: a RENAME is never seen half done"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET x v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "race", parts = [
+    { conn = "a", send = "RENAME x y\r\nRENAME y x\r\n", repeat = 3000, expect = "OK\r\nOK\r\n" },
+    { conn = "b", send = "EXISTS x y\r\n", repeat = 3000, expect = "COUNT 1\r\n" },
+    { conn = "c", send = "EXISTS y x\r\n", repeat = 3000, expect = "COUNT 1\r\n" },
+  ] },
+]
+
+[[stage]]
+id = "limits"
+title = "Bound everything"
+
+[[stage.test]]
+name = "R15: a value over max_value is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "send", conn = "a", data = "v", repeat = 4096 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "send", conn = "a", data = "v", repeat = 4097 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "APPEND k x\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "APPEND k \r\n" },
+  { do = "expect", conn = "a", data = "LENGTH 4096\r\n" },
+]
+
+[[stage.test]]
+name = "R15: --max-value applies to every change"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-value", "4"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k 12345\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "SET k 123\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "APPEND k 45\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 123\r\n" },
+  { do = "send", conn = "a", data = "ADD j 12345\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "SET n 9999\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 9999\r\n" },
+]
+
+[[stage.test]]
+name = "R15: a large max_value raises the line limit"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-value", "20000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "send", conn = "a", data = "v", repeat = 20000 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "v", repeat = 20512 },
+  { do = "expect", conn = "a", data = "ERR line too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R15: a full store takes no new keys"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-keys", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET b 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET c 3\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+  { do = "send", conn = "a", data = "ADD c 3\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+  { do = "send", conn = "a", data = "ADD a 3\r\n" },
+  { do = "expect", conn = "a", data = "EXISTS\r\n" },
+  { do = "send", conn = "a", data = "INCR c\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+  { do = "send", conn = "a", data = "APPEND c x\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+  { do = "send", conn = "a", data = "SET a again\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR b\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 3\r\n" },
+  { do = "send", conn = "a", data = "RENAME a c\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SIZE\r\n" },
+  { do = "expect", conn = "a", data = "COUNT 2\r\n" },
+  { do = "send", conn = "a", data = "DEL c\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET d 4\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R16: a connection over the limit is told and closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "ERR busy\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R16: a finished connection frees its place"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "BYE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PING\r\n" },
+  { do = "expect", conn = "c", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R17: an idle connection is closed silently"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "pause", ms = 1500 },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: a line that takes too long"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "v" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR timeout\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "GET k\r\n" },
+  { do = "expect", conn = "b", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R17: idle time does not count against a line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R3: limits out of range are usage errors"
+steps = [
+  { do = "run", args = ["serve", "--max-keys", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-value", "1048577"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-connections", "1025"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--idle-timeout", "86401"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "readers"
+title = "Never hold the lock while waiting"
+
+[[stage.test]]
+name = "R13: a client that does not read its replies blocks no writer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-value", "65536", "--timeout", "60"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET big " },
+  { do = "send", conn = "a", data = "v", repeat = 60000 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET big\r\n", repeat = 500 },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "SET x 1\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "SET big small\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "DEL x\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a long listing that is not read blocks no writer"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "60"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET 00kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 01kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 02kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 03kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 04kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 05kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 06kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 07kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 08kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 09kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 10kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 11kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 12kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 13kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 14kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 15kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 16kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 17kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 18kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 19kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 20kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 21kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 22kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 23kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 24kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 25kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 26kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 27kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 28kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 29kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 30kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 31kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 32kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 33kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 34kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 35kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 36kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 37kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 38kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET 39kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk v\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "KEYS\r\n", repeat = 3000 },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "SET x 1\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "b", data = "DEL x\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R14: readers and a writer together"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k aaaa\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "race", parts = [
+    { conn = "a", send = "SET k bbbb\r\nSET k aaaa\r\n", repeat = 2000, expect = "OK\r\nOK\r\n" },
+    { conn = "b", send = "GET k\r\n", repeat = 4000, lines = 4000, prefix = "VALUE " },
+    { conn = "c", send = "EXISTS k\r\n", repeat = 4000, expect = "COUNT 1\r\n" },
+  ] },
+]
+
+[[stage]]
+id = "client"
+title = "Be the client too"
+
+[[stage.test]]
+name = "R19: ping, set and get"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["ping", "--port", "{port}"], check = { stdout = "PONG\n" } },
+  { do = "run", args = ["set", "--port", "{port}", "greeting", "hello big world"], check = { stdout = "" } },
+  { do = "run", args = ["get", "--port", "{port}", "greeting"], check = { stdout = "hello big world\n" } },
+]
+
+[[stage.test]]
+name = "R19: no is exit status 1"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["get", "--port", "{port}", "k"], check = { exit = 1, stdout = "", stderr_contains = ["not found"] } },
+  { do = "run", args = ["del", "--port", "{port}", "k"], check = { exit = 1, stderr_contains = ["not found"] } },
+  { do = "run", args = ["rename", "--port", "{port}", "k", "j"], check = { exit = 1, stderr_contains = ["not found"] } },
+  { do = "run", args = ["add", "--port", "{port}", "k", "v"], check = { stdout = "" } },
+  { do = "run", args = ["add", "--port", "{port}", "k", "w"], check = { exit = 1, stderr_contains = ["already exists"] } },
+  { do = "run", args = ["del", "--port", "{port}", "k"], check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: numbers and lengths"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["incr", "--port", "{port}", "n"], check = { stdout = "1\n" } },
+  { do = "run", args = ["incr", "--port", "{port}", "n", "-5"], check = { stdout = "-4\n" } },
+  { do = "run", args = ["append", "--port", "{port}", "s", "abc"], check = { stdout = "3\n" } },
+  { do = "run", args = ["exists", "--port", "{port}", "n", "s", "z"], check = { stdout = "2\n" } },
+  { do = "run", args = ["exists", "--port", "{port}", "z"], check = { stdout = "0\n" } },
+  { do = "run", args = ["size", "--port", "{port}"], check = { stdout = "2\n" } },
+]
+
+[[stage.test]]
+name = "R19: keys and rename"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["keys", "--port", "{port}"], check = { stdout = "" } },
+  { do = "run", args = ["set", "--port", "{port}", "b", "2"], check = { stdout = "" } },
+  { do = "run", args = ["set", "--port", "{port}", "ab", "1"], check = { stdout = "" } },
+  { do = "run", args = ["set", "--port", "{port}", "a", "0"], check = { stdout = "" } },
+  { do = "run", args = ["keys", "--port", "{port}"], check = { stdout = "a\nab\nb\n" } },
+  { do = "run", args = ["keys", "--port", "{port}", "a"], check = { stdout = "a\nab\n" } },
+  { do = "run", args = ["rename", "--port", "{port}", "b", "c"], check = { stdout = "" } },
+  { do = "run", args = ["get", "--port", "{port}", "c"], check = { stdout = "2\n" } },
+]
+
+[[stage.test]]
+name = "R19: a server error is exit status 3"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["set", "--port", "{port}", "w", "word"], check = { stdout = "" } },
+  { do = "run", args = ["incr", "--port", "{port}", "w"], check = { exit = 3, stdout = "", stderr_contains = ["not an integer"] } },
+]
+
+[[stage.test]]
+name = "R19: one command on the wire"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}", "k"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "GET k\r\n" },
+  { do = "send", conn = "s", data = "VAL" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "UE split\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "split\n" } },
+]
+
+[[stage.test]]
+name = "R19: a listing arrives in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["keys", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "KEYS\r\n" },
+  { do = "send", conn = "s", data = "KEY a\r\nKE" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "Y b\r\nEND\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "a\nb\n" } },
+]
+
+[[stage.test]]
+name = "R19: a connection lost before the reply"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--port", "{port}", "k"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "GET k\r\n" },
+  { do = "send", conn = "s", data = "VALUE ha" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["ping", "--port", "{port}", "--timeout", "1"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R19: no server"
+steps = [
+  { do = "run", args = ["ping", "--port", "{port}"], check = { exit = 3, stderr_contains = ["{port}"] } },
+]
+
+[[stage.test]]
+name = "R20: arguments that the protocol cannot carry"
+steps = [
+  { do = "run", args = ["get", "--port", "{port}", "two words"], check = { exit = 2 } },
+  { do = "run", args = ["get", "--port", "{port}", ""], check = { exit = 2 } },
+  { do = "run", args = ["set", "--port", "{port}", "k", "a\r\nDEL x"], check = { exit = 2 } },
+  { do = "run", args = ["set", "--port", "{port}", "k", "a\nb"], check = { exit = 2 } },
+  { do = "run", args = ["append", "--port", "{port}", "k", "a\rb"], check = { exit = 2 } },
+  { do = "run", args = ["del", "--port", "{port}", "a\nb"], check = { exit = 2 } },
+  { do = "run", args = ["incr", "--port", "{port}", "n", "x"], check = { exit = 2 } },
+  { do = "run", args = ["keys", "--port", "{port}", "a b"], check = { exit = 2 } },
+  { do = "run", args = ["exists", "--port", "{port}", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shell"
+title = "A shell"
+
+[[stage.test]]
+name = "R21: replies come back line by line"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["shell", "--port", "{port}"], stdin = "set a 1 2\nget a\nkeys\nbogus\n\nget zz\nquit\nset a lost\n", check = { stdout = "OK\nVALUE 1 2\nKEY a\nEND\nERR unknown command\nNOT_FOUND\nBYE\n" } },
+  { do = "run", args = ["get", "--port", "{port}", "a"], check = { stdout = "1 2\n" } },
+]
+
+[[stage.test]]
+name = "R21: the end of input ends the shell"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["shell", "--port", "{port}"], stdin = "ping\r\nkeys\n", check = { stdout = "PONG\nEND\n" } },
+]
+
+[[stage.test]]
+name = "R21: each reply is printed before the next line is read"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "spawn", id = "sh", args = ["shell", "--port", "{port}"], stdin_open = true },
+  { do = "stdin_send", id = "sh", data = "ping\n" },
+  { do = "expect_stdout", id = "sh", data = "PONG\n" },
+  { do = "stdin_send", id = "sh", data = "incr n\n" },
+  { do = "expect_stdout", id = "sh", data = "VALUE 1\n" },
+  { do = "stdin_close", id = "sh" },
+  { do = "wait", id = "sh" },
+]
+
+[[stage.test]]
+name = "R21: a server that goes away is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "sh", args = ["shell", "--port", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "stdin_send", id = "sh", data = "ping\n" },
+  { do = "expect", conn = "s", data = "ping\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "sh", check = { exit = 3 } },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R3: both sides read their table"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[server]\nport = {port}\nmax_value = 3\nmax_keys = 1\n\n[client]\nport = {port}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "stash.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k 1234\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "SET k 123\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET j 1\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+  { do = "run", args = ["get", "--config", "stash.toml", "k"], check = { stdout = "123\n" } },
+]
+
+[[stage.test]]
+name = "R3: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[server]\nmax_value = 1\nmax_keys = 1\nport = {port2}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "stash.toml", "--max-value", "5"], env = { STASH_PORT = "{port}", STASH_MAX_VALUE = "2" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k 12345\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET j 1\r\n" },
+  { do = "expect", conn = "a", data = "ERR store full\r\n" },
+]
+
+[[stage.test]]
+name = "R3: the environment names the file and the port"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[client]\nport = {port2}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "close", conn = "a" },
+  { do = "run", args = ["ping"], env = { STASH_CONFIG = "stash.toml", STASH_PORT = "{port}" }, check = { stdout = "PONG\n" } },
+  { do = "run", args = ["ping"], env = { STASH_CONFIG = "stash.toml" }, check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R3: an unknown key in the file is an error"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[server]\nmax_key = 1\n" },
+  { do = "run", args = ["serve", "--config", "stash.toml"], check = { exit = 2, stderr_contains = ["max_key"] } },
+]
+
+[[stage.test]]
+name = "R3: an unknown table in the file is an error"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[sever]\n" },
+  { do = "run", args = ["serve", "--config", "stash.toml"], check = { exit = 2, stderr_contains = ["sever"] } },
+]
+
+[[stage.test]]
+name = "R3: a wrong type in the file is an error"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[server]\nport = \"x\"\n" },
+  { do = "run", args = ["serve", "--config", "stash.toml"], check = { exit = 2, stderr_contains = ["port"] } },
+]
+
+[[stage.test]]
+name = "R3: a value out of range in the file is an error"
+steps = [
+  { do = "write_file", path = "stash.toml", content = "[server]\nmax_connections = 0\n" },
+  { do = "run", args = ["serve", "--config", "stash.toml"], check = { exit = 2, stderr_contains = ["max_connections"] } },
+]
+
+[[stage.test]]
+name = "R3: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["serve", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly"
+
+[[stage.test]]
+name = "R4: Ctrl-C closes idle connections and exits"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "PING\r\n" },
+  { do = "expect", conn = "b", data = "PONG\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R4: half a command is dropped"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "PING\r\n" },
+  { do = "expect", conn = "a", data = "PONG\r\n" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R4: with no connections it just exits"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "QUIT\r\n" },
+  { do = "expect", conn = "a", data = "BYE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R4: a client that will not read does not hold it up"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-value", "65536", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET big " },
+  { do = "send", conn = "a", data = "v", repeat = 60000 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET big\r\n", repeat = 500 },
+  { do = "pause", ms = 500 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]

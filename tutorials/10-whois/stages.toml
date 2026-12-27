@@ -1,0 +1,954 @@
+name = "WHOIS client and server"
+
+[[stage]]
+id = "query"
+title = "Ask a server"
+
+[[stage.test]]
+name = "R30: --help lists the query command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["query"] } },
+]
+
+[[stage.test]]
+name = "R30: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["nicname"] } },
+]
+
+[[stage.test]]
+name = "R28: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1, R3: the query is sent with CRLF and the reply printed with plain newlines"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "domain: EXAMPLE.TEST\r\nstatus: ACTIVE\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "domain: EXAMPLE.TEST\nstatus: ACTIVE\n" } },
+]
+
+[[stage.test]]
+name = "R1: a query with spaces inside is sent unchanged"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "n 192.0.2.1", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "n 192.0.2.1\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R4: a reply sent in pieces is printed whole"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "doma" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "in: X\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "\nlast" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "domain: X\nlast\n" } },
+]
+
+[[stage.test]]
+name = "R3: control characters are replaced, tab and UTF-8 are kept"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", hex = "1b 5b 32 4a 63 61 66 c3 a9 09 ff 00 7f c2 9b 0d 0a" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "?[2Jcaf\u00e9\t\ufffd???\n" } },
+]
+
+[[stage]]
+id = "client-limits"
+title = "Fail cleanly"
+
+[[stage.test]]
+name = "R2: a query that is empty is a usage error"
+steps = [
+  { do = "run", args = ["query", "", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 2, stderr_contains = ["invalid query"] } },
+]
+
+[[stage.test]]
+name = "R2: a query with a leading space is a usage error"
+steps = [
+  { do = "run", args = ["query", " a", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 2, stderr_contains = ["invalid query"] } },
+]
+
+[[stage.test]]
+name = "R2: a query that is line break is a usage error"
+steps = [
+  { do = "run", args = ["query", "a\r\nb", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 2, stderr_contains = ["invalid query"] } },
+]
+
+[[stage.test]]
+name = "R2: a query that is non-ASCII is a usage error"
+steps = [
+  { do = "run", args = ["query", "caf\u00e9", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 2, stderr_contains = ["invalid query"] } },
+]
+
+[[stage.test]]
+name = "R2: a query that is 256 bytes is a usage error"
+steps = [
+  { do = "run", args = ["query", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 2, stderr_contains = ["invalid query"] } },
+]
+
+[[stage.test]]
+name = "R2: a query of 255 bytes is sent"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R9: nothing listening is reported with the server"
+steps = [
+  { do = "run", args = ["query", "x", "--server", "127.0.0.1", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R6: a server that never answers the connection is given up on"
+steps = [
+  { do = "stall", id = "hole" },
+  { do = "run", args = ["query", "x", "--server", "127.0.0.1", "--port", "{port}", "--timeout", "1"], check = { exit = 1, stderr_contains = ["timed out", "127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R5: a reply of no bytes is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["empty reply"] } },
+]
+
+[[stage.test]]
+name = "R6: a server that never closes is given up on"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "partial" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R6: a trickling server does not reset the deadline"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}", "--timeout", "2"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "s", data = "a" },
+  { do = "pause", ms = 1400 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R7: a reply of exactly 262144 bytes is accepted"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "abcdefghijklmno\n", repeat = 16384 },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "abcdefghijklmno\n", stdout_repeat = 16384 } },
+]
+
+[[stage.test]]
+name = "R7: a reply of 262145 bytes is too large"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "abcdefghijklmno\n", repeat = 16384 },
+  { do = "send", conn = "s", data = "x" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage]]
+id = "resolve"
+title = "Resolve server names"
+
+[[stage.test]]
+name = "R8: localhost is reached even if one of its addresses is not listening"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "x", "--server", "localhost", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "x\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R8: a name that does not exist is reported"
+steps = [
+  { do = "run", args = ["query", "x", "--server", "no-such-host.invalid", "--port", "{port}"], check = { exit = 1, stderr_contains = ["cannot resolve", "no-such-host.invalid"] } },
+]
+
+[[stage.test]]
+name = "R9: a failure names the server as you gave it"
+steps = [
+  { do = "run", args = ["query", "x", "--server", "localhost", "--port", "{port}"], check = { exit = 1, stderr_contains = ["localhost:{port}"] } },
+]
+
+[[stage]]
+id = "referral"
+title = "Follow a referral"
+
+[[stage.test]]
+name = "R10: a refer line is followed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l2" },
+  { do = "expect", conn = "t", data = "example.test\r\n" },
+  { do = "send", conn = "t", data = "final\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "refer: 127.0.0.1:{port2}\n% referred to 127.0.0.1:{port2}\nfinal\n" } },
+]
+
+[[stage.test]]
+name = "R10: a ReferralServer URL is followed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "ReferralServer:  whois://127.0.0.1:{port2}/\r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l2" },
+  { do = "expect", conn = "t", data = "example.test\r\n" },
+  { do = "send", conn = "t", data = "final\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "ReferralServer:  whois://127.0.0.1:{port2}/\n% referred to 127.0.0.1:{port2}\nfinal\n" } },
+]
+
+[[stage.test]]
+name = "R10: an indented Registrar WHOIS Server line in any case is followed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "   registrar whois server: 127.0.0.1:{port2}  \r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l2" },
+  { do = "expect", conn = "t", data = "example.test\r\n" },
+  { do = "send", conn = "t", data = "final\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "   registrar whois server: 127.0.0.1:{port2}  \n% referred to 127.0.0.1:{port2}\nfinal\n" } },
+]
+
+[[stage.test]]
+name = "R10: the first valid referral is the one used"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "a: b\r\nrefer: 127.0.0.1:{port2}\r\nrefer: 127.0.0.1:1\r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l2" },
+  { do = "expect", conn = "t", data = "example.test\r\n" },
+  { do = "send", conn = "t", data = "final\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "a: b\nrefer: 127.0.0.1:{port2}\nrefer: 127.0.0.1:1\n% referred to 127.0.0.1:{port2}\nfinal\n" } },
+]
+
+[[stage]]
+id = "referral-limits"
+title = "Distrust referrals"
+
+[[stage.test]]
+name = "R13: lines that are not referrals are ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer:\r\nrefer: rwhois://127.0.0.1:{port2}\r\nrefer: http://127.0.0.1:{port2}\r\nrefer: 127.0.0.1:0\r\nrefer: 127.0.0.1:70000\r\nrefer: a b\r\nreference: 127.0.0.1:{port2}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "refer:\nrefer: rwhois://127.0.0.1:{port2}\nrefer: http://127.0.0.1:{port2}\nrefer: 127.0.0.1:0\nrefer: 127.0.0.1:70000\nrefer: a b\nreference: 127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R11: a server that refers to itself is asked once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}", "--timeout", "2"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer: 127.0.0.1:{port}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "refer: 127.0.0.1:{port}\n" } },
+]
+
+[[stage.test]]
+name = "R11: two servers that refer to each other are each asked once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}", "--timeout", "2"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "l2" },
+  { do = "expect", conn = "t", data = "example.test\r\n" },
+  { do = "send", conn = "t", data = "refer: 127.0.0.1:{port}\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "refer: 127.0.0.1:{port2}\n% referred to 127.0.0.1:{port2}\nrefer: 127.0.0.1:{port}\n" } },
+]
+
+[[stage.test]]
+name = "R12: --max-referrals 0 follows nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}", "--max-referrals", "0", "--timeout", "2"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "refer: 127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R14: a referred server that fails leaves the first reply printed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "example.test", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "example.test\r\n" },
+  { do = "send", conn = "s", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "refer: 127.0.0.1:{port2}\n% referred to 127.0.0.1:{port2}\n", stderr_contains = ["127.0.0.1:{port2}"] } },
+]
+
+[[stage.test]]
+name = "R12: a referral limit outside 0 to 10 is a usage error"
+steps = [
+  { do = "run", args = ["query", "x", "--server", "127.0.0.1", "--max-referrals", "11"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "records"
+title = "Load the records"
+
+[[stage.test]]
+name = "R15: a valid file is counted"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { stdout = "records: 4\n" } },
+]
+
+[[stage.test]]
+name = "R16: a missing file is reported with its path"
+steps = [
+  { do = "run", args = ["check", "--records", "nowhere.toml"], check = { exit = 2, stderr_contains = ["nowhere.toml"] } },
+]
+
+[[stage.test]]
+name = "R17: a record with both text and refer"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"ok\"\ntext = \"x\\n\"\n[[record]]\nname = \"n\"\ntext = \"x\\n\"\nrefer = \"a.test\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 2"] } },
+]
+
+[[stage.test]]
+name = "R17: a record with neither text nor refer"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"ok\"\ntext = \"x\\n\"\n[[record]]\nname = \"n\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 2"] } },
+]
+
+[[stage.test]]
+name = "R17: names that differ only in case"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"ok\"\ntext = \"x\\n\"\n[[record]]\nname = \"OK\"\ntext = \"y\\n\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 2"] } },
+]
+
+[[stage.test]]
+name = "R17: a name with a space at the end"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"a \"\ntext = \"x\\n\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 1"] } },
+]
+
+[[stage.test]]
+name = "R17: a control character in text"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"a\"\ntext = \"\\u001b[2J\\n\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 1"] } },
+]
+
+[[stage.test]]
+name = "R17: a bad referral target"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"a\"\nrefer = \"http://a.test\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["record 1"] } },
+]
+
+[[stage.test]]
+name = "R17: an unknown key"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"a\"\ntext = \"x\"\ncolour = \"red\"\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R17: a file with no records"
+steps = [
+  { do = "write_file", path = "records.toml", content = "# nothing\n" },
+  { do = "run", args = ["check", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["no records"] } },
+]
+
+[[stage]]
+id = "serve"
+title = "Answer queries"
+
+[[stage.test]]
+name = "R19, R20: a record is sent with CRLF lines, then the server closes"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "example.test\r\n" },
+  { do = "expect", conn = "a", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: names ignore case and spaces at the ends"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "  Example.TEST  \r\n" },
+  { do = "expect", conn = "a", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: no match echoes the query"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "Nothing.Example\r\n" },
+  { do = "expect", conn = "a", data = "% No match for \"Nothing.Example\"\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: connections are served one after another"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "example.test\r\n" },
+  { do = "expect", conn = "b", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R8: localhost also reaches a server that listens only on ::1"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml", "--host", "::1"] },
+  { do = "await_stderr", id = "srv", text = "listening on [::1]:{port}" },
+  { do = "run", args = ["query", "a.test", "--server", "localhost", "--port", "{port}"], check = { stdout = "record a\n" } },
+]
+
+[[stage.test]]
+name = "R18: a bad records file means no server"
+steps = [
+  { do = "write_file", path = "records.toml", content = "# nothing\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--records", "records.toml"], check = { exit = 2, stderr_contains = ["no records"] } },
+]
+
+[[stage]]
+id = "referring-server"
+title = "Refer to other servers"
+
+[[stage.test]]
+name = "R20: a suffix match refers"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "host.test\r\n" },
+  { do = "expect", conn = "a", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: the longest suffix wins"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x.B.test\r\n" },
+  { do = "expect", conn = "a", data = "refer: whois://127.0.0.1:{port2}\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: a text record is not a suffix"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x.a.test\r\n" },
+  { do = "expect", conn = "a", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: a refer record matches its own name"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "test\r\n" },
+  { do = "expect", conn = "a", data = "refer: 127.0.0.1:{port2}\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: a suffix needs a dot before it"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "atest\r\n" },
+  { do = "expect", conn = "a", data = "% No match for \"atest\"\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R10, R20: your client follows your server to a second one"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "write_file", path = "b.toml", content = "[[record]]\nname = \"host.test\"\ntext = \"found at B\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "spawn", id = "srv2", args = ["serve", "--port", "{port2}", "--records", "b.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "close", conn = "b" },
+  { do = "run", args = ["query", "host.test", "--server", "127.0.0.1", "--port", "{port}"], check = { stdout = "refer: 127.0.0.1:{port2}\n% referred to 127.0.0.1:{port2}\nfound at B\n" } },
+]
+
+[[stage]]
+id = "hostile"
+title = "Treat clients as hostile"
+
+[[stage.test]]
+name = "R21: a request split across packets"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "example" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = ".test\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: a bare LF ends a request"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "example.test\n" },
+  { do = "expect", conn = "a", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: only one CR is taken off the end"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\r\n" },
+  { do = "expect", conn = "a", data = "% Error: invalid query\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: only the first of two queries is answered"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\nexample.test\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: a lot of data after the query does not destroy the reply"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\n" },
+  { do = "send", conn = "a", data = "xxxxxxxxxxxxxxxx", repeat = 4096 },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: an empty query"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "% Error: empty query\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a query of only spaces"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "   \r\n" },
+  { do = "expect", conn = "a", data = "% Error: empty query\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a non-ASCII query"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "caf\u00e9\r\n" },
+  { do = "expect", conn = "a", data = "% Error: invalid query\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a CR in the middle of a query"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\rb\r\n" },
+  { do = "expect", conn = "a", data = "% Error: invalid query\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a query of 255 bytes is looked up"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" },
+  { do = "expect", conn = "a", data = "% No match for \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a query of 256 bytes is too long"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" },
+  { do = "expect", conn = "a", data = "% Error: query too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a line that never ends is refused without being read for ever"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "aaaaaaaaaaaaaaaa", repeat = 256 },
+  { do = "expect", conn = "a", data = "% Error: query too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24: a client that closes early gets nothing"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "example.test" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24: a silent client is closed after the timeout"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24: a trickling client does not reset the deadline"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml", "--timeout", "2", "--max-connections", "1"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "e" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "slow", data = "x" },
+  { do = "pause", ms = 1400 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "a.test\r\n" },
+  { do = "expect", conn = "b", data = "record a\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R25: a slow client does not delay others"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "exam" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "a.test\r\n" },
+  { do = "expect", conn = "b", data = "record a\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "send", conn = "slow", data = "ple.test\r\n" },
+  { do = "expect", conn = "slow", data = "domain:  EXAMPLE.TEST\r\nstatus:  ACTIVE\r\n" },
+  { do = "expect_eof", conn = "slow" },
+]
+
+[[stage.test]]
+name = "R26: a full server closes new connections without data"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml", "--max-connections", "1"] },
+  { do = "connect", conn = "first" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "second" },
+  { do = "expect_eof", conn = "second" },
+  { do = "send", conn = "first", data = "a.test\r\n" },
+  { do = "expect", conn = "first", data = "record a\r\n" },
+]
+
+[[stage.test]]
+name = "R26: a closed connection frees its place"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "a.test\r\n" },
+  { do = "expect", conn = "b", data = "record a\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "b" },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R28: the client takes server and port from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nserver = \"127.0.0.1\"\nport = {port}\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "x", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "x\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R28: the server takes port and records from the file"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "write_file", path = "c.toml", content = "[server]\nport = {port}\nrecords = \"records.toml\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "c.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+]
+
+[[stage.test]]
+name = "R28: a flag beats the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nserver = \"no-such-host.invalid\"\nport = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "x", "--config", "c.toml", "--server", "127.0.0.1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "x\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R28: the environment beats the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nserver = \"127.0.0.1\"\nport = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "x", "--config", "c.toml"], env = { NICNAME_PORT = "{port}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "x\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R28: a flag beats the environment"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["query", "x", "--server", "127.0.0.1", "--port", "{port}"], env = { NICNAME_SERVER = "no-such-host.invalid", NICNAME_PORT = "1" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "x\r\n" },
+  { do = "send", conn = "s", data = "ok\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R28: an unknown key is rejected"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nspeed = 1\n" },
+  { do = "run", args = ["query", "x", "--config", "c.toml"], check = { exit = 2, stderr_contains = ["speed"] } },
+]
+
+[[stage.test]]
+name = "R28: a value out of range is rejected"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nmax_referrals = 11\n" },
+  { do = "run", args = ["query", "x", "--config", "c.toml"], check = { exit = 2, stderr_contains = ["max_referrals"] } },
+]
+
+[[stage.test]]
+name = "R28: a named file that does not exist is an error"
+steps = [
+  { do = "run", args = ["query", "x", "--config", "missing.toml"], check = { exit = 2, stderr_contains = ["missing.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R29: Ctrl-C stops an idle server with status 0"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.test\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R29: a connection in progress is allowed to finish"
+steps = [
+  { do = "write_file", path = "records.toml", content = "[[record]]\nname = \"example.test\"\ntext = \"\"\"\ndomain:  EXAMPLE.TEST\nstatus:  ACTIVE\n\"\"\"\n\n[[record]]\nname = \"test\"\nrefer = \"127.0.0.1:{port2}\"\n\n[[record]]\nname = \"b.test\"\nrefer = \"whois://127.0.0.1:{port2}\"\n\n[[record]]\nname = \"a.test\"\ntext = \"record a\\n\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--records", "records.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a.te" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "st\r\n" },
+  { do = "expect", conn = "a", data = "record a\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "srv", check = {  } },
+]

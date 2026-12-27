@@ -1,0 +1,1364 @@
+# Stages for tutorial 65. Each test starts in an empty directory.
+# Most tests run one node and play its peers: port2 and port3 are peers 2 and 3.
+name = "Replicated key-value store"
+
+[[stage]]
+id = "status"
+title = "Parse the command line, listen and report status"
+
+[[stage.test]]
+name = "R1: --help lists the commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "get", "set", "del", "incr", "status", "block", "unblock"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["conclave"] } },
+]
+
+[[stage.test]]
+name = "R2: the listening address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R6: a new node is a follower in term 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+  { do = "send", conn = "a", data = "status\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R6: command errors leave the connection open"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "FETCH k\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown command\r\n" },
+  { do = "send", conn = "a", data = "STATUS now\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "STATUS \r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R5: split and joined lines, with CRLF or LF"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STA" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "a", data = "TUS\r" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+  { do = "send", conn = "a", data = "STATUS\nSTATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\nSTATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage]]
+id = "vote"
+title = "Answer REQVOTE"
+
+[[stage.test]]
+name = "R7: a vote is granted, and the term adopted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 1 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 1 1\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R7: one vote per term"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 3 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 3 1\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 3 3 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 3 0\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 3 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 3 1\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 4 3 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 4 1\r\n" },
+]
+
+[[stage.test]]
+name = "R7: an old term is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 5 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 1\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 4 3 9 4\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 0\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 5 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a peer that is not listed is refused and nothing changes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 7 9 0 0\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown peer\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a malformed request is refused and nothing changes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 7 2 0\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad message\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "REQVOTE seven 2 0 0\r\n" },
+  { do = "expect", conn = "b", data = "ERR bad message\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "STATUS\r\n" },
+  { do = "expect", conn = "c", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage]]
+id = "durable"
+title = "Keep the term and vote on disk"
+
+[[stage.test]]
+name = "R8: a vote survives a crash"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 5 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 1\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 5 0 0 0\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 5 3 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 0\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 5 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 1\r\n" },
+]
+
+[[stage.test]]
+name = "R8: a newer term learnt from a refused request survives too"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "REQVOTE 2 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 2 1\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 8 3 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 8 1\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 8 0 0 0\r\n" },
+]
+
+[[stage]]
+id = "election"
+title = "Stand for election"
+
+[[stage.test]]
+name = "R9: a follower that hears nothing asks every peer for a vote"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "listen", id = "l3", port = "{port3}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "accept", conn = "r", on = "l3" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "expect", conn = "r", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 candidate 1 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R9: one peer's vote makes a majority of three"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect_line", conn = "a", prefix = "STATUS 1 leader 1 1 " },
+]
+
+[[stage.test]]
+name = "R9: with no answer, a new election starts in a new term, on a new connection"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "accept", conn = "p2", on = "l2" },
+  { do = "expect", conn = "p2", data = "REQVOTE 2 1 0 0\r\n" },
+  { do = "expect_eof", conn = "p" },
+]
+
+[[stage.test]]
+name = "R9: a candidate that hears of a newer term steps down"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 6 0\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 6 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a node with no peers leads by itself"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect_line", conn = "a", prefix = "STATUS 1 leader 1 1 " },
+]
+
+[[stage]]
+id = "heartbeat"
+title = "Follow a leader"
+
+[[stage.test]]
+name = "R10: a heartbeat names the leader"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R10: an old leader is told the newer term"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 4 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 4 1 0\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 3 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 4 0 0\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 4 2 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R18: a follower redirects to the leader, or says it knows none"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOLEADER\r\n" },
+  { do = "send", conn = "a", data = "SET k v\r\n" },
+  { do = "expect", conn = "a", data = "NOLEADER\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 3 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "REDIRECT 127.0.0.1:{port3}\r\n" },
+  { do = "send", conn = "a", data = "ID c 1 INCR k\r\n" },
+  { do = "expect", conn = "a", data = "REDIRECT 127.0.0.1:{port3}\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 2 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 2 1\r\n" },
+  { do = "send", conn = "a", data = "DEL k\r\n" },
+  { do = "expect", conn = "a", data = "NOLEADER\r\n" },
+]
+
+[[stage.test]]
+name = "R9: heartbeats hold the election timer back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "800", "--election-max", "800"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 0 0\r\n" },
+]
+
+[[stage]]
+id = "log"
+title = "Store the leader's entries"
+
+[[stage.test]]
+name = "R11: entries are appended and acknowledged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET color red\r\nENTRY 1 SET size L\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 0 2\r\n" },
+]
+
+[[stage.test]]
+name = "R11: the commit index follows the leader, but not past what was sent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET color red\r\nENTRY 1 SET size L\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 2 1 1 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 1 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 1 1 9 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 1\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 1 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 2 1 9 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 2 2\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a gap or a wrong previous term is refused, with a hint"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET color red\r\nENTRY 1 SET size L\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 3 2 9 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 3 0 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 3 2 2 3 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 3 0 1\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 3 2 0 2\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a conflicting entry and all after it are replaced"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 3\r\nENTRY 1 SET a 1\r\nENTRY 1 SET b 2\r\nENTRY 1 SET c 3\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 3\r\n" },
+  { do = "send", conn = "a", data = "APPEND 2 3 1 1 0 1\r\nENTRY 2 SET d 4\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 2 1 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 2 3 0 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 2 3 2 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 2 1 2\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a late copy of an old request deletes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET color red\r\nENTRY 1 SET size L\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 1\r\nENTRY 1 SET color red\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 1\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 0 2\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a split message takes effect only when whole, and two in one write both count"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET col" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "or red\r\nENTRY 1 NOOP\r\nAPPEND 1 2 2 1 2 1\r\nENTRY 1 ID c 1 INCR n\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\nAPPENDED 1 1 3\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 2 3\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a message cut off by a close changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET a 1\r\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a bad entry rejects the whole message"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET a 1\r\nSET b 2\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad message\r\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "APPEND 1 2 0 0 0 65\r\n" },
+  { do = "expect", conn = "b", data = "ERR bad message\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "STATUS\r\n" },
+  { do = "expect", conn = "c", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R8: the log survives a crash"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 2\r\nENTRY 1 SET color red\r\nENTRY 1 SET size L\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 0 0 2\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 2 1 2 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 1 2 2 2\r\n" },
+]
+
+[[stage]]
+id = "leader"
+title = "Lead: send the log and heartbeats"
+
+[[stage.test]]
+name = "R12: a new leader sends a NOOP, then heartbeats that carry the commit index"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 1 1\r\n" },
+]
+
+[[stage.test]]
+name = "R12: nothing is sent between heartbeats"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect_silence", conn = "p", ms = 700 },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a leader that hears of a newer term steps down"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 5 0 0\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 5 0 0 1\r\n" },
+]
+
+[[stage.test]]
+name = "R9: an APPEND from a newer leader is obeyed"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 2 3 1 1 1 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 2 1 1\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 2 3 1 1\r\n" },
+]
+
+[[stage]]
+id = "replicate"
+title = "Replicate a write and commit it"
+
+[[stage.test]]
+name = "R13: a write is sent at once and answered only when a majority has it"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "set color blue\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 1\r\nENTRY 1 SET color blue\r\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "p", data = "APPENDED 1 1 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 2 2\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 2 1 2 0\r\n" },
+]
+
+[[stage.test]]
+name = "R13: with no majority the write is unavailable and not committed"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400", "--commit-timeout", "400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 1\r\nENTRY 1 SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 1 2\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a waiting write is unavailable as soon as the leader steps down"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400", "--commit-timeout", "60000"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 1\r\nENTRY 1 SET color blue\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "APPEND 2 3 1 1 1 0\r\n" },
+  { do = "expect", conn = "b", data = "APPENDED 2 1 1\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+]
+
+[[stage.test]]
+name = "R12: entries written while a request is waiting go in the next one"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "SET b 2\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "expect_silence", conn = "p", ms = 100 },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 2\r\nENTRY 1 SET a 1\r\nENTRY 1 SET b 2\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 3\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+]
+
+[[stage]]
+id = "repair"
+title = "Repair a follower's log"
+
+[[stage.test]]
+name = "R14: a follower that is behind gets the entries it lacks, at once"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 1\r\nENTRY 1 SET a old\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 1\r\n" },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 2 1 1 1\r\n" },
+  { do = "send", conn = "p", data = "VOTE 2 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 1 1 0 1\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 0 0\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 0 0 0 2\r\nENTRY 1 SET a old\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 1 2\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 2 1 2 2\r\n" },
+]
+
+[[stage.test]]
+name = "R13: an entry from an old term is not committed by counting copies"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 1\r\nENTRY 1 SET a old\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 1\r\n" },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 2 1 1 1\r\n" },
+  { do = "send", conn = "p", data = "VOTE 2 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 1 1 0 1\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 0 0\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 0 0 0 2\r\nENTRY 1 SET a old\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 1 1 0 1\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 2 1 0 2\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 1 2\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 2 1 2 2\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a candidate with a shorter or older log gets no vote"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 2 2 0 0 0 2\r\nENTRY 1 SET a 1\r\nENTRY 2 NOOP\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 2 1 2\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 3 3 1 2\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 3 0\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 4 3 9 1\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 4 0\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 5 3 2 2\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 5 1\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 6 2 1 3\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 6 1\r\n" },
+]
+
+[[stage]]
+id = "commands"
+title = "Run the key-value commands"
+
+[[stage.test]]
+name = "R15: SET, GET and DEL"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "SET color dark blue\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "get color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE dark blue\r\n" },
+  { do = "send", conn = "a", data = "GET Color\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "SET color  two\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE  two\r\n" },
+  { do = "send", conn = "a", data = "SET color \r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE \r\n" },
+  { do = "send", conn = "a", data = "DEL color\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "DEL color\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R15: INCR"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 2\r\n" },
+  { do = "send", conn = "a", data = "SET n -007\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE -6\r\n" },
+  { do = "send", conn = "a", data = "SET w word\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR w\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "SET w +1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR w\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "SET m 9223372036854775807\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "INCR m\r\n" },
+  { do = "expect", conn = "a", data = "ERR overflow\r\n" },
+  { do = "send", conn = "a", data = "GET m\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 9223372036854775807\r\n" },
+]
+
+[[stage.test]]
+name = "R6: bad commands change nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET a b\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "SET k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET  k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "ID c 1 GET k\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "GET a\tb\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad argument\r\n" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "send", conn = "a", data = "a", repeat = 1025 },
+  { do = "send", conn = "a", data = "\r\n" },
+  { do = "expect", conn = "a", data = "ERR value too long\r\n" },
+  { do = "send", conn = "a", data = "SET k a\u0000b\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad value\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 1 1\r\n" },
+]
+
+[[stage.test]]
+name = "R5: several commands in one write are answered in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\nINCR a\r\nGET a\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\nVALUE 2\r\nVALUE 2\r\n" },
+]
+
+[[stage.test]]
+name = "R15: committed writes are applied again after a restart"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 2\r\n" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 2" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 2\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE blue\r\n" },
+]
+
+[[stage]]
+id = "reads"
+title = "Serve reads that are never stale"
+
+[[stage.test]]
+name = "R16: a read waits until a majority confirms the leader"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 1 1\r\n" },
+]
+
+[[stage.test]]
+name = "R16: an old answer does not confirm a new read"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 1 1 1 0\r\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "expect", conn = "a", data = "NOT_FOUND\r\n" },
+]
+
+[[stage.test]]
+name = "R16: a leader cut off from the majority serves no read"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400", "--commit-timeout", "400"] },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 1 1 0 0\r\n" },
+  { do = "send", conn = "p", data = "VOTE 1 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 1 1 0 0 0 1\r\nENTRY 1 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 1 1 1\r\n" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+]
+
+[[stage.test]]
+name = "R11: entries a follower committed are served when it becomes leader"
+steps = [
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "1400"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 1 1\r\nENTRY 1 SET color green\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 1\r\n" },
+  { do = "accept", conn = "p", on = "l2" },
+  { do = "expect", conn = "p", data = "REQVOTE 2 1 1 1\r\n" },
+  { do = "send", conn = "p", data = "VOTE 2 1\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 1 1 1 1\r\nENTRY 2 NOOP\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 1 2\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "p", data = "APPEND 2 1 2 2 2 0\r\n" },
+  { do = "send", conn = "p", data = "APPENDED 2 1 2\r\n" },
+  { do = "expect", conn = "a", data = "VALUE green\r\n" },
+]
+
+[[stage]]
+id = "dedup"
+title = "Run a retried write only once"
+
+[[stage.test]]
+name = "R17: the same seq is answered from memory"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ID shop-7 1 INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "ID shop-7 1 INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "id shop-7 2 incr orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 2\r\n" },
+  { do = "send", conn = "a", data = "ID shop-7 1 INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "ERR stale request\r\n" },
+  { do = "send", conn = "a", data = "ID other 1 INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 3\r\n" },
+  { do = "send", conn = "a", data = "INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 4\r\n" },
+  { do = "send", conn = "a", data = "ID other 1 INCR orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 3\r\n" },
+  { do = "send", conn = "a", data = "GET orders\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 4\r\n" },
+]
+
+[[stage.test]]
+name = "R17: an error reply is remembered too"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET w word\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "ID c 5 INCR w\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "SET w 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "ID c 5 INCR w\r\n" },
+  { do = "expect", conn = "a", data = "ERR not an integer\r\n" },
+  { do = "send", conn = "a", data = "GET w\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+]
+
+[[stage.test]]
+name = "R17: the table is rebuilt from the log after a crash"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ID c 1 INCR n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+  { do = "send", conn = "a", data = "ID c 2 SET x y\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 2" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ID c 2 SET x y\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "ID c 1 INCR n\r\n" },
+  { do = "expect", conn = "a", data = "ERR stale request\r\n" },
+  { do = "send", conn = "a", data = "GET n\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 1\r\n" },
+]
+
+[[stage.test]]
+name = "R6: a bad client name or seq is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "ID a.b 1 DEL k\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad argument\r\n" },
+  { do = "send", conn = "a", data = "ID a 0 DEL k\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad argument\r\n" },
+  { do = "send", conn = "a", data = "ID a x DEL k\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad argument\r\n" },
+]
+
+[[stage]]
+id = "cluster"
+title = "Survive the loss of a node"
+
+[[stage.test]]
+name = "R19: a write reaches every node"
+steps = [
+  { do = "spawn", id = "n2", args = ["serve", "--id", "2", "--port", "{port2}", "--data", "{dir}/n2", "--peers", "1=127.0.0.1:{port},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n2", text = "listening on" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "400", "--election-max", "400", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n1", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE blue\r\n" },
+  { do = "pause", ms = 400 },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "STATUS\r\n" },
+  { do = "expect", conn = "b", data = "STATUS 2 follower 1 1 2 2\r\n" },
+  { do = "send", conn = "b", data = "GET color\r\n" },
+  { do = "expect", conn = "b", data = "REDIRECT 127.0.0.1:{port}\r\n" },
+  { do = "connect", conn = "c", port = "{port3}" },
+  { do = "send", conn = "c", data = "STATUS\r\n" },
+  { do = "expect", conn = "c", data = "STATUS 3 follower 1 1 2 2\r\n" },
+]
+
+[[stage.test]]
+name = "R19: when the leader dies another takes over, with every committed write"
+steps = [
+  { do = "spawn", id = "n2", args = ["serve", "--id", "2", "--port", "{port2}", "--data", "{dir}/n2", "--peers", "1=127.0.0.1:{port},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n2", text = "listening on" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "400", "--election-max", "400", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n1", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "kill", id = "n1" },
+  { do = "await_stderr", id = "n2", text = "became leader of term 2" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "GET color\r\n" },
+  { do = "expect", conn = "b", data = "VALUE blue\r\n" },
+  { do = "send", conn = "b", data = "INCR n\r\n" },
+  { do = "expect", conn = "b", data = "VALUE 1\r\n" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n1", text = "listening on" },
+  { do = "pause", ms = 600 },
+  { do = "connect", conn = "a2" },
+  { do = "send", conn = "a2", data = "STATUS\r\n" },
+  { do = "expect", conn = "a2", data = "STATUS 1 follower 2 2 4 4\r\n" },
+]
+
+[[stage.test]]
+name = "R19: a node that was down catches up"
+steps = [
+  { do = "spawn", id = "n2", args = ["serve", "--id", "2", "--port", "{port2}", "--data", "{dir}/n2", "--peers", "1=127.0.0.1:{port},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n2", text = "listening on" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "400", "--election-max", "400", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n1", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "kill", id = "n3" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET b 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET c 3\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "pause", ms = 600 },
+  { do = "connect", conn = "c", port = "{port3}" },
+  { do = "send", conn = "c", data = "STATUS\r\n" },
+  { do = "expect", conn = "c", data = "STATUS 3 follower 1 1 4 4\r\n" },
+]
+
+[[stage.test]]
+name = "R19: with two of three down nothing commits, and one return is enough"
+steps = [
+  { do = "spawn", id = "n2", args = ["serve", "--id", "2", "--port", "{port2}", "--data", "{dir}/n2", "--peers", "1=127.0.0.1:{port},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "100", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n2", text = "listening on" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "400", "--election-max", "400", "--heartbeat", "100", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n1", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "kill", id = "n2" },
+  { do = "kill", id = "n3" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "VALUE blue\r\n" },
+]
+
+[[stage]]
+id = "faults"
+title = "Cut links and heal them"
+
+[[stage.test]]
+name = "R20: fault commands need --allow-faults, and known IDs"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "BLOCK 2\r\n" },
+  { do = "expect", conn = "a", data = "ERR faults disabled\r\n" },
+  { do = "send", conn = "a", data = "UNBLOCK\r\n" },
+  { do = "expect", conn = "a", data = "ERR faults disabled\r\n" },
+  { do = "kill", id = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000", "--allow-faults"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "BLOCK\r\n" },
+  { do = "expect", conn = "a", data = "ERR wrong arguments\r\n" },
+  { do = "send", conn = "a", data = "BLOCK x\r\n" },
+  { do = "expect", conn = "a", data = "ERR bad argument\r\n" },
+  { do = "send", conn = "a", data = "BLOCK 9\r\n" },
+  { do = "expect", conn = "a", data = "ERR unknown peer\r\n" },
+  { do = "send", conn = "a", data = "BLOCK 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a blocked peer gets no answer and changes nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000", "--allow-faults"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "BLOCK 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "REQVOTE 9 2 0 0\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 3 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "send", conn = "a", data = "UNBLOCK\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "REQVOTE 9 2 0 0\r\n" },
+  { do = "expect", conn = "a", data = "VOTE 9 1\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a cut-off leader commits nothing; the others move on; healing discards its entry"
+steps = [
+  { do = "spawn", id = "n2", args = ["serve", "--id", "2", "--port", "{port2}", "--data", "{dir}/n2", "--peers", "1=127.0.0.1:{port},3=127.0.0.1:{port3}", "--election-min", "1500", "--election-max", "1500", "--heartbeat", "100", "--allow-faults", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n2", text = "listening on" },
+  { do = "spawn", id = "n3", args = ["serve", "--id", "3", "--port", "{port3}", "--data", "{dir}/n3", "--peers", "1=127.0.0.1:{port},2=127.0.0.1:{port2}", "--election-min", "6000", "--election-max", "6000", "--heartbeat", "100", "--allow-faults", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n3", text = "listening on" },
+  { do = "spawn", id = "n1", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "400", "--election-max", "400", "--heartbeat", "100", "--allow-faults", "--commit-timeout", "500"] },
+  { do = "await_stderr", id = "n1", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET color blue\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", data = "BLOCK 2 3\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET color red\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "ERR unavailable\r\n" },
+  { do = "await_stderr", id = "n2", text = "became leader of term 2" },
+  { do = "connect", conn = "b", port = "{port2}" },
+  { do = "send", conn = "b", data = "GET color\r\n" },
+  { do = "expect", conn = "b", data = "VALUE blue\r\n" },
+  { do = "send", conn = "b", data = "SET color green\r\n" },
+  { do = "expect", conn = "b", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 2 3\r\n" },
+  { do = "send", conn = "a", data = "UNBLOCK\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 2 2 4 4\r\n" },
+  { do = "send", conn = "a", data = "GET color\r\n" },
+  { do = "expect", conn = "a", data = "REDIRECT 127.0.0.1:{port2}\r\n" },
+]
+
+[[stage]]
+id = "client"
+title = "Write the client"
+
+[[stage.test]]
+name = "R21: set, get, incr and del"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "run", args = ["set", "color", "dark blue", "--cluster", "127.0.0.1:{port}"] },
+  { do = "run", args = ["get", "color", "--cluster", "127.0.0.1:{port}"], check = { stdout = "dark blue\n" } },
+  { do = "run", args = ["incr", "n", "--cluster", "127.0.0.1:{port}"], check = { stdout = "1\n" } },
+  { do = "run", args = ["incr", "n", "--cluster", "127.0.0.1:{port}"], check = { stdout = "2\n" } },
+  { do = "run", args = ["del", "color", "--cluster", "127.0.0.1:{port}"], check = { stdout = "" } },
+  { do = "run", args = ["del", "color", "--cluster", "127.0.0.1:{port}"], check = { exit = 1, stderr_contains = ["not found"] } },
+  { do = "run", args = ["get", "color", "--cluster", "127.0.0.1:{port}"], check = { exit = 1, stdout = "", stderr_contains = ["not found"] } },
+  { do = "run", args = ["set", "w", "x", "--cluster", "127.0.0.1:{port}"] },
+  { do = "run", args = ["incr", "w", "--cluster", "127.0.0.1:{port}"], check = { exit = 3, stderr_contains = ["not an integer"] } },
+]
+
+[[stage.test]]
+name = "R21: status lists every address"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "run", args = ["status", "--cluster", "127.0.0.1:{port},127.0.0.1:{port2}"], check = { stdout = "127.0.0.1:{port} leader 1 1 1 1\n127.0.0.1:{port2} unreachable\n" } },
+  { do = "run", args = ["status", "--cluster", "127.0.0.1:{port2}"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R21: a redirect is followed with the same client ID"
+steps = [
+  { do = "listen", id = "l1" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["set", "color", "blue", "--cluster", "127.0.0.1:{port}", "--client-id", "me"] },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "ID me 1 SET color blue\r\n" },
+  { do = "send", conn = "a", data = "REDIRECT 127.0.0.1:{port2}\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "ID me 1 SET color blue\r\n" },
+  { do = "send", conn = "b", data = "OK\r\n" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R21: with no leader, the next address is tried"
+steps = [
+  { do = "listen", id = "l1" },
+  { do = "listen", id = "l2", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "k", "--cluster", "127.0.0.1:{port},127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "GET k\r\n" },
+  { do = "send", conn = "a", data = "NOLEADER\r\n" },
+  { do = "accept", conn = "b", on = "l2" },
+  { do = "expect", conn = "b", data = "GET k\r\n" },
+  { do = "send", conn = "b", data = "VALUE hi\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R21: a dead connection and an unavailable write are retried"
+steps = [
+  { do = "listen", id = "l1" },
+  { do = "spawn", id = "cli", args = ["incr", "n", "--cluster", "127.0.0.1:{port}", "--client-id", "me"] },
+  { do = "accept", conn = "a", on = "l1" },
+  { do = "expect", conn = "a", data = "ID me 1 INCR n\r\n" },
+  { do = "close", conn = "a" },
+  { do = "accept", conn = "b", on = "l1" },
+  { do = "expect", conn = "b", data = "ID me 1 INCR n\r\n" },
+  { do = "send", conn = "b", data = "ERR unavailable\r\n" },
+  { do = "accept", conn = "c", on = "l1" },
+  { do = "expect", conn = "c", data = "ID me 1 INCR n\r\n" },
+  { do = "send", conn = "c", data = "VALUE 7\r\n" },
+  { do = "wait", id = "cli", check = { stdout = "7\n" } },
+]
+
+[[stage.test]]
+name = "R21: bad arguments are refused before connecting"
+steps = [
+  { do = "run", args = ["get", "a b", "--cluster", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["set", "k", "two\nlines", "--cluster", "127.0.0.1:{port}"], check = { exit = 2 } },
+  { do = "run", args = ["set", "k", "v", "--client-id", "a.b", "--cluster", "127.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: the client gives up after --timeout"
+steps = [
+  { do = "run", args = ["get", "k", "--timeout", "1", "--cluster", "127.0.0.1:{port}"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R21: block and unblock"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000", "--allow-faults"] },
+  { do = "connect", conn = "a" },
+  { do = "run", args = ["block", "2", "3", "--cluster", "127.0.0.1:{port}"], check = { stdout = "" } },
+  { do = "run", args = ["unblock", "--cluster", "127.0.0.1:{port}"], check = { stdout = "" } },
+  { do = "run", args = ["block", "9", "--cluster", "127.0.0.1:{port}"], check = { exit = 3, stderr_contains = ["unknown peer"] } },
+]
+
+[[stage]]
+id = "limits"
+title = "Configuration, limits and shutdown"
+
+[[stage.test]]
+name = "R3: settings come from a file"
+steps = [
+  { do = "write_file", path = "node.toml", content = "[server]\nid = 4\nport = {port}\ndata = \"{dir}/n4\"\nelection_min = 60000\nelection_max = 60000\n\n[server.peers]\n2 = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/node.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 4 follower 0 0 0 0\r\n" },
+  { do = "send", conn = "a", data = "APPEND 1 2 0 0 0 0\r\n" },
+  { do = "expect", conn = "a", data = "APPENDED 1 1 0\r\n" },
+  { do = "send", conn = "a", data = "GET k\r\n" },
+  { do = "expect", conn = "a", data = "REDIRECT 127.0.0.1:{port2}\r\n" },
+]
+
+[[stage.test]]
+name = "R3: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "node.toml", content = "[server]\nid = 4\nport = {port}\ndata = \"{dir}/n4\"\nelection_min = 60000\nelection_max = 60000\n\n[server.peers]\n2 = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/node.toml", "--id", "6"], env = { CONCLAVE_ID = "5", CONCLAVE_PORT = "{port3}" } },
+  { do = "connect", conn = "a", port = "{port3}" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 6 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R3: bad settings are exit status 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[server]\ncolour = 1\n" },
+  { do = "run", args = ["serve", "--id", "1", "--data", "{dir}/d", "--config", "{dir}/bad.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--data", "{dir}/d"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--heartbeat", "300", "--election-min", "300"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "500", "--election-max", "400"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "1=127.0.0.1:{port2}"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},2=127.0.0.1:{port3}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a port in use is exit status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}"], check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R22: a line of 2048 bytes without an end is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET k " },
+  { do = "send", conn = "a", data = "a", repeat = 2042 },
+  { do = "expect", conn = "a", data = "ERR line too long\r\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: the log limit refuses writes but not reads"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--election-min", "100", "--election-max", "100", "--heartbeat", "50", "--max-log", "3"] },
+  { do = "await_stderr", id = "srv", text = "became leader of term 1" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "SET a 1\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET b 2\r\n" },
+  { do = "expect", conn = "a", data = "OK\r\n" },
+  { do = "send", conn = "a", data = "SET c 3\r\n" },
+  { do = "expect", conn = "a", data = "ERR log full\r\n" },
+  { do = "send", conn = "a", data = "GET b\r\n" },
+  { do = "expect", conn = "a", data = "VALUE 2\r\n" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 leader 1 1 3 3\r\n" },
+]
+
+[[stage.test]]
+name = "R22: too many connections"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "ERR busy\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "STATUS\r\n" },
+  { do = "expect", conn = "c", data = "STATUS 1 follower 0 0 0 0\r\n" },
+]
+
+[[stage.test]]
+name = "R22: an idle connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a", within_ms = 4000 },
+]
+
+[[stage.test]]
+name = "R4: Ctrl-C stops the server cleanly"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--id", "1", "--port", "{port}", "--data", "{dir}/n1", "--peers", "2=127.0.0.1:{port2},3=127.0.0.1:{port3}", "--election-min", "60000", "--election-max", "60000"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "STATUS\r\n" },
+  { do = "expect", conn = "a", data = "STATUS 1 follower 0 0 0 0\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+]

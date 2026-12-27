@@ -1,0 +1,9 @@
+/target
+/site/book
+/dist
+/.claude/settings.local.json
+.DS_Store
+.claude/
+.agents/
+CLAUDE.md
+AGENTS.md

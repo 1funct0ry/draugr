@@ -1,0 +1,1104 @@
+name = "Cluster membership agent"
+
+[[stage]]
+id = "listen"
+title = "Command line, socket and shutdown"
+
+[[stage.test]]
+name = "R1: --help lists the two commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["agent", "members"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["murmur"] } },
+]
+
+[[stage.test]]
+name = "R2: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an address that is not IP:PORT is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "nonsense"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: the unspecified address is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "0.0.0.0:{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a multicast address is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "224.0.0.1:{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: port 0 is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "127.0.0.1:0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a period below 100 ms is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "99"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a probe timeout above a third of the period is refused"
+steps = [
+  { do = "run", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "300", "--timeout-ms", "101"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3, R22: the agent logs its address and Ctrl-C ends it with status 0"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "await_stderr", id = "a", text = "listening on 127.0.0.1:{port}" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "a" },
+  { do = "wait", id = "a", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R3: an address already in use is status 1"
+steps = [
+  { do = "udp_bind", sock = "x", port = "{port}" },
+  { do = "run", args = ["agent", "--bind", "127.0.0.1:{port}"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "ping"
+title = "Answer a ping"
+
+[[stage.test]]
+name = "R4: a ping is acknowledged with the same seq and our own address"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 01 00 00 00 00" }], contains_hex = ["7f 00 00 01 {port_hex}"] },
+]
+
+[[stage.test]]
+name = "R4: each ping gets its own answer"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 01 02 03 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 ff ff ff fe 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r1", at = [{ offset = 0, hex = "53 57 01 02 01 02 03 04 00 00 00 00" }] },
+  { do = "udp_recv", sock = "b", save = "r2", at = [{ offset = 0, hex = "53 57 01 02 ff ff ff fe 00 00 00 00" }] },
+]
+
+[[stage.test]]
+name = "R5: malformed datagrams are dropped and the agent carries on"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01" },
+  { do = "udp_send", sock = "b", hex = "53 58 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 02 01 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 00 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 08 00 00 00 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 05 00 00 00 00 00 ff" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 06 00 00 00 00 01" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 07 00 00 00 00 01 05 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 08 00 00 00 00 01 01 7f 00 00 01 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 09 00 00 00 00 01 01 00 00 00 00 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 0a 00 00 00 00 01 01 e0 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 0b 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", head = "53 57 01 01 00 00 00 0c 00 00 00 00 65", hex = "01 7f 00 00 01 00 09 00 00 00 00", repeat = 101 },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 63 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 63 00 00 00 00" }] },
+]
+
+[[stage]]
+id = "join"
+title = "Let others join"
+
+[[stage.test]]
+name = "R7: JOIN is answered with WELCOME listing both members"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 2a 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "w", len = 35, at = [{ offset = 0, hex = "53 57 01 05 00 00 00 2a 00 00 00 00 02" }], contains_hex = ["01 7f 00 00 01 {port_hex} 00 00 00 00", "01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R6, R8: a new member is printed"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R7: a second joiner hears about the first"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 07 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w", len = 46, at = [{ offset = 0, hex = "53 57 01 05 00 00 00 07 00 00 00 00 03" }], contains_hex = ["01 7f 00 00 01 {port_hex} 00 00 00 00", "01 7f 00 00 01 {port2_hex} 00 00 00 00", "01 7f 00 00 01 {port3_hex} 00 00 00 00"] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R6: a ping is enough to become a member, and only once"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 02 00 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R6: the incarnation in the header is recorded"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 01 00 00 00 07 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w", contains_hex = ["01 7f 00 00 01 {port2_hex} 00 00 00 07"] },
+]
+
+[[stage.test]]
+name = "R5: a dropped datagram adds no member"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 02 00 00 00 00 01 09 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w", len = 35, at = [{ offset = 4, hex = "00 00 00 03" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage]]
+id = "members"
+title = "Ask an agent for its list"
+
+[[stage.test]]
+name = "R9: QUERY is answered with STATUS"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "q", from = "{port4}" },
+  { do = "udp_send", sock = "q", hex = "53 57 01 06 00 00 00 2a 00 00 00 00 00" },
+  { do = "udp_recv", sock = "q", save = "s", len = 37, at = [{ offset = 0, hex = "53 57 01 07 00 00 00 2a 00 00 00 00 00 02 02" }], contains_hex = ["01 7f 00 00 01 {port_hex} 00 00 00 00", "01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R9: asking does not make you a member"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "q", from = "{port4}" },
+  { do = "udp_send", sock = "q", hex = "53 57 01 06 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "q", save = "s", len = 26 },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w", len = 35 },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R10: members prints every member, sorted"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} alive 0\n127.0.0.1:{port3} alive 0\n" } },
+]
+
+[[stage.test]]
+name = "R10: members collects an answer split over two datagrams"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "m", args = ["members", "--agent", "127.0.0.1:{port2}", "--timeout-ms", "3000"] },
+  { do = "udp_recv", sock = "s", save = "q", len = 13, at = [{ offset = 0, hex = "53 57 01 06" }, { offset = 8, hex = "00 00 00 00 00" }] },
+  { do = "udp_send", sock = "s", hex = "53 57 01 07 00 00 00 00 00 00 00 00 00 04 02 04 7f 00 00 01 {port4_hex} 00 00 00 02 02 0a 00 00 09 00 50 00 00 00 05", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "pause", ms = 50 },
+  { do = "udp_send", sock = "s", hex = "53 57 01 07 00 00 00 00 00 00 00 00 00 04 02 01 7f 00 00 01 {port2_hex} 00 00 00 00 03 7f 00 00 01 {port_hex} 00 00 00 01", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "m", check = { stdout = "10.0.0.9:80 suspect 5\n127.0.0.1:{port} failed 1\n127.0.0.1:{port2} alive 0\n127.0.0.1:{port4} left 2\n" } },
+]
+
+[[stage.test]]
+name = "R10: an answer with another seq is not counted"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "m", args = ["members", "--agent", "127.0.0.1:{port2}", "--timeout-ms", "3000"] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "53 57 01 07 fe fe fe fe 00 00 00 00 00 01 01 01 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "s", hex = "53 57 01 07 00 00 00 00 00 00 00 00 00 01 01 01 7f 00 00 01 {port2_hex} 00 00 00 03", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "m", check = { stdout = "127.0.0.1:{port2} alive 3\n" } },
+]
+
+[[stage.test]]
+name = "R11: no answer is status 1"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port2}", "--timeout-ms", "200"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R11: half an answer is status 1"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "m", args = ["members", "--agent", "127.0.0.1:{port2}", "--timeout-ms", "500"] },
+  { do = "udp_recv", sock = "s", save = "q" },
+  { do = "udp_send", sock = "s", hex = "53 57 01 07 00 00 00 00 00 00 00 00 00 02 01 01 7f 00 00 01 {port2_hex} 00 00 00 00", copy = [{ saved = "q", from = 4, len = 4, to = 4 }] },
+  { do = "wait", id = "m", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "seed"
+title = "Join through a seed"
+
+[[stage.test]]
+name = "R12: an agent with a seed sends JOIN"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--join", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+]
+
+[[stage.test]]
+name = "R12: JOIN is repeated until answered"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "300", "--join", "127.0.0.1:{port2}", "--timeout-ms", "50"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j1", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+  { do = "udp_recv", sock = "s", save = "j2", within_ms = 1500, len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+]
+
+[[stage.test]]
+name = "R12: the list in WELCOME is taken over, in order"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--join", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j" },
+  { do = "udp_send", sock = "s", hex = "53 57 01 05 00 00 00 00 00 00 00 00 03 01 7f 00 00 01 {port2_hex} 00 00 00 00 01 7f 00 00 01 {port_hex} 00 00 00 00 01 7f 00 00 01 {port3_hex} 00 00 00 00", copy = [{ saved = "j", from = 4, len = 4, to = 4 }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\njoin 127.0.0.1:{port3}\n" },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} alive 0\n127.0.0.1:{port3} alive 0\n" } },
+]
+
+[[stage.test]]
+name = "R12: JOIN stops once welcomed"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "1000", "--join", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j" },
+  { do = "udp_send", sock = "s", hex = "53 57 01 05 00 00 00 00 00 00 00 00 00", copy = [{ saved = "j", from = 4, len = 4, to = 4 }] },
+  { do = "udp_expect_silence", sock = "s", ms = 2500 },
+]
+
+[[stage.test]]
+name = "R12: WELCOME from a stranger is ignored"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--join", "127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 05 00 00 00 00 00 00 00 00 01 01 7f 00 00 01 {port4_hex} 00 00 00 00", copy = [{ saved = "j", from = 4, len = 4, to = 4 }] },
+  { do = "pause", ms = 100 },
+  { do = "udp_send", sock = "s", hex = "53 57 01 05 00 00 00 00 00 00 00 00 01 01 7f 00 00 01 {port2_hex} 00 00 00 00", copy = [{ saved = "j", from = 4, len = 4, to = 4 }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R12: every seed gets a JOIN"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "udp_bind", sock = "t", port = "{port3}" },
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--join", "127.0.0.1:{port2}", "--join", "127.0.0.1:{port3}"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_recv", sock = "s", save = "j1", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+  { do = "udp_recv", sock = "t", save = "j2", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+]
+
+[[stage.test]]
+name = "R6, R7, R12: two agents find each other"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "spawn", id = "b", args = ["agent", "--bind", "127.0.0.1:{port2}", "--join", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "expect_stdout", id = "b", data = "join 127.0.0.1:{port}\n" },
+]
+
+[[stage]]
+id = "merge"
+title = "Which update wins"
+
+[[stage.test]]
+name = "R18: newer replaces older, and nothing else does"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\njoin 127.0.0.1:9\nsuspect 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 01" },
+  { do = "expect_stdout", id = "a", data = "alive 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 01" },
+  { do = "expect_stdout", id = "a", data = "suspect 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 03 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 03 7f 00 00 01 00 09 00 00 00 01" },
+  { do = "expect_stdout", id = "a", data = "failed 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 01" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 01" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 02" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 00 09 00 00 00 02" },
+  { do = "expect_stdout", id = "a", data = "left 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 03 7f 00 00 01 00 09 00 00 00 02" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 02" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 03" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:9\nsuspect 127.0.0.1:9\n" },
+]
+
+[[stage.test]]
+name = "R8, R18: news of the death of a stranger is recorded without a word"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 02 03 7f 00 00 01 00 0a 00 00 00 00 04 7f 00 00 01 00 0b 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 02 01 7f 00 00 01 00 0a 00 00 00 00 01 7f 00 00 01 00 0b 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 0a 00 00 00 01" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:10\n" },
+]
+
+[[stage.test]]
+name = "R18: the updates in one datagram are applied in order"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 03 01 7f 00 00 01 00 09 00 00 00 00 02 7f 00 00 01 00 09 00 00 00 00 03 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\njoin 127.0.0.1:9\nsuspect 127.0.0.1:9\nfailed 127.0.0.1:9\n" },
+]
+
+[[stage.test]]
+name = "R18: only a newer incarnation clears a suspicion"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\nsuspect 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:9\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 05 00 00 00 01 7f 00 00 01 {port2_hex} 00" },
+  { do = "expect_stdout", id = "a", data = "alive 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R18: updates in QUERY and STATUS are ignored"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "q", from = "{port4}" },
+  { do = "udp_send", sock = "q", hex = "53 57 01 06 00 00 00 01 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_send", sock = "q", hex = "53 57 01 07 00 00 00 01 00 00 00 00 00 01 01 02 7f 00 00 01 00 0a 00 00 00 00" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 02 01 7f 00 00 01 00 09 00 00 00 00 01 7f 00 00 01 00 0a 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\njoin 127.0.0.1:9\njoin 127.0.0.1:10\n" },
+]
+
+[[stage]]
+id = "gossip"
+title = "Spread the news a limited number of times"
+
+[[stage.test]]
+name = "R20: an update is sent a limited number of times"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--retransmit-mult", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r1", len = 30, at = [{ offset = 18, hex = "01" }], contains_hex = ["01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r2", len = 30, at = [{ offset = 18, hex = "01" }], contains_hex = ["01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r3", len = 19, at = [{ offset = 18, hex = "00" }] },
+]
+
+[[stage.test]]
+name = "R20: a message carries at most 8 updates"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 0c 01 7f 00 00 01 00 01 00 00 00 00 01 7f 00 00 01 00 02 00 00 00 00 01 7f 00 00 01 00 03 00 00 00 00 01 7f 00 00 01 00 04 00 00 00 00 01 7f 00 00 01 00 05 00 00 00 00 01 7f 00 00 01 00 06 00 00 00 00 01 7f 00 00 01 00 07 00 00 00 00 01 7f 00 00 01 00 08 00 00 00 00 01 7f 00 00 01 00 09 00 00 00 00 01 7f 00 00 01 00 0a 00 00 00 00 01 7f 00 00 01 00 0b 00 00 00 00 01 7f 00 00 01 00 0c 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", len = 107, at = [{ offset = 18, hex = "08" }] },
+]
+
+[[stage.test]]
+name = "R20: the least sent updates go first"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r1", contains_hex = ["01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 08 01 7f 00 00 01 fd e9 00 00 00 00 01 7f 00 00 01 fd ea 00 00 00 00 01 7f 00 00 01 fd eb 00 00 00 00 01 7f 00 00 01 fd ec 00 00 00 00 01 7f 00 00 01 fd ed 00 00 00 00 01 7f 00 00 01 fd ee 00 00 00 00 01 7f 00 00 01 fd ef 00 00 00 00 01 7f 00 00 01 fd f0 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r2", len = 107, contains_hex = ["01 7f 00 00 01 fd e9 00 00 00 00", "01 7f 00 00 01 fd ea 00 00 00 00", "01 7f 00 00 01 fd eb 00 00 00 00", "01 7f 00 00 01 fd ec 00 00 00 00", "01 7f 00 00 01 fd ed 00 00 00 00", "01 7f 00 00 01 fd ee 00 00 00 00", "01 7f 00 00 01 fd ef 00 00 00 00", "01 7f 00 00 01 fd f0 00 00 00 00"], lacks_hex = ["01 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R20: newer news about a member replaces the older"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r1", contains_hex = ["01 7f 00 00 01 00 09 00 00 00 00"] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 00 09 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r2", contains_hex = ["02 7f 00 00 01 00 09 00 00 00 00"], lacks_hex = ["01 7f 00 00 01 00 09 00 00 00 00"] },
+]
+
+[[stage]]
+id = "probe"
+title = "Ping a member every period"
+
+[[stage.test]]
+name = "R13: a member is pinged again and again, with a new seq each time"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p1", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 {port2_hex} 00", copy = [{ saved = "p1", from = 4, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "b", save = "p2", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }], differs = { saved = "p1", offset = 4, len = 4 } },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 {port2_hex} 00", copy = [{ saved = "p2", from = 4, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "b", save = "p3", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }], differs = { saved = "p2", offset = 4, len = 4 } },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 {port2_hex} 00", copy = [{ saved = "p3", from = 4, len = 4, to = 4 }] },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R13: every member gets its turn"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "200", "--timeout-ms", "60", "--indirect", "0", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+  { do = "udp_open", sock = "d", from = "{port4}" },
+  { do = "udp_send", sock = "d", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "d", save = "welcome_d", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port4}\n" },
+  { do = "udp_recv", sock = "b", save = "p1", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_recv", sock = "c", save = "p2", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_recv", sock = "d", save = "p3", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+]
+
+[[stage]]
+id = "suspect"
+title = "Suspicion and failure"
+
+[[stage.test]]
+name = "R14, R15: a silent member is suspected and then declared failed"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150", "--suspect-mult", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "expect_stdout", id = "a", data = "suspect 127.0.0.1:{port2}\n" },
+  { do = "expect_stdout", id = "a", data = "failed 127.0.0.1:{port2}\n" },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} failed 0\n" } },
+]
+
+[[stage.test]]
+name = "R15: the suspicion lasts suspect-mult x log2(n + 1) periods"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150", "--suspect-mult", "2"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "expect_stdout", id = "a", data = "suspect 127.0.0.1:{port2}\n" },
+  { do = "pause", ms = 1300 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} suspect 0\n" } },
+  { do = "expect_stdout", id = "a", data = "failed 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R14, R21: a suspect is still pinged, and told that it is suspected"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p1", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_recv", sock = "b", save = "p2", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }, { offset = 12, hex = "01 02" }], contains_hex = ["02 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+  { do = "udp_recv", sock = "b", save = "p3", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "expect_stdout", id = "a", data = "suspect 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R13, R14: an ACK for someone else does not count"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p1", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 00 09 00", copy = [{ saved = "p1", from = 4, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "b", save = "p2", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }], contains_hex = ["02 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R13, R14: an ACK with the wrong seq does not count"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "500", "--timeout-ms", "150", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p1", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 02 fe fe fe fe 00 00 00 00 7f 00 00 01 {port2_hex} 00" },
+  { do = "udp_recv", sock = "b", save = "p2", within_ms = 2000, at = [{ offset = 0, hex = "53 57 01 01" }], contains_hex = ["02 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage]]
+id = "refute"
+title = "Answer rumours about yourself, and pass them to the accused"
+
+[[stage.test]]
+name = "R19: told that it is suspected, the agent moves to a new incarnation"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 {port_hex} 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "00 00 00 01" }], contains_hex = ["01 7f 00 00 01 {port_hex} 00 00 00 01"] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R19: one more than the rumour, and old rumours change nothing"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 03 7f 00 00 01 {port_hex} 00 00 00 05" },
+  { do = "udp_recv", sock = "b", save = "r1", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "00 00 00 06" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 {port_hex} 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r2", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "00 00 00 06" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port_hex} 00 00 00 06" },
+  { do = "udp_recv", sock = "b", save = "r3", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "00 00 00 07" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 01 7f 00 00 01 {port_hex} 00 00 00 28" },
+  { do = "udp_recv", sock = "b", save = "r4", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "00 00 00 07" }] },
+]
+
+[[stage.test]]
+name = "R19: the largest incarnation does not overflow"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 {port_hex} ff ff ff ff" },
+  { do = "udp_recv", sock = "b", save = "r1", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "ff ff ff ff" }] },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 08 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r2", at = [{ offset = 0, hex = "53 57 01 02" }, { offset = 8, hex = "ff ff ff ff" }] },
+]
+
+[[stage.test]]
+name = "R21: a suspect member is told so first, even after the news is old"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--retransmit-mult", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 02 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\nsuspect 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 05 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 06 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 08 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 08 00 00 00 00" }, { offset = 19, hex = "02" }], contains_hex = ["02 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R21: a failed member is told so first, even after the news is old"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--retransmit-mult", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 03 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\nfailed 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 05 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 06 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 08 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 08 00 00 00 00" }, { offset = 19, hex = "03" }], contains_hex = ["03 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage.test]]
+name = "R21: a left member is told so first, even after the news is old"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--retransmit-mult", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\nleft 127.0.0.1:{port2}\n" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 04 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 05 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 06 00 00 00 00 00" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 08 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 08 00 00 00 00" }, { offset = 19, hex = "04" }], contains_hex = ["04 7f 00 00 01 {port2_hex} 00 00 00 00"] },
+]
+
+[[stage]]
+id = "indirect"
+title = "Ask others to try"
+
+[[stage.test]]
+name = "R16: an unanswered ping leads to PING-REQ, and a relayed ACK saves the target"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "2000", "--timeout-ms", "500", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p", within_ms = 4000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "ack_c", at = [{ offset = 0, hex = "53 57 01 02" }] },
+  { do = "udp_recv", sock = "c", save = "req", within_ms = 1500, at = [{ offset = 0, hex = "53 57 01 03" }], same = { saved = "p", offset = 4, len = 4 }, contains_hex = ["7f 00 00 01 {port2_hex}"] },
+  { do = "udp_send", sock = "c", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 {port2_hex} 00", copy = [{ saved = "req", from = 4, len = 4, to = 4 }] },
+  { do = "pause", ms = 2200 },
+  { do = "udp_open", sock = "d", from = "{port4}" },
+  { do = "udp_send", sock = "d", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "d", save = "welcome_d", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\njoin 127.0.0.1:{port4}\n" },
+]
+
+[[stage.test]]
+name = "R16: --indirect 0 sends none"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "2000", "--timeout-ms", "200", "--indirect", "0", "--suspect-mult", "20"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_recv", sock = "b", save = "p", within_ms = 4000, at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "ack_c", at = [{ offset = 0, hex = "53 57 01 02" }] },
+  { do = "udp_expect_silence", sock = "c", ms = 800 },
+]
+
+[[stage.test]]
+name = "R17: a PING-REQ is relayed and the answer passed back"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_bind", sock = "t", port = "{port3}" },
+  { do = "udp_open", sock = "r", from = "{port2}" },
+  { do = "udp_send", sock = "r", hex = "53 57 01 03 0a 0b 0c 0d 00 00 00 00 7f 00 00 01 {port3_hex} 00" },
+  { do = "udp_recv", sock = "t", save = "p", at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_send", sock = "t", hex = "53 57 01 02 00 00 00 00 00 00 00 00 7f 00 00 01 {port3_hex} 00", copy = [{ saved = "p", from = 4, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "r", save = "back", at = [{ offset = 0, hex = "53 57 01 02 0a 0b 0c 0d 00 00 00 00" }], contains_hex = ["7f 00 00 01 {port3_hex}"] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\njoin 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R17: a silent target means no answer"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_bind", sock = "t", port = "{port3}" },
+  { do = "udp_open", sock = "r", from = "{port2}" },
+  { do = "udp_send", sock = "r", hex = "53 57 01 03 00 00 00 05 00 00 00 00 7f 00 00 01 {port3_hex} 00" },
+  { do = "udp_recv", sock = "t", save = "p", at = [{ offset = 0, hex = "53 57 01 01" }] },
+  { do = "udp_expect_silence", sock = "r", ms = 600 },
+]
+
+[[stage.test]]
+name = "R17: a PING-REQ for the agent itself is acknowledged at once"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "r", from = "{port2}" },
+  { do = "udp_send", sock = "r", hex = "53 57 01 03 00 00 00 06 00 00 00 00 7f 00 00 01 {port_hex} 00" },
+  { do = "udp_recv", sock = "r", save = "back", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 06 00 00 00 00" }], contains_hex = ["7f 00 00 01 {port_hex}"] },
+]
+
+[[stage]]
+id = "leave"
+title = "Say goodbye"
+
+[[stage.test]]
+name = "R22: Ctrl-C sends the news to every member"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "welcome_c", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+  { do = "pause", ms = 100 },
+  { do = "interrupt", id = "a" },
+  { do = "udp_recv", sock = "b", save = "r1", at = [{ offset = 0, hex = "53 57 01 01" }, { offset = 13, hex = "04" }], contains_hex = ["04 7f 00 00 01 {port_hex} 00 00 00 00"] },
+  { do = "udp_recv", sock = "c", save = "r2", at = [{ offset = 0, hex = "53 57 01 01" }, { offset = 13, hex = "04" }], contains_hex = ["04 7f 00 00 01 {port_hex} 00 00 00 00"] },
+  { do = "wait", id = "a", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R22: a member that says goodbye is reported as left"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\nleft 127.0.0.1:{port2}\n" },
+]
+
+[[stage.test]]
+name = "R22: between two agents"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "spawn", id = "b", args = ["agent", "--bind", "127.0.0.1:{port2}", "--join", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "expect_stdout", id = "b", data = "join 127.0.0.1:{port}\n" },
+  { do = "interrupt", id = "b" },
+  { do = "expect_stdout", id = "a", data = "left 127.0.0.1:{port2}\n" },
+]
+
+[[stage]]
+id = "limits"
+title = "Bound the table and forget the dead"
+
+[[stage.test]]
+name = "R23: a full table takes no new member but still acknowledges pings"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--max-members", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 04 00 00 00 01 00 00 00 00 00" },
+  { do = "udp_recv", sock = "b", save = "welcome_b", at = [{ offset = 0, hex = "53 57 01 05" }] },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "53 57 01 01 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "r", at = [{ offset = 0, hex = "53 57 01 02 00 00 00 03 00 00 00 00" }] },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} alive 0\n" } },
+]
+
+[[stage.test]]
+name = "R23: the dead make room for the living"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--max-members", "1"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\nleft 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w", len = 35 },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port3}\n" },
+]
+
+[[stage.test]]
+name = "R23: a departed member is remembered for a while"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\nleft 127.0.0.1:{port2}\n" },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n127.0.0.1:{port2} left 0\n" } },
+]
+
+[[stage.test]]
+name = "R23: and then forgotten"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000", "--forget-ms", "200"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 01 04 7f 00 00 01 {port2_hex} 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\nleft 127.0.0.1:{port2}\n" },
+  { do = "pause", ms = 800 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout = "127.0.0.1:{port} alive 0\n" } },
+]
+
+[[stage.test]]
+name = "R7, R9: a long list is split over datagrams"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "udp_open", sock = "b", from = "{port2}" },
+  { do = "udp_send", sock = "b", hex = "53 57 01 01 00 00 00 03 00 00 00 00 64 01 7f 00 00 01 00 01 00 00 00 00 01 7f 00 00 01 00 02 00 00 00 00 01 7f 00 00 01 00 03 00 00 00 00 01 7f 00 00 01 00 04 00 00 00 00 01 7f 00 00 01 00 05 00 00 00 00 01 7f 00 00 01 00 06 00 00 00 00 01 7f 00 00 01 00 07 00 00 00 00 01 7f 00 00 01 00 08 00 00 00 00 01 7f 00 00 01 00 09 00 00 00 00 01 7f 00 00 01 00 0a 00 00 00 00 01 7f 00 00 01 00 0b 00 00 00 00 01 7f 00 00 01 00 0c 00 00 00 00 01 7f 00 00 01 00 0d 00 00 00 00 01 7f 00 00 01 00 0e 00 00 00 00 01 7f 00 00 01 00 0f 00 00 00 00 01 7f 00 00 01 00 10 00 00 00 00 01 7f 00 00 01 00 11 00 00 00 00 01 7f 00 00 01 00 12 00 00 00 00 01 7f 00 00 01 00 13 00 00 00 00 01 7f 00 00 01 00 14 00 00 00 00 01 7f 00 00 01 00 15 00 00 00 00 01 7f 00 00 01 00 16 00 00 00 00 01 7f 00 00 01 00 17 00 00 00 00 01 7f 00 00 01 00 18 00 00 00 00 01 7f 00 00 01 00 19 00 00 00 00 01 7f 00 00 01 00 1a 00 00 00 00 01 7f 00 00 01 00 1b 00 00 00 00 01 7f 00 00 01 00 1c 00 00 00 00 01 7f 00 00 01 00 1d 00 00 00 00 01 7f 00 00 01 00 1e 00 00 00 00 01 7f 00 00 01 00 1f 00 00 00 00 01 7f 00 00 01 00 20 00 00 00 00 01 7f 00 00 01 00 21 00 00 00 00 01 7f 00 00 01 00 22 00 00 00 00 01 7f 00 00 01 00 23 00 00 00 00 01 7f 00 00 01 00 24 00 00 00 00 01 7f 00 00 01 00 25 00 00 00 00 01 7f 00 00 01 00 26 00 00 00 00 01 7f 00 00 01 00 27 00 00 00 00 01 7f 00 00 01 00 28 00 00 00 00 01 7f 00 00 01 00 29 00 00 00 00 01 7f 00 00 01 00 2a 00 00 00 00 01 7f 00 00 01 00 2b 00 00 00 00 01 7f 00 00 01 00 2c 00 00 00 00 01 7f 00 00 01 00 2d 00 00 00 00 01 7f 00 00 01 00 2e 00 00 00 00 01 7f 00 00 01 00 2f 00 00 00 00 01 7f 00 00 01 00 30 00 00 00 00 01 7f 00 00 01 00 31 00 00 00 00 01 7f 00 00 01 00 32 00 00 00 00 01 7f 00 00 01 00 33 00 00 00 00 01 7f 00 00 01 00 34 00 00 00 00 01 7f 00 00 01 00 35 00 00 00 00 01 7f 00 00 01 00 36 00 00 00 00 01 7f 00 00 01 00 37 00 00 00 00 01 7f 00 00 01 00 38 00 00 00 00 01 7f 00 00 01 00 39 00 00 00 00 01 7f 00 00 01 00 3a 00 00 00 00 01 7f 00 00 01 00 3b 00 00 00 00 01 7f 00 00 01 00 3c 00 00 00 00 01 7f 00 00 01 00 3d 00 00 00 00 01 7f 00 00 01 00 3e 00 00 00 00 01 7f 00 00 01 00 3f 00 00 00 00 01 7f 00 00 01 00 40 00 00 00 00 01 7f 00 00 01 00 41 00 00 00 00 01 7f 00 00 01 00 42 00 00 00 00 01 7f 00 00 01 00 43 00 00 00 00 01 7f 00 00 01 00 44 00 00 00 00 01 7f 00 00 01 00 45 00 00 00 00 01 7f 00 00 01 00 46 00 00 00 00 01 7f 00 00 01 00 47 00 00 00 00 01 7f 00 00 01 00 48 00 00 00 00 01 7f 00 00 01 00 49 00 00 00 00 01 7f 00 00 01 00 4a 00 00 00 00 01 7f 00 00 01 00 4b 00 00 00 00 01 7f 00 00 01 00 4c 00 00 00 00 01 7f 00 00 01 00 4d 00 00 00 00 01 7f 00 00 01 00 4e 00 00 00 00 01 7f 00 00 01 00 4f 00 00 00 00 01 7f 00 00 01 00 50 00 00 00 00 01 7f 00 00 01 00 51 00 00 00 00 01 7f 00 00 01 00 52 00 00 00 00 01 7f 00 00 01 00 53 00 00 00 00 01 7f 00 00 01 00 54 00 00 00 00 01 7f 00 00 01 00 55 00 00 00 00 01 7f 00 00 01 00 56 00 00 00 00 01 7f 00 00 01 00 57 00 00 00 00 01 7f 00 00 01 00 58 00 00 00 00 01 7f 00 00 01 00 59 00 00 00 00 01 7f 00 00 01 00 5a 00 00 00 00 01 7f 00 00 01 00 5b 00 00 00 00 01 7f 00 00 01 00 5c 00 00 00 00 01 7f 00 00 01 00 5d 00 00 00 00 01 7f 00 00 01 00 5e 00 00 00 00 01 7f 00 00 01 00 5f 00 00 00 00 01 7f 00 00 01 00 60 00 00 00 00 01 7f 00 00 01 00 61 00 00 00 00 01 7f 00 00 01 00 62 00 00 00 00 01 7f 00 00 01 00 63 00 00 00 00 01 7f 00 00 01 00 64 00 00 00 00" },
+  { do = "expect_stdout", id = "a", data = "join 127.0.0.1:{port2}\n" },
+  { do = "udp_open", sock = "c", from = "{port3}" },
+  { do = "udp_send", sock = "c", hex = "53 57 01 04 00 00 00 02 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "w1", len = 1113, at = [{ offset = 12, hex = "64" }] },
+  { do = "udp_recv", sock = "c", save = "w2", len = 46, at = [{ offset = 12, hex = "03" }] },
+  { do = "udp_send", sock = "c", hex = "53 57 01 06 00 00 00 03 00 00 00 00 00" },
+  { do = "udp_recv", sock = "c", save = "s1", len = 1115, at = [{ offset = 12, hex = "00 67 64" }] },
+  { do = "udp_recv", sock = "c", save = "s2", len = 48, at = [{ offset = 12, hex = "00 67 03" }] },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout_contains = ["127.0.0.1:{port2} alive 0\n", "127.0.0.1:1 alive 0\n", "127.0.0.1:100 alive 0\n"] } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R24: the file sets the address"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "bind = \"127.0.0.1:{port}\"\n" },
+  { do = "spawn", id = "a", args = ["agent", "--config", "murmur.toml"] },
+  { do = "await_stderr", id = "a", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R24: the environment beats the file"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "bind = \"127.0.0.1:{port}\"\n" },
+  { do = "spawn", id = "a", args = ["agent"], env = { MURMUR_CONFIG = "murmur.toml", MURMUR_BIND = "127.0.0.1:{port2}" } },
+  { do = "await_stderr", id = "a", text = "listening on 127.0.0.1:{port2}" },
+]
+
+[[stage.test]]
+name = "R24: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "bind = \"127.0.0.1:{port}\"\n" },
+  { do = "spawn", id = "a", args = ["agent", "--config", "murmur.toml", "--bind", "127.0.0.1:{port3}"], env = { MURMUR_BIND = "127.0.0.1:{port2}" } },
+  { do = "await_stderr", id = "a", text = "listening on 127.0.0.1:{port3}" },
+]
+
+[[stage.test]]
+name = "R24: seeds can come from the file"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "write_file", path = "murmur.toml", content = "bind = \"127.0.0.1:{port}\"\njoin = [\"127.0.0.1:{port2}\"]\nperiod_ms = 60000\n" },
+  { do = "spawn", id = "a", args = ["agent", "--config", "murmur.toml"] },
+  { do = "udp_recv", sock = "s", save = "j", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+]
+
+[[stage.test]]
+name = "R24: --join replaces the list in the file"
+steps = [
+  { do = "udp_bind", sock = "s", port = "{port2}" },
+  { do = "udp_bind", sock = "t", port = "{port3}" },
+  { do = "write_file", path = "murmur.toml", content = "join = [\"127.0.0.1:{port2}\"]\nperiod_ms = 60000\n" },
+  { do = "spawn", id = "a", args = ["agent", "--config", "murmur.toml", "--bind", "127.0.0.1:{port}", "--join", "127.0.0.1:{port3}"] },
+  { do = "udp_recv", sock = "t", save = "j", len = 13, at = [{ offset = 0, hex = "53 57 01 04" }, { offset = 8, hex = "00 00 00 00 00" }] },
+  { do = "udp_expect_silence", sock = "s", ms = 300 },
+]
+
+[[stage.test]]
+name = "R24: members reads the agent address from the file"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "60000"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "write_file", path = "murmur.toml", content = "agent = \"127.0.0.1:{port}\"\n" },
+  { do = "run", args = ["members", "--config", "murmur.toml"], check = { stdout = "127.0.0.1:{port} alive 0\n" } },
+]
+
+[[stage.test]]
+name = "R2: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "perod_ms = 500\n" },
+  { do = "run", args = ["agent", "--config", "murmur.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a wrong type is refused"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "period_ms = \"500\"\n" },
+  { do = "run", args = ["agent", "--config", "murmur.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "indirect = 9\n" },
+  { do = "run", args = ["agent", "--config", "murmur.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: the timeout rule covers values from the file"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "period_ms = 300\n" },
+  { do = "run", args = ["agent", "--config", "murmur.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a bad environment value is refused"
+steps = [
+  { do = "write_file", path = "murmur.toml", content = "" },
+  { do = "run", args = ["agent", "--config", "murmur.toml"], check = { exit = 2 }, env = { MURMUR_PERIOD_MS = "soon" } },
+]
+
+[[stage.test]]
+name = "R2: a missing configuration file is refused"
+steps = [
+  { do = "run", args = ["agent", "--config", "absent.toml"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "cluster"
+title = "A real cluster"
+
+[[stage.test]]
+name = "R7, R13, R20: three agents agree"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "200", "--timeout-ms", "60"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "spawn", id = "b", args = ["agent", "--bind", "127.0.0.1:{port2}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "b", text = "listening" },
+  { do = "spawn", id = "c", args = ["agent", "--bind", "127.0.0.1:{port3}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "c", text = "listening" },
+  { do = "pause", ms = 1500 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout_contains = ["127.0.0.1:{port} alive 0\n", "127.0.0.1:{port2} alive 0\n", "127.0.0.1:{port3} alive 0\n"] } },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port2}"], check = { stdout_contains = ["127.0.0.1:{port} alive 0\n", "127.0.0.1:{port2} alive 0\n", "127.0.0.1:{port3} alive 0\n"] } },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port3}"], check = { stdout_contains = ["127.0.0.1:{port} alive 0\n", "127.0.0.1:{port2} alive 0\n", "127.0.0.1:{port3} alive 0\n"] } },
+]
+
+[[stage.test]]
+name = "R14, R15, R19: a killed member fails everywhere and comes back when restarted"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "200", "--timeout-ms", "60"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "spawn", id = "b", args = ["agent", "--bind", "127.0.0.1:{port2}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "b", text = "listening" },
+  { do = "spawn", id = "c", args = ["agent", "--bind", "127.0.0.1:{port3}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "c", text = "listening" },
+  { do = "pause", ms = 1500 },
+  { do = "kill", id = "c" },
+  { do = "pause", ms = 5000 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout_contains = ["127.0.0.1:{port3} failed 0\n"] } },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port2}"], check = { stdout_contains = ["127.0.0.1:{port3} failed 0\n"] } },
+  { do = "spawn", id = "c", args = ["agent", "--bind", "127.0.0.1:{port3}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "c", text = "listening" },
+  { do = "pause", ms = 2000 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout_contains = ["127.0.0.1:{port3} alive 1\n"] } },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port2}"], check = { stdout_contains = ["127.0.0.1:{port3} alive 1\n"] } },
+]
+
+[[stage.test]]
+name = "R22: a member stopped with Ctrl-C has left everywhere"
+steps = [
+  { do = "spawn", id = "a", args = ["agent", "--bind", "127.0.0.1:{port}", "--period-ms", "200", "--timeout-ms", "60"] },
+  { do = "await_stderr", id = "a", text = "listening" },
+  { do = "spawn", id = "b", args = ["agent", "--bind", "127.0.0.1:{port2}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "b", text = "listening" },
+  { do = "spawn", id = "c", args = ["agent", "--bind", "127.0.0.1:{port3}", "--period-ms", "200", "--timeout-ms", "60", "--join", "127.0.0.1:{port}"] },
+  { do = "await_stderr", id = "c", text = "listening" },
+  { do = "pause", ms = 1500 },
+  { do = "interrupt", id = "c" },
+  { do = "pause", ms = 1000 },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port}"], check = { stdout_contains = ["127.0.0.1:{port3} left 0\n"] } },
+  { do = "run", args = ["members", "--agent", "127.0.0.1:{port2}"], check = { stdout_contains = ["127.0.0.1:{port3} left 0\n"] } },
+]

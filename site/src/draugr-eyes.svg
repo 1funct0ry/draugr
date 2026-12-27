@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#14222e"/>
+  <style>path { transform-origin: 32px 32px; animation: blink 6s infinite; }
+    @keyframes blink { 0%, 93%, 99%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.08); } }
+    @media (prefers-reduced-motion: reduce) { path { animation: none; } }</style>
+  <path d="M8 24L28 31Q24 42 15 38Q10 34 8 24ZM56 24L36 31Q40 42 49 38Q54 34 56 24Z" fill="#e2a93b"/>
+</svg>

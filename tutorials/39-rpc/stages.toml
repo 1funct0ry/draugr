@@ -1,0 +1,1013 @@
+name = "RPC framework"
+
+[[stage]]
+id = "request"
+title = "Answer one request"
+
+[[stage.test]]
+name = "R1: --help and --version work"
+steps = [
+  { do = "run", args = ["--version"], check = { exit = 0 } },
+  { do = "run", args = ["serve", "--help"], check = { exit = 0, stdout_contains = ["--port"] } },
+]
+
+[[stage.test]]
+name = "R1 R3: echo returns params with the same id"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":{\"colour\":\"blue\"},\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":{\"colour\":\"blue\"},\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1,\"two\",[3],null,true],\"id\":\"abc\"}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[1,\"two\",[3],null,true],\"id\":\"abc\"}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R3: fractional, large and string ids come back unchanged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":1.5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":1.5}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":9007199254740993}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":9007199254740993}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":\"7\"}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":\"7\"}\n" },
+]
+
+[[stage.test]]
+name = "R3: member order and spacing do not matter on the way in"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{ \"id\" : 4, \"params\" : [ 9 ], \"method\" : \"echo\", \"jsonrpc\" : \"2.0\", \"extra\" : true }\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[9],\"id\":4}\n" },
+]
+
+[[stage.test]]
+name = "R1: a silent connection does not block others"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1],\"id\":1}\n" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"result\":[1],\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R2: a request split across reads is answered once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"met" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "hod\":\"echo\",\"id\":1}" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+]
+
+[[stage.test]]
+name = "R2: several requests in one read are all answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[5],\"id\":5}\n", repeat = 3 },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[5],\"id\":5}\n", repeat = 3 },
+]
+
+[[stage.test]]
+name = "R2: CR before LF is accepted and blank lines are ignored"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "\r\n\n  \t\n{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1],\"id\":1}\r\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[1],\"id\":1}\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+]
+
+[[stage.test]]
+name = "R2: an unterminated last line gets no reply"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "errors"
+title = "Refuse what is wrong and carry on"
+
+[[stage.test]]
+name = "R4: text that is not JSON is a parse error"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1} trailing\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R4: bytes that are not UTF-8 are a parse error"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "22 ff fe 22 0a" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R4: deeply nested JSON is a parse error, not a crash"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[", repeat = 5000 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R4: a JSON value that is not a request is invalid"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "\"hello\"\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "42\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":1,\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R4: jsonrpc must be the string 2.0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"method\":\"echo\",\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"1.0\",\"method\":\"echo\",\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":2.0,\"method\":\"echo\",\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R4: params and id must have allowed types"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":5,\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":null,\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":true}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":[1]}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R5: unknown and reserved method names are not found"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"foobar\",\"id\":\"1\"}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":\"1\"}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"Echo\",\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"rpc.discover\",\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":3}\n" },
+]
+
+[[stage]]
+id = "dispatch"
+title = "A table of typed methods"
+
+[[stage.test]]
+name = "R6: add and subtract take arguments by position or by name"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[2,3],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":5,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":{\"a\":2,\"b\":-7},\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":-5,\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"subtract\",\"params\":[42,23],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":19,\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"subtract\",\"params\":[23,42],\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":-19,\"id\":4}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"subtract\",\"params\":{\"subtrahend\":23,\"minuend\":42},\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":19,\"id\":5}\n" },
+]
+
+[[stage.test]]
+name = "R6: sum adds any number of integers"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":[1,2,4],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":7,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":[],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":0,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R6: divide rounds toward zero and reports division by zero"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":[7,-2],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":-3,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":{\"a\":-7,\"b\":2},\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":-3,\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":[1,0],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":1,\"message\":\"Division by zero\"},\"id\":3}\n" },
+]
+
+[[stage.test]]
+name = "R6: results that do not fit are overflow errors"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[9223372036854775807,1],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":2,\"message\":\"Integer overflow\"},\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"subtract\",\"params\":[-9223372036854775807,2],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":2,\"message\":\"Integer overflow\"},\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":[9223372036854775807,1,-1],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":2,\"message\":\"Integer overflow\"},\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":[-9223372036854775808,-1],\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":2,\"message\":\"Integer overflow\"},\"id\":4}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[9223372036854775807,0],\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":9223372036854775807,\"id\":5}\n" },
+]
+
+[[stage.test]]
+name = "R5: wrong parameters are invalid params"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,2,3],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,\"2\"],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,2.0],\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":4}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":{\"a\":1},\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":5}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":{\"a\":1,\"b\":2,\"c\":3},\"id\":6}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":6}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"id\":7}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":7}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":{\"a\":1},\"id\":8}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":8}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1],\"id\":9}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[1],\"id\":9}\n" },
+]
+
+[[stage]]
+id = "notify"
+title = "Notifications and counters"
+
+[[stage.test]]
+name = "R6: count and tally keep shared counters"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":[\"x\"],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":0,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"x\"],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":2}\n" },
+  { do = "send", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":{\"name\":\"x\"},\"id\":3}\n" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"result\":2,\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":{\"name\":\"x\"},\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":2,\"id\":4}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"y\"],\"id\":5}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":5}\n" },
+]
+
+[[stage.test]]
+name = "R6: counter names are 1 to 64 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"\"],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[5],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"],\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":4}\n" },
+]
+
+[[stage.test]]
+name = "R7: a notification is run and not answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"n\"]}\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":[\"n\"],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R7: failing notifications are silent too"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"nope\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1]}\n{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":[1,0]}\n{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1]}\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R7: an id of null is a request, not a notification"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":null}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"id\":null}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":null}\n" },
+]
+
+[[stage]]
+id = "batch"
+title = "Batches"
+
+[[stage.test]]
+name = "R8: a batch is answered in request order, without notifications"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":[1,2,4],\"id\":\"1\"},{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"b\"]},{\"foo\":\"boo\"},{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":[\"b\"],\"id\":\"2\"},{\"jsonrpc\":\"2.0\",\"method\":\"foo.get\",\"params\":{\"name\":\"myself\"},\"id\":\"5\"}]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"result\":7,\"id\":\"1\"},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":\"2\"},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":\"5\"}]\n" },
+]
+
+[[stage.test]]
+name = "R8: invalid elements are each answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[1]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]\n" },
+  { do = "send", conn = "a", data = "[1,2,3]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]\n" },
+  { do = "send", conn = "a", data = "[[{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}]]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]\n" },
+]
+
+[[stage.test]]
+name = "R8: an empty batch is a single invalid request"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[]\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R4 R8: a broken batch is a single parse error"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1},{\"jsonrpc\"]\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R7 R8: a batch of notifications gets nothing at all"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"c\"]},{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"c\"]}]\n" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":[\"c\"],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":2,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R8: a batch over --max-batch runs nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-batch", "3"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"d\"],\"id\":0},{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"d\"],\"id\":1},{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"d\"],\"id\":2},{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"d\"],\"id\":3}]\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"batch too large\"},\"id\":null}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"tally\",\"params\":[\"d\"],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":0,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":0},{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":1},{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[],\"id\":2}]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":0},{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":1},{\"jsonrpc\":\"2.0\",\"result\":[],\"id\":2}]\n" },
+]
+
+[[stage]]
+id = "robust"
+title = "Bounded lines and contained panics"
+
+[[stage.test]]
+name = "R9: a line of exactly --max-line bytes is accepted"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-line", "100"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}" },
+  { do = "send", conn = "a", data = " ", repeat = 60 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R9: a longer line is refused and the connection closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-line", "100"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = " ", repeat = 101 },
+  { do = "send", conn = "a", data = "\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"line too long\"},\"id\":null}\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R9: the limit applies before any line feed arrives"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-line", "100"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x", repeat = 101 },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"line too long\"},\"id\":null}\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R10: a panicking method is an internal error and nothing else"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--workers", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"crash\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"crash\",\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,1],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":2,\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"crash\"}\n" },
+  { do = "expect_silence", conn = "a", ms = 200 },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":4}\n" },
+]
+
+[[stage]]
+id = "workers"
+title = "A worker pool and replies out of order"
+
+[[stage.test]]
+name = "R6: sleep waits, then returns its argument"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[300],\"id\":1}\n" },
+  { do = "expect_silence", conn = "a", ms = 150 },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":300,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":{\"ms\":0},\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":0,\"id\":2}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[10001],\"id\":3}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":3}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[-1],\"id\":4}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"},\"id\":4}\n" },
+]
+
+[[stage.test]]
+name = "R6: methods lists every name in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"methods\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[\"add\",\"count\",\"crash\",\"divide\",\"echo\",\"methods\",\"sleep\",\"subtract\",\"sum\",\"tally\"],\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R11: a fast call overtakes a slow one"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[600],\"id\":1}\n{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[2,3],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":5,\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":600,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R11: --workers limits how many run at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--workers", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[600],\"id\":1}\n" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "expect_silence", conn = "b", ms = 200 },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":600,\"id\":1}\n" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R11: long responses written at once stay whole"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--workers", "4"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"],\"id\":1}\n", repeat = 40 },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":[\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"],\"id\":1}\n", repeat = 40 },
+]
+
+[[stage.test]]
+name = "R12: calls still running after a half-close are answered"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[400],\"id\":1}\n" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":400,\"id\":1}\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "limits"
+title = "Backpressure, connection limit and idle timeout"
+
+[[stage.test]]
+name = "R13: with --max-inflight 1 the next message waits its turn"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-inflight", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[400],\"id\":1}\n{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[2,3],\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":400,\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":5,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R13: a notification frees its place when it has run"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-inflight", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[100]}\n{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[100]}\n\n{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R14: a connection over --max-connections is told and closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Server busy\"},\"id\":null}\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "expect", conn = "c", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":2}\n" },
+]
+
+[[stage.test]]
+name = "R15: a silent connection is closed"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_silence", conn = "a", ms = 500 },
+  { do = "expect_eof", conn = "a", within_ms = 2500 },
+]
+
+[[stage.test]]
+name = "R15: waiting for a slow call is not being idle"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[2000],\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":2000,\"id\":1}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":2}\n" },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+]
+
+[[stage]]
+id = "client"
+title = "call and notify"
+
+[[stage.test]]
+name = "R16: call sends one request and prints the result"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "add", "[2, 3]"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[2,3],\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":5,\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "5\n" } },
+]
+
+[[stage.test]]
+name = "R16: parameters are optional and results may be structured"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "methods"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"methods\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":{\"a\":[1,null],\"b\":\"x y\"},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "{\"a\":[1,null],\"b\":\"x y\"}\n" } },
+]
+
+[[stage.test]]
+name = "R16: an error response exits 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "nope"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "", stderr_contains = ["hermod: error -32601: Method not found"] } },
+]
+
+[[stage.test]]
+name = "R16: error data is shown"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":7,\"message\":\"Broken\",\"data\":{\"at\":3}},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["hermod: error 7: Broken ({\"at\":3})"] } },
+]
+
+[[stage.test]]
+name = "R16: an error with a null id is this call's error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Server busy\"},\"id\":null}\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["hermod: error -32000: Server busy"] } },
+]
+
+[[stage.test]]
+name = "R22: control characters in a message are replaced"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":9,\"message\":\"a\\u001b[2Jb\\nc\"},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["a?[2Jb?c"] } },
+]
+
+[[stage.test]]
+name = "R18: a response for another id is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"id\":2}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: a response with both result and error is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":1,\"error\":{\"code\":1,\"message\":\"m\"},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: a reply that is not JSON-RPC is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 400 Bad Request\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: a connection closed before the response exits 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\"," },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: no response within --timeout exits 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["call", "--port", "{port}", "--timeout", "1", "echo"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R18: nothing listening exits 1"
+steps = [
+  { do = "run", args = ["call", "--port", "{port}", "echo"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R17: notify sends a request without an id and does not wait"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["notify", "--port", "{port}", "count", "[\"v\"]"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"count\",\"params\":[\"v\"]}\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R23: parameters that are not an array or object are a usage error"
+steps = [
+  { do = "run", args = ["call", "--port", "{port}", "add", "5"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["call", "--port", "{port}", "add", "[1,"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["notify", "--port", "{port}", "add", "\"x\""], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R16 R6: call works against your own server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "run", args = ["call", "--port", "{port}", "subtract", "{\"minuend\":42,\"subtrahend\":23}"], check = { exit = 0, stdout = "19\n" } },
+  { do = "run", args = ["call", "--port", "{port}", "divide", "[1,0]"], check = { exit = 3, stderr_contains = ["error 1: Division by zero"] } },
+  { do = "run", args = ["notify", "--port", "{port}", "count", "[\"n\"]"], check = { exit = 0, stdout = "" } },
+  { do = "pause", ms = 200 },
+  { do = "run", args = ["call", "--port", "{port}", "tally", "[\"n\"]"], check = { exit = 0, stdout = "1\n" } },
+]
+
+[[stage]]
+id = "pipeline"
+title = "Pipeline many calls"
+
+[[stage.test]]
+name = "R19 R20: requests go out without waiting and print in input order"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}"], stdin = "add [1,2]\n\nsum  [1, 2, 3]\n   \necho\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,2],\"id\":1}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sum\",\"params\":[1,2,3],\"id\":2}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":3}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":3}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":6,\"id\":2}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":3,\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "3\n6\nnull\n" } },
+]
+
+[[stage.test]]
+name = "R20: each line is printed as soon as it can be"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}"], stdin = "echo [1]\necho [2]\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1],\"id\":1}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[2],\"id\":2}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":[1],\"id\":1}\n" },
+  { do = "expect_stdout", id = "cli", data = "[1]\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":[2],\"id\":2}\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout_suffix = "[2]\n" } },
+]
+
+[[stage.test]]
+name = "R20: --window bounds the unanswered requests"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}", "--window", "2"], stdin = "echo [1]\necho [2]\necho [3]\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[1],\"id\":1}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[2],\"id\":2}\n" },
+  { do = "expect_silence", conn = "s", ms = 300 },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":[2],\"id\":2}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"params\":[3],\"id\":3}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":[3],\"id\":3}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":[1],\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "[1]\n[2]\n[3]\n" } },
+]
+
+[[stage.test]]
+name = "R20: errors take their line and the exit code is 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}"], stdin = "divide [1,0]\nadd [1,1]\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"divide\",\"params\":[1,0],\"id\":1}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,1],\"id\":2}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":2,\"id\":2}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":1,\"message\":\"Division by zero\"},\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "error 1 Division by zero\n2\n" } },
+]
+
+[[stage.test]]
+name = "R20 R18: a second answer to the same id is refused"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}"], stdin = "echo\necho\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":2}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "null\n" } },
+]
+
+[[stage.test]]
+name = "R20: an error with a null id stops the run"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}"], stdin = "echo\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["Parse error"] } },
+]
+
+[[stage.test]]
+name = "R20: no calls means no connection"
+steps = [
+  { do = "run", args = ["pipe", "--port", "{port}"], stdin = "\n\n", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: a bad line is found before anything is sent"
+steps = [
+  { do = "run", args = ["pipe", "--port", "{port}"], stdin = "echo\nadd 5\n", check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R21: --batch sends one line and reorders the answers"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}", "--batch"], stdin = "add [1,2]\nnope\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,2],\"id\":1},{\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"id\":2}]\n" },
+  { do = "send", conn = "s", data = "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":2},{\"jsonrpc\":\"2.0\",\"result\":3,\"id\":1}]\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stdout = "3\nerror -32601 Method not found\n" } },
+]
+
+[[stage.test]]
+name = "R21: one error object instead of an array is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["pipe", "--port", "{port}", "--batch"], stdin = "echo\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "[{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}]\n" },
+  { do = "send", conn = "s", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"batch too large\"},\"id\":null}\n" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["batch too large"] } },
+]
+
+[[stage.test]]
+name = "R20 R13: many calls through your own server with a small window"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--max-inflight", "4"] },
+  { do = "connect", conn = "a" },
+  { do = "run", args = ["pipe", "--port", "{port}", "--window", "8"], stdin = "sleep [100]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\nadd [2,3]\n", check = { exit = 0, stdout_ordered = ["100\n5\n", "5\n5\n"], stdout_suffix = "5\n" } },
+]
+
+[[stage]]
+id = "finish"
+title = "Configuration and graceful shutdown"
+
+[[stage.test]]
+name = "R23: the configuration file sets the port"
+steps = [
+  { do = "write_file", path = "h.toml", content = "port = {port}\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/h.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":1}\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":1}\n" },
+]
+
+[[stage.test]]
+name = "R23: the environment beats the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "port = {port2}\nmax_batch = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/h.toml"], env = { HERMOD_PORT = "{port}" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[1,2]\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"batch too large\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R23: a flag beats the environment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { HERMOD_PORT = "{port2}", HERMOD_MAX_BATCH = "1" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[1,2]\n" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"data\":\"batch too large\"},\"id\":null}\n" },
+]
+
+[[stage.test]]
+name = "R23: a flag beats the file"
+steps = [
+  { do = "write_file", path = "h.toml", content = "port = {port2}\nmax_batch = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "{dir}/h.toml", "--port", "{port}", "--max-batch", "3"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "[1,2]\n" },
+  { do = "expect", conn = "a", data = "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]\n" },
+]
+
+[[stage.test]]
+name = "R23: the client reads the same file"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "write_file", path = "h.toml", content = "port = {port}\nworkers = 2\n" },
+  { do = "run", args = ["call", "--config", "{dir}/h.toml", "add", "[1,2]"], check = { exit = 0, stdout = "3\n" } },
+]
+
+[[stage.test]]
+name = "R23: bad settings are refused with exit 2"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "colour = 1\n" },
+  { do = "write_file", path = "range.toml", content = "workers = 0\n" },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "{dir}/bad.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "{dir}/range.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}", "--config", "{dir}/absent.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}", "--max-line", "10"], check = { exit = 2 } },
+  { do = "run", args = ["call", "--port", "0", "echo"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--port", "{port}"], env = { HERMOD_WORKERS = "many" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R18: a port already in use exits 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["{port}"] } },
+]
+
+[[stage.test]]
+name = "R1: serve logs where it listens"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C finishes running calls, then exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"method\":\"echo\",\"id\":0}\n" },
+  { do = "expect", conn = "b", data = "{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":0}\n" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[800],\"id\":1}\n" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"result\":800,\"id\":1}\n" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R24: --grace bounds the wait"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--grace", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "{\"jsonrpc\":\"2.0\",\"method\":\"sleep\",\"params\":[10000],\"id\":1}\n" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0 } },
+  { do = "expect_eof", conn = "a" },
+]

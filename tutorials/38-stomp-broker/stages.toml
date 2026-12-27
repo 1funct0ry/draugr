@@ -1,0 +1,2748 @@
+name = "STOMP message broker"
+
+[[stage]]
+id = "listen"
+title = "Command line and listening"
+
+[[stage.test]]
+name = "R1: --help and --version"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["--port", "--max-queued-bytes", "--prefetch", "--heartbeat-send", "--config"] } },
+  { do = "run", args = ["--version"], check = { stdout_contains = ["courier"] } },
+]
+
+[[stage.test]]
+name = "R1: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = ["--nope"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: the bound address is logged and connections are accepted"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+]
+
+[[stage.test]]
+name = "R2: a port that cannot be bound is exit 1"
+steps = [
+  { do = "listen", id = "l", port = "{port}" },
+  { do = "run", args = ["--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"], stderr_lacks = ["panicked"] } },
+]
+
+[[stage]]
+id = "connect"
+title = "CONNECT, CONNECTED and DISCONNECT"
+
+[[stage.test]]
+name = "R3: CONNECT is answered CONNECTED"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n", "\nheart-beat:10000,10000\n", "\nsession:", "\nserver:courier/"] },
+]
+
+[[stage.test]]
+name = "R3: STOMP is the same, and 1.2 is picked from a list"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "STOMP\naccept-version:1.0,1.1,1.2\nhost:x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R3: no common version"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.0,1.1\nhost:x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unsupported version\n", "\nversion:1.2\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: no accept-version means 1.0"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\nhost:x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unsupported version\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: host is required"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:missing header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a command before CONNECT"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\nreceipt:x\n\nhi\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:not connected\n", "\nreceipt-id:x\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: a second CONNECT"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:already connected\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: DISCONNECT with a receipt, then the server closes"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "DISCONNECT\nreceipt:77\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:77\n\n\u0000" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: DISCONNECT without a receipt just closes"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "DISCONNECT\n\n\u0000" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "frames"
+title = "Framing, escaping and errors"
+
+[[stage.test]]
+name = "R4: CR LF line endings"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\r\naccept-version:1.2\r\nhost:x\r\n\r\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "send", conn = "c", data = "SEND\r\ndestination:/topic/t\r\nreceipt:r\r\n\r\nhi\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:r\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R4: a frame split over several reads"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SE" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "ND\ndestination:/queue/a\nrece" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "ipt:r\n\nhel" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "lo\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:r\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R4: several frames in one read, with EOLs between them"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:1\n\n\u0000\r\n\n\nSEND\ndestination:/topic/t\nreceipt:2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:2\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R4: CONNECT and the next frame in one read"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000SEND\ndestination:/topic/t\nreceipt:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:1\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R4: content-length lets the body hold NULs"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\ncontent-length:7\nreceipt:r\n\na\u0000b\u0000c\u0000d\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:r\n\n\u0000" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:s\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R4: spaces in a header are kept"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt: two  words \n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id: two  words \n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R5: escapes are decoded and encoded again"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:a\\cb\\\\c\\nd\\re\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:a\\cb\\\\c\\nd\\re\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R5: CONNECT headers are not unescaped"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:a\\tb:61613\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+]
+
+[[stage.test]]
+name = "R5: an undefined escape"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nk:a\\tb\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a header line without a colon"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\nbad line\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: an empty header name"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\n:v\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a second colon"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\nk:a:b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a stray CR"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\nk:a\rb\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a content-length that is not a number"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\ncontent-length:two\n\nab\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: no NUL after the announced body"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\ncontent-length:2\n\nabc\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a body where none is allowed"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "DISCONNECT\n\nx\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R4: a header that is not UTF-8"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", hex = "53 45 4e 44 0a 6b 3a ff 0a 0a 00" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:malformed frame\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: an unknown command"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "HELLO\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown command\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: a server command from a client"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "MESSAGE\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown command\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: SEND without a destination"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\n\nx\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:missing header\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: a destination that is neither queue nor topic"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/elsewhere\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid destination\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: a destination with no name"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid destination\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: a destination over 256 bytes"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid destination\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "after" },
+  { do = "send", conn = "after", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "after", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage.test]]
+name = "R6: ERROR carries the receipt-id of the frame at fault"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/nowhere\nreceipt:m1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid destination\n", "\nreceipt-id:m1\n", "\ncontent-type:text/plain\n", "\ncontent-length:"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: nothing after the faulty frame is carried out"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "HELLO\n\n\u0000SEND\ndestination:/topic/t\nreceipt:never\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown command\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R4: a client that leaves in mid-frame does no harm"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\n\nhal" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "d", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "d", data = "SEND\ndestination:/topic/t\nreceipt:p-ok\n\nok\u0000" },
+  { do = "expect", conn = "d", data = "RECEIPT\nreceipt-id:p-ok\n\n\u0000" },
+]
+
+[[stage]]
+id = "topics"
+title = "Publish and subscribe"
+
+[[stage.test]]
+name = "R7: every subscriber of a topic gets the message"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/topic/news\nreceipt:sub-a-0\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/topic/news\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/news\nreceipt:p-rain\n\nrain\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-rain\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nrain\u0000", "\ndestination:/topic/news\n", "\nmessage-id:1\n", "\nsubscription:0\n", "\ncontent-length:4\n"], lacks = ["\nack:", "\nreceipt:"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nrain\u0000", "\nmessage-id:1\n"] },
+]
+
+[[stage.test]]
+name = "R7: message-ids count up, and order is kept"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nmessage-id:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nmessage-id:2\n"] },
+]
+
+[[stage.test]]
+name = "R7: only the matching topic"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/a\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/b\nreceipt:p-no\n\nno\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-no\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/a\nreceipt:p-yes\n\nyes\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-yes\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nyes\u0000", "\nmessage-id:2\n"] },
+]
+
+[[stage.test]]
+name = "R7: a topic keeps nothing for later subscribers"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-early\n\nearly\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-early\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R6: the RECEIPT comes before the message the frame caused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:me\n\nself\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:me\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nself\u0000"] },
+]
+
+[[stage.test]]
+name = "R7: a half-sent frame does not delay other clients"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "slow", data = "SEND\ndestination:/topic/t\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-go\n\ngo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-go\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ngo\u0000"] },
+]
+
+[[stage.test]]
+name = "R7: a subscriber that left does no harm"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/topic/t\nreceipt:sub-a-0\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/topic/t\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000"] },
+]
+
+[[stage]]
+id = "subscriptions"
+title = "Subscription ids and UNSUBSCRIBE"
+
+[[stage.test]]
+name = "R8: UNSUBSCRIBE stops delivery"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "c", data = "UNSUBSCRIBE\nid:s\nreceipt:u\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:u\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-gone\n\ngone\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-gone\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R8: two subscriptions of one connection each get a copy"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:x\ndestination:/topic/t\nreceipt:sub-c-x\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-x\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:y\ndestination:/topic/t\nreceipt:sub-c-y\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-y\n\n\u0000" },
+  { do = "send", conn = "c", data = "UNSUBSCRIBE\nid:x\nreceipt:u\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:u\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:x\ndestination:/topic/t\nreceipt:again\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:again\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-both\n\nboth\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-both\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nboth\u0000", "\nsubscription:y\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nboth\u0000", "\nsubscription:x\n"] },
+]
+
+[[stage.test]]
+name = "R8: a duplicate id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/a\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:duplicate subscription\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: two connections may use the same id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-p-s\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:sub-p-s\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R8: UNSUBSCRIBE of an unknown id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "UNSUBSCRIBE\nid:nope\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown subscription\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: SUBSCRIBE needs an id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\ndestination:/topic/t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:missing header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: an empty id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\ndestination:/topic/t\nid:\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: an unknown ack mode"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\ndestination:/topic/t\nid:s\nack:maybe\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: SUBSCRIBE to a bad destination"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\ndestination:news\nid:s\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid destination\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "headers"
+title = "What a MESSAGE carries"
+
+[[stage.test]]
+name = "R10: the sender's headers are passed on"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-hi\ncontent-type:text/plain\npriority:high\n\nhi\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nhi\u0000", "\ncontent-type:text/plain\n", "\npriority:high\n", "\ncontent-length:2\n"], lacks = ["\nreceipt:", "\ntransaction:", "\nredelivered:"] },
+]
+
+[[stage.test]]
+name = "R10: headers only the server may set are dropped"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-hi\nmessage-id:999\nsubscription:zz\nack:5\nredelivered:true\noriginal-destination:/queue/x\n\nhi\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nhi\u0000", "\nmessage-id:1\n", "\nsubscription:s\n"], lacks = ["message-id:999", "subscription:zz", "\nack:", "redelivered", "original-destination"] },
+]
+
+[[stage.test]]
+name = "R10: the first of a repeated header counts"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-hi\nfoo:World\nfoo:Hello\n\nhi\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nhi\u0000", "\nfoo:World\n"], lacks = ["foo:Hello"] },
+]
+
+[[stage.test]]
+name = "R5: escapes survive the trip, in names and values"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/a\\cb\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/a\\cb\nreceipt:p-hi\nno\\cte:one\\ctwo\\nthree\\\\\n\nhi\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nhi\u0000", "\ndestination:/topic/a\\cb\n", "\nno\\cte:one\\ctwo\\nthree\\\\\n"] },
+]
+
+[[stage.test]]
+name = "R10: content-length is added for an empty body"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\n\u0000", "\ncontent-length:0\n"] },
+]
+
+[[stage.test]]
+name = "R10: a body with NUL, CR and LF is copied byte for byte"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\ncontent-length:6\n\na\u0000\r\nb\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\ncontent-length:6\n", "\n\na\u0000"] },
+  { do = "expect", conn = "c", data = "\r\nb\n\u0000" },
+]
+
+[[stage]]
+id = "queues"
+title = "Queues"
+
+[[stage.test]]
+name = "R9: a queue keeps messages until someone subscribes, oldest first"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-three\n\nthree\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-three\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:w\ndestination:/queue/j\nreceipt:sub-c-w\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-w\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nmessage-id:1\n", "\nsubscription:w\n", "\ndestination:/queue/j\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nmessage-id:2\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nmessage-id:3\n"] },
+]
+
+[[stage.test]]
+name = "R9: each message goes to exactly one subscriber, in turn"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-m1\n\nm1\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-m1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-m2\n\nm2\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-m2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-m3\n\nm3\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-m3\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-m4\n\nm4\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-m4\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nm1\u0000"] },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nm3\u0000"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nm2\u0000"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nm4\u0000"] },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "expect_silence", conn = "b", ms = 50 },
+]
+
+[[stage.test]]
+name = "R9: a delivered message is gone"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-once\n\nonce\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-once\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nonce\u0000"] },
+  { do = "send", conn = "a", data = "DISCONNECT\nreceipt:d\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:d\n\n\u0000" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_silence", conn = "b", ms = 300 },
+]
+
+[[stage.test]]
+name = "R9: after a subscriber leaves, the others get everything"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "send", conn = "a", data = "UNSUBSCRIBE\nid:0\nreceipt:u\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:u\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-x\n\nx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-x\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-y\n\ny\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-y\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nx\u0000"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\ny\u0000"] },
+]
+
+[[stage.test]]
+name = "R9: a queue and a topic of the same name are different things"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/n\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/n\nreceipt:p-queued\n\nqueued\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-queued\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/n\nreceipt:p-shouted\n\nshouted\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-shouted\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nshouted\u0000"] },
+]
+
+[[stage.test]]
+name = "R9: queue and topic names may hold slashes"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a/b\nreceipt:p-deep\n\ndeep\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-deep\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:p-shallow\n\nshallow\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-shallow\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a/b\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ndeep\u0000"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage]]
+id = "ack"
+title = "client-individual acknowledgment"
+
+[[stage.test]]
+name = "R11: a MESSAGE to an acknowledging subscription has an ack header"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:w\ndestination:/queue/j\nreceipt:sub-c-w\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-w\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n", "\nmessage-id:1\n"], lacks = ["redelivered"] },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R11: an unacknowledged job survives a lost connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nmessage-id:1\n", "\nack:2\n", "\nredelivered:true\n"] },
+]
+
+[[stage.test]]
+name = "R11: an acknowledged job is not delivered again"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "send", conn = "a", data = "ACK\nid:1\nreceipt:ack-a-1\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:ack-a-1\n\n\u0000" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_silence", conn = "b", ms = 300 },
+]
+
+[[stage.test]]
+name = "R11: ACK covers one message only"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "send", conn = "a", data = "ACK\nid:2\nreceipt:ack-a-2\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:ack-a-2\n\n\u0000" },
+  { do = "send", conn = "a", data = "UNSUBSCRIBE\nid:0\nreceipt:u\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:u\n\n\u0000" },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:1\ndestination:/queue/j\nreceipt:sub-a-1\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-1\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nredelivered:true\n"] },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R11: DISCONNECT returns unacknowledged jobs"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000"] },
+  { do = "send", conn = "a", data = "DISCONNECT\nreceipt:d\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:d\n\n\u0000" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nredelivered:true\n"], lacks = ["\nack:"] },
+]
+
+[[stage.test]]
+name = "R11: NACK gives the job to the next in line"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "send", conn = "a", data = "NACK\nid:1\nreceipt:nack-a-1\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:nack-a-1\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:2\n", "\nredelivered:true\n"] },
+]
+
+[[stage.test]]
+name = "R11: a returned job goes ahead of newer ones"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:2\n", "\nredelivered:true\n"] },
+]
+
+[[stage.test]]
+name = "R11: a topic message with ack mode has an ack id too"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t\n\nt\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nt\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R11: ACK of an id never given out"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:7\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: ACK twice"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-x\n\nx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nx\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: ACK of another connection's delivery"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SEND\ndestination:/queue/j\nreceipt:p-x\n\nx\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:p-x\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nx\u0000", "\nack:1\n"] },
+  { do = "send", conn = "b", data = "ACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", data = "ACK\nid:1\nreceipt:ack-a-1\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:ack-a-1\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R11: ACK after UNSUBSCRIBE"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-x\n\nx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nx\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "UNSUBSCRIBE\nid:0\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: ACK needs an id"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "ACK\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:missing header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "cumulative"
+title = "client mode: cumulative ACK and NACK"
+
+[[stage.test]]
+name = "R12: ACK covers the message and all earlier ones"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-three\n\nthree\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-three\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nack:3\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:2\nreceipt:ack-c-2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-2\n\n\u0000" },
+  { do = "send", conn = "c", data = "UNSUBSCRIBE\nid:0\nreceipt:u\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:u\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:1\ndestination:/queue/j\nreceipt:sub-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nredelivered:true\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R12: an id covered by a cumulative ACK is spent"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-three\n\nthree\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-three\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nack:3\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:2\nreceipt:ack-c-2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-2\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: NACK is cumulative too, and redelivery is oldest first"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-three\n\nthree\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-three\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nack:3\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:2\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:4\n", "\nredelivered:true\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:5\n", "\nredelivered:true\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", data = "ACK\nid:5\nreceipt:ack-c-5\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-5\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R12: NACK in client-individual mode returns one message"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-three\n\nthree\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-three\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nthree\u0000", "\nack:3\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:2\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:4\n", "\nredelivered:true\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R12: cumulative ACK stays within its subscription"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:a\ndestination:/queue/a\nreceipt:sub-c-a\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-a\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:b\ndestination:/queue/b\nreceipt:sub-c-b\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-b\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:p-in-a\n\nin-a\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-in-a\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/b\nreceipt:p-in-b\n\nin-b\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-in-b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nin-a\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nin-b\u0000", "\nack:2\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:2\nreceipt:ack-c-2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-2\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R12: NACK of a topic message throws it away"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\nack:client\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t\n\nt\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nt\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:1\nreceipt:nack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:nack-c-1\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage]]
+id = "dead-letter"
+title = "Dead letters"
+
+[[stage.test]]
+name = "R13: a message NACKed too often moves to the dead letter queue"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-redeliveries", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:dl\ndestination:/queue/dead-letter\nreceipt:sub-c-dl\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-dl\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:w\ndestination:/queue/j\nreceipt:sub-c-w\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-w\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-poison\ncontent-type:text/plain\n\npoison\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-poison\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\npoison\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\npoison\u0000", "\nack:2\n", "\nredelivered:true\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:2\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\npoison\u0000", "\nsubscription:dl\n", "\ndestination:/queue/dead-letter\n", "\noriginal-destination:/queue/j\n", "\nmessage-id:1\n", "\nredelivered:true\n", "\ncontent-type:text/plain\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R13: with 0, the first NACK is enough, and the message waits there"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-redeliveries", "0"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:w\ndestination:/queue/j\nreceipt:sub-c-w\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-w\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-bad\n\nbad\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-bad\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nbad\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:1\nreceipt:nack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:nack-c-1\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "p", data = "SUBSCRIBE\nid:dl\ndestination:/queue/dead-letter\nreceipt:sub-p-dl\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:sub-p-dl\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["MESSAGE\n", "\n\nbad\u0000", "\noriginal-destination:/queue/j\n"] },
+]
+
+[[stage.test]]
+name = "R13: a dead letter NACKed too often is thrown away"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-redeliveries", "0"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:w\ndestination:/queue/j\nreceipt:sub-c-w\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-w\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:dl\ndestination:/queue/dead-letter\nreceipt:sub-c-dl\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-dl\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-bad\n\nbad\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-bad\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nbad\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nbad\u0000", "\nack:2\n", "\ndestination:/queue/dead-letter\n"] },
+  { do = "send", conn = "c", data = "NACK\nid:2\nreceipt:nack-c-2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:nack-c-2\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "p", data = "SUBSCRIBE\nid:s\ndestination:/queue/dead-letter\nreceipt:sub-p-s\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:sub-p-s\n\n\u0000" },
+  { do = "expect_silence", conn = "p", ms = 300 },
+]
+
+[[stage.test]]
+name = "R13: a lost connection does not count"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-redeliveries", "0"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000"] },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\ndestination:/queue/j\n", "\nredelivered:true\n"] },
+]
+
+[[stage]]
+id = "prefetch"
+title = "Prefetch"
+
+[[stage.test]]
+name = "R14: only prefetch messages are in flight"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", data = "ACK\nid:1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+]
+
+[[stage.test]]
+name = "R14: a busy worker is passed over"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-j1\n\nj1\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-j1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-j2\n\nj2\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-j2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-j3\n\nj3\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-j3\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\nj1\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nj2\u0000", "\nack:2\n"] },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "b", data = "ACK\nid:2\nreceipt:ack-b-2\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:ack-b-2\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\nj3\u0000", "\nack:3\n"] },
+  { do = "expect_silence", conn = "a", ms = 50 },
+]
+
+[[stage.test]]
+name = "R14: prefetch is per subscription"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:a\ndestination:/queue/a\nreceipt:sub-c-a\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-a\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:b\ndestination:/queue/b\nreceipt:sub-c-b\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-b\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:p-in-a\n\nin-a\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-in-a\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/b\nreceipt:p-in-b\n\nin-b\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-in-b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nin-a\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nin-b\u0000"] },
+]
+
+[[stage.test]]
+name = "R14: auto subscriptions keep flowing"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-a1\n\na1\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-a1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-a2\n\na2\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-a2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-a3\n\na3\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-a3\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-a4\n\na4\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-a4\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\na1\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\na2\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\na3\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\na4\u0000"] },
+]
+
+[[stage.test]]
+name = "R14: a full topic subscriber misses the message, others do not"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "2"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "slow", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-slow-s\nack:client\n\n\u0000" },
+  { do = "expect", conn = "slow", data = "RECEIPT\nreceipt-id:sub-slow-s\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t1\n\nt1\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t2\n\nt2\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t3\n\nt3\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t3\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nt1\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nt2\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nt3\u0000"] },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["MESSAGE\n", "\n\nt1\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["MESSAGE\n", "\n\nt2\u0000", "\nack:2\n"] },
+  { do = "expect_silence", conn = "slow", ms = 300 },
+  { do = "send", conn = "slow", data = "ACK\nid:2\nreceipt:ack-slow-2\n\n\u0000" },
+  { do = "expect", conn = "slow", data = "RECEIPT\nreceipt-id:ack-slow-2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-t4\n\nt4\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-t4\n\n\u0000" },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["MESSAGE\n", "\n\nt4\u0000", "\nmessage-id:4\n"] },
+]
+
+[[stage]]
+id = "transactions"
+title = "Transactions"
+
+[[stage.test]]
+name = "R15: held messages are sent on COMMIT, in order"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/j\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "BEGIN\ntransaction:t1\nreceipt:b-t1\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:b-t1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\ntransaction:t1\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\ntransaction:t1\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-now\n\nnow\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-now\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nnow\u0000", "\nmessage-id:1\n"] },
+  { do = "send", conn = "p", data = "COMMIT\ntransaction:t1\nreceipt:COMMIT-t1\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:COMMIT-t1\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nmessage-id:2\n"], lacks = ["\ntransaction:"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nmessage-id:3\n"] },
+]
+
+[[stage.test]]
+name = "R15: ABORT throws them away, and the name is free again"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/j\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-no\ntransaction:t\n\nno\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-no\n\n\u0000" },
+  { do = "send", conn = "p", data = "ABORT\ntransaction:t\nreceipt:ABORT-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:ABORT-t\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "p", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-yes\ntransaction:t\n\nyes\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-yes\n\n\u0000" },
+  { do = "send", conn = "p", data = "COMMIT\ntransaction:t\nreceipt:COMMIT-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:COMMIT-t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nyes\u0000", "\nmessage-id:1\n"] },
+]
+
+[[stage.test]]
+name = "R15: DISCONNECT aborts"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/j\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-no\ntransaction:t\n\nno\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-no\n\n\u0000" },
+  { do = "send", conn = "p", data = "DISCONNECT\nreceipt:d\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:d\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R15: a held ACK does nothing until COMMIT"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--prefetch", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-one\n\none\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-one\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-two\n\ntwo\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-two\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\none\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\ntransaction:t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", data = "COMMIT\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000", "\nack:2\n"] },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "d", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "d", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-d-0\n\n\u0000" },
+  { do = "expect", conn = "d", data = "RECEIPT\nreceipt-id:sub-d-0\n\n\u0000" },
+  { do = "expect_until", conn = "d", until = "\u0000", contains = ["MESSAGE\n", "\n\ntwo\u0000"] },
+  { do = "expect_silence", conn = "d", ms = 300 },
+]
+
+[[stage.test]]
+name = "R15: an ACK in an aborted transaction did not happen"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\ntransaction:t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+  { do = "send", conn = "c", data = "ABORT\ntransaction:t\nreceipt:ABORT-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ABORT-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:real\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:real\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R15: a held NACK"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "NACK\nid:1\nreceipt:nack-c-1\ntransaction:t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:nack-c-1\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", data = "COMMIT\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:2\n", "\nredelivered:true\n"] },
+]
+
+[[stage.test]]
+name = "R15: an id acknowledged in the meantime is skipped at COMMIT"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-c-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nack:1\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\ntransaction:t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:direct\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:direct\n\n\u0000" },
+  { do = "send", conn = "c", data = "COMMIT\ntransaction:t\nreceipt:COMMIT-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:COMMIT-t\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R15: a held frame is checked when it arrives"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "ACK\nid:9\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown ack id\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: an unknown transaction"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\ntransaction:nope\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown transaction\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: COMMIT of an unknown transaction"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "COMMIT\ntransaction:nope\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown transaction\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: BEGIN twice"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:duplicate transaction\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: transactions belong to their connection"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "p", data = "COMMIT\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:unknown transaction\n"] },
+  { do = "expect_eof", conn = "p" },
+]
+
+[[stage.test]]
+name = "R15: at most 10 open transactions"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t0\nreceipt:b-t0\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t0\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t1\nreceipt:b-t1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t1\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t2\nreceipt:b-t2\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t2\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t3\nreceipt:b-t3\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t3\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t4\nreceipt:b-t4\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t4\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t5\nreceipt:b-t5\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t5\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t6\nreceipt:b-t6\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t6\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t7\nreceipt:b-t7\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t7\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t8\nreceipt:b-t8\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t8\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t9\nreceipt:b-t9\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t9\n\n\u0000" },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t10\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: at most 1000 held frames"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\ntransaction:t\n\n\u0000", repeat = 1000 },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:still\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:still\n\n\u0000" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:transaction too large\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "limits"
+title = "Limits"
+
+[[stage.test]]
+name = "R16: a header line that never ends"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-header-line", "128"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\nk:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame too large\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: a header line of exactly the limit is accepted"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-header-line", "128"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:r\nk:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:r\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R16: too many header lines"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-headers", "8"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\nh0:v\nh1:v\nh2:v\nh3:v\nh4:v\nh5:v\nh6:v\nh7:v\nh8:v\n" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame too large\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: a body of exactly max_body"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-body", "10"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-0123456789\n\n0123456789\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-0123456789\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R16: content-length over max_body is refused before the body"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-body", "10"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\ncontent-length:11\n\n" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame too large\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: a body without content-length over max_body"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-body", "10"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\n\n01234567890" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame too large\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: queue full"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:1\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:2\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:2\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:queue full\n"] },
+  { do = "expect_eof", conn = "p" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000", "\nmessage-id:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000", "\nmessage-id:2\n"] },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R16: consuming makes room"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:1\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:2\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:2\n\n\u0000" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a\nreceipt:sub-c-s\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000", "\nack:1\n"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000", "\nack:2\n"] },
+  { do = "send", conn = "c", data = "ACK\nid:1\nreceipt:ack-c-1\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:ack-c-1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:3\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:3\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R16: an unacknowledged message still takes room"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:1\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:2\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:2\n\n\u0000" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a\nreceipt:sub-c-s\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000"] },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:queue full\n"] },
+  { do = "expect_eof", conn = "p" },
+]
+
+[[stage.test]]
+name = "R16: full even with a consumer waiting"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\n\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:queue full\n"] },
+  { do = "expect_eof", conn = "p" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R16: topic messages are not counted"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-yyyyyyyyyyyyyyyyyyyy\n\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-yyyyyyyyyyyyyyyyyyyy\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R16: a COMMIT that does not fit does nothing"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-queued-bytes", "1024"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "BEGIN\ntransaction:t\nreceipt:b-t\n\n\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:b-t\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:h0\ntransaction:t\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:h0\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:h1\ntransaction:t\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:h1\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/a\nreceipt:h2\ntransaction:t\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:h2\n\n\u0000" },
+  { do = "send", conn = "p", data = "COMMIT\ntransaction:t\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:queue full\n"] },
+  { do = "expect_eof", conn = "p" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/queue/a\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\nreceipt:p-after\n\nafter\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-after\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nafter\u0000", "\nmessage-id:1\n"] },
+]
+
+[[stage.test]]
+name = "R16: too many subscriptions"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-subscriptions", "2"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:a\ndestination:/topic/a\nreceipt:sub-c-a\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-a\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:b\ndestination:/topic/b\nreceipt:sub-c-b\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-b\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:c\ndestination:/topic/c\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:too many subscriptions\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R16: the connection limit"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "b" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["ERROR\n", "\nmessage:too many connections\n"] },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+]
+
+[[stage]]
+id = "heartbeat"
+title = "Heart-beats"
+
+[[stage.test]]
+name = "R17: the server beats when the client asks"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-send", "100"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:0,100\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nheart-beat:100,10000\n"] },
+  { do = "expect", conn = "c", data = "\n\n\n" },
+]
+
+[[stage.test]]
+name = "R17: the slower of the two rates is used"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-send", "100"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:0,60000\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "expect_silence", conn = "c", ms = 600 },
+]
+
+[[stage.test]]
+name = "R17: no heart-beat header, no beats"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-send", "100"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "expect_silence", conn = "c", ms = 600 },
+]
+
+[[stage.test]]
+name = "R17: a server that cannot send says 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-send", "0", "--heartbeat-recv", "0"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:100,100\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nheart-beat:0,0\n"] },
+  { do = "expect_silence", conn = "c", ms = 600 },
+]
+
+[[stage.test]]
+name = "R17: beats and frames keep apart"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-send", "60000"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:0,100\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-hi\n\nhi\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R17: a silent client is given up on, after twice the interval"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-recv", "500"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:500,0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nheart-beat:10000,500\n"] },
+  { do = "expect_silence", conn = "c", ms = 700 },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:heart-beat timeout\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: a lone EOL keeps the connection alive"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-recv", "500"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:500,0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "pause", ms = 350 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-alive\n\nalive\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-alive\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R17: a client that cannot send is not expected to"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-recv", "200"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:0,0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "expect_silence", conn = "c", ms = 700 },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-alive\n\nalive\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-alive\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R17: a dead worker's job goes to another"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--heartbeat-recv", "500"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:500,0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "p", data = "SEND\ndestination:/queue/j\nreceipt:p-job\n\njob\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-job\n\n\u0000" },
+  { do = "send", conn = "a", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-a-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "a", data = "RECEIPT\nreceipt-id:sub-a-0\n\n\u0000" },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000"] },
+  { do = "send", conn = "b", data = "SUBSCRIBE\nid:0\ndestination:/queue/j\nreceipt:sub-b-0\nack:client-individual\n\n\u0000" },
+  { do = "expect", conn = "b", data = "RECEIPT\nreceipt-id:sub-b-0\n\n\u0000" },
+  { do = "expect_until", conn = "b", until = "\u0000", contains = ["MESSAGE\n", "\n\njob\u0000", "\nredelivered:true\n"] },
+  { do = "expect_until", conn = "a", until = "\u0000", contains = ["ERROR\n", "\nmessage:heart-beat timeout\n"] },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:100 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:100\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:1,2,3 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:1,2,3\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:a,b is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:a,b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:-1,0 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:-1,0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:+5,0 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:+5,0\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: heart-beat:0,3600001 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nheart-beat:0,3600001\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:invalid header\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Timeouts and slow clients"
+
+[[stage.test]]
+name = "R18: no first frame"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--connect-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect_silence", conn = "c", ms = 600 },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:connect timeout\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: a first frame that trickles in"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--connect-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\n" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "c", data = "accept-version:1.2\n" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "c", data = "host:x\n" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:connect timeout\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: an unfinished frame"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/queue/a\n" },
+  { do = "expect_silence", conn = "c", ms = 600 },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame timeout\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: a byte now and then does not extend the time"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\n" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "c", data = "destination:" },
+  { do = "pause", ms = 400 },
+  { do = "send", conn = "c", data = "/queue/a\n" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:frame timeout\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: between frames a client may be silent"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--timeout", "1", "--connect-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "expect_silence", conn = "c", ms = 1500 },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-hi\n\nhi\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-hi\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R18: a subscriber that does not read delays nobody"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "slow", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-slow-s\n\n\u0000" },
+  { do = "expect", conn = "slow", data = "RECEIPT\nreceipt-id:sub-slow-s\n\n\u0000" },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "exchange", conn = "p", send = "SEND\ndestination:/topic/t\nreceipt:r\n\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\u0000", expect = "RECEIPT\nreceipt-id:r\n\n\u0000", repeat = 20000 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "send", conn = "p", data = "SEND\ndestination:/topic/t\nreceipt:p-still-here\n\nstill-here\u0000" },
+  { do = "expect", conn = "p", data = "RECEIPT\nreceipt-id:p-still-here\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["MESSAGE\n", "\n\nstill-here\u0000"] },
+]
+
+[[stage]]
+id = "config"
+title = "Login and configuration"
+
+[[stage.test]]
+name = "R19: the right login and passcode"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"], env = { COURIER_LOGIN = "worker", COURIER_PASSCODE = "se:sa\\me" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nlogin:worker\npasscode:se:sa\\me\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+]
+
+[[stage.test]]
+name = "R19: a wrong passcode, never logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"], env = { COURIER_LOGIN = "worker", COURIER_PASSCODE = "se:sa\\me" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nlogin:worker\npasscode:guess-me-not\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:authentication failed\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stderr_lacks = ["guess-me-not", "se:sa"] } },
+]
+
+[[stage.test]]
+name = "R19: a wrong login"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"], env = { COURIER_LOGIN = "worker", COURIER_PASSCODE = "se:sa\\me" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nlogin:other\npasscode:se:sa\\me\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:authentication failed\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R19: no credentials"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"], env = { COURIER_LOGIN = "worker", COURIER_PASSCODE = "se:sa\\me" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:authentication failed\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R19: a server without credentials ignores them"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nlogin:any\npasscode:thing\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+]
+
+[[stage.test]]
+name = "R20: the file is used"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[server]\nport = {port}\n[broker]\nmax_subscriptions = 1\n[auth]\nlogin = \"u\"\npasscode = \"p\"\n" },
+  { do = "spawn", id = "srv", args = ["--config", "courier.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:x\nlogin:u\npasscode:p\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:a\ndestination:/topic/a\nreceipt:sub-c-a\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-a\n\n\u0000" },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:b\ndestination:/topic/b\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:too many subscriptions\n"] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R20: the environment names the file and beats it"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[server]\nport = {port}\n[frame]\nmax_body = 2\n" },
+  { do = "spawn", id = "srv", args = [], env = { COURIER_CONFIG = "courier.toml", COURIER_MAX_BODY = "5" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-12345\n\n12345\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-12345\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R20: a flag beats the environment and the file"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[server]\nport = {port2}\n[frame]\nmax_body = 2\n" },
+  { do = "spawn", id = "srv", args = ["--config", "courier.toml", "--port", "{port}", "--max-body", "5"], env = { COURIER_MAX_BODY = "3", COURIER_PORT = "{port3}" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SEND\ndestination:/topic/t\nreceipt:p-12345\n\n12345\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:p-12345\n\n\u0000" },
+]
+
+[[stage.test]]
+name = "R20: an unknown key"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[server]\ncolour = 1\n" },
+  { do = "run", args = ["--port", "0", "--config", "courier.toml"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R20: an unknown table"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[queues]\n" },
+  { do = "run", args = ["--port", "0", "--config", "courier.toml"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R20: a value of the wrong type"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[broker]\nprefetch = \"many\"\n" },
+  { do = "run", args = ["--port", "0", "--config", "courier.toml"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R20: a value out of range in the file"
+steps = [
+  { do = "write_file", path = "courier.toml", content = "[broker]\nprefetch = 0\n" },
+  { do = "run", args = ["--port", "0", "--config", "courier.toml"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["prefetch"] } },
+]
+
+[[stage.test]]
+name = "R20: a value out of range in the environment"
+steps = [
+  { do = "run", args = ["--port", "0"], check = { exit = 2, stderr_lacks = ["panicked"] }, env = { COURIER_MAX_HEADERS = "7" } },
+]
+
+[[stage.test]]
+name = "R20: a heart-beat below 100"
+steps = [
+  { do = "run", args = ["--port", "0", "--heartbeat-send", "99"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R20: a missing configuration file"
+steps = [
+  { do = "run", args = ["--port", "0", "--config", "absent.toml"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["absent.toml"] } },
+]
+
+[[stage.test]]
+name = "R20: a login without a passcode"
+steps = [
+  { do = "run", args = ["--port", "0"], check = { exit = 2, stderr_lacks = ["panicked"] }, env = { COURIER_LOGIN = "u" } },
+]
+
+[[stage.test]]
+name = "R20: an empty passcode variable"
+steps = [
+  { do = "run", args = ["--port", "0"], check = { exit = 2, stderr_lacks = ["panicked"] }, env = { COURIER_LOGIN = "u", COURIER_PASSCODE = "" } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stopping on Ctrl-C"
+
+[[stage.test]]
+name = "R21: clients are told, and the exit status is 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "c", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-c-s\n\n\u0000" },
+  { do = "expect", conn = "c", data = "RECEIPT\nreceipt-id:sub-c-s\n\n\u0000" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_until", conn = "c", until = "\u0000", contains = ["ERROR\n", "\nmessage:server shutting down\n"] },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["ERROR\n", "\nmessage:server shutting down\n"] },
+  { do = "expect_eof", conn = "p" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R21: with no clients at all"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R21: a connection that has not said CONNECT does not hold up the exit"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}"] },
+  { do = "connect", conn = "c" },
+  { do = "pause", ms = 100 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R21: a client that does not read cannot hold up the exit"
+steps = [
+  { do = "spawn", id = "srv", args = ["--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "slow", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "send", conn = "slow", data = "SUBSCRIBE\nid:s\ndestination:/topic/t\nreceipt:sub-slow-s\n\n\u0000" },
+  { do = "expect", conn = "slow", data = "RECEIPT\nreceipt-id:sub-slow-s\n\n\u0000" },
+  { do = "connect", conn = "p" },
+  { do = "send", conn = "p", data = "CONNECT\naccept-version:1.2\nhost:localhost\n\n\u0000" },
+  { do = "expect_until", conn = "p", until = "\u0000", contains = ["CONNECTED\n", "\nversion:1.2\n"] },
+  { do = "exchange", conn = "p", send = "SEND\ndestination:/topic/t\nreceipt:r\n\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\u0000", expect = "RECEIPT\nreceipt-id:r\n\n\u0000", repeat = 20000 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]

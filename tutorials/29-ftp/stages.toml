@@ -1,0 +1,2973 @@
+# Stages for tutorial 29. Each test starts in an empty directory.
+name = "FTP server and client"
+
+[[stage]]
+id = "greet"
+title = "Parse the command line, listen, greet and say goodbye"
+
+[[stage.test]]
+name = "R1: --help lists the four commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "ls", "get", "put"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["porter"] } },
+]
+
+[[stage.test]]
+name = "R1: an unknown option is exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--nope"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: the listening address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R2: a root that is not a directory is exit status 1"
+steps = [
+  { do = "write_file", path = "root", content = "x" },
+  { do = "run", args = ["serve", "--port", "{port}", "--root", "root"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R3: every client is greeted, and QUIT closes the session"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 porter ready\r\n" },
+  { do = "send", conn = "b", data = "QUIT\r\n" },
+  { do = "expect", conn = "b", data = "221 Goodbye\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "c", data = "quit\r\n" },
+  { do = "expect", conn = "c", data = "221 Goodbye\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "commands"
+title = "Read command lines however they arrive"
+
+[[stage.test]]
+name = "R5: NOOP, SYST and ABOR"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+  { do = "send", conn = "c", data = "noop\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+  { do = "send", conn = "c", data = "SYST\r\n" },
+  { do = "expect", conn = "c", data = "215 UNIX Type: L8\r\n" },
+  { do = "send", conn = "c", data = "ABOR\r\n" },
+  { do = "expect", conn = "c", data = "226 No transfer to abort\r\n" },
+]
+
+[[stage.test]]
+name = "R5: FEAT lists the extensions"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "FEAT\r\n" },
+  { do = "expect", conn = "c", data = "211-Features:\r\n EPRT\r\n EPSV\r\n MDTM\r\n REST STREAM\r\n SIZE\r\n211 End\r\n" },
+]
+
+[[stage.test]]
+name = "R5: HELP is a multi-line reply, with or without an argument"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "HELP\r\n" },
+  { do = "expect_until", conn = "c", until = "214 End\r\n", contains = ["214-", "RETR", "STOR"] },
+  { do = "send", conn = "c", data = "HELP RETR\r\n" },
+  { do = "expect_until", conn = "c", until = "214 End\r\n", contains = ["214-"] },
+]
+
+[[stage.test]]
+name = "R5: unknown commands, empty lines and unwanted arguments"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "HELLO there\r\n" },
+  { do = "expect", conn = "c", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "500 Unknown command\r\n" },
+  { do = "send", conn = "c", data = "NOOP now\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "QUIT please\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R4: a command split over several reads"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "NO" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "c", data = "OP\r" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "c", data = "\nSY" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "c", data = "ST\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n215 UNIX Type: L8\r\n" },
+]
+
+[[stage.test]]
+name = "R4: several commands in one read are all answered"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\nSYST\r\nNOOP\r\nQUIT\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n215 UNIX Type: L8\r\n200 OK\r\n221 Goodbye\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R4: a bare LF ends a line too"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "NOOP\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R4: NUL, a stray CR and bytes that are not UTF-8 are refused"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", hex = "4e 4f 4f 50 00 0d 0a" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", hex = "4e 4f 0d 4f 50 0d 0a" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", hex = "48 45 4c 50 20 fe 0d 0a" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R4: a line of 4096 bytes is read, a longer one is answered once"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "RETR " },
+  { do = "send", conn = "c", data = "a", repeat = 4089 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "RETR " },
+  { do = "send", conn = "c", data = "a", repeat = 4090 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "500 Line too long\r\n" },
+  { do = "send", conn = "c", data = "x", repeat = 100000 },
+  { do = "send", conn = "c", data = "\r\nNOOP\r\n" },
+  { do = "expect", conn = "c", data = "500 Line too long\r\n200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R4: Telnet commands are removed"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", hex = "ff f4 ff f2 41 42 4f 52 0d 0a" },
+  { do = "expect", conn = "c", data = "226 No transfer to abort\r\n" },
+  { do = "send", conn = "c", hex = "4e 4f ff fd" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "c", hex = "01 4f 50 0d 0a" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R3: a client that vanishes mid-line does not disturb the server"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "NOO" },
+  { do = "close", conn = "c" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 porter ready\r\n" },
+  { do = "send", conn = "b", data = "NOOP\r\n" },
+  { do = "expect", conn = "b", data = "200 OK\r\n" },
+]
+
+[[stage]]
+id = "login"
+title = "Log users in"
+
+[[stage.test]]
+name = "R6: a configured user logs in"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "503 Already logged in\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "503 Already logged in\r\n" },
+]
+
+[[stage.test]]
+name = "R6: a password may hold spaces"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER bob\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS pass with space\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+]
+
+[[stage.test]]
+name = "R6: every user name gets 331, and a wrong password 530"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER nobody\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS x\r\n" },
+  { do = "expect", conn = "c", data = "530 Login incorrect\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS Wonderland\r\n" },
+  { do = "expect", conn = "c", data = "530 Login incorrect\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+]
+
+[[stage.test]]
+name = "R6: PASS needs a USER just before it"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "503 Send USER first\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "503 Send USER first\r\n" },
+]
+
+[[stage.test]]
+name = "R6: the third failed login closes the connection"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS 1\r\n" },
+  { do = "expect", conn = "c", data = "530 Login incorrect\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS 2\r\n" },
+  { do = "expect", conn = "c", data = "530 Login incorrect\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS 3\r\n" },
+  { do = "expect", conn = "c", data = "421 Too many failed logins\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: most commands need a login"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "RETR x\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "SITE x\r\n" },
+  { do = "expect", conn = "c", data = "530 Please log in\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "SITE x\r\n" },
+  { do = "expect", conn = "c", data = "502 Command not implemented\r\n" },
+  { do = "send", conn = "c", data = "APPE x\r\n" },
+  { do = "expect", conn = "c", data = "502 Command not implemented\r\n" },
+  { do = "send", conn = "c", data = "ALLO 5\r\n" },
+  { do = "expect", conn = "c", data = "502 Command not implemented\r\n" },
+]
+
+[[stage.test]]
+name = "R6: anonymous logins need --anonymous"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER anonymous\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS me@example.com\r\n" },
+  { do = "expect", conn = "c", data = "530 Login incorrect\r\n" },
+]
+
+[[stage.test]]
+name = "R6: with --anonymous any password is accepted"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--anonymous"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER Anonymous\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS me@example.com\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "220 porter ready\r\n" },
+  { do = "send", conn = "b", data = "USER ftp\r\n" },
+  { do = "expect", conn = "b", data = "331 Password required\r\n" },
+  { do = "send", conn = "b", data = "PASS\r\n" },
+  { do = "expect", conn = "b", data = "230 Logged in\r\n" },
+]
+
+[[stage]]
+id = "paths"
+title = "Move around inside the root, and set the transfer type"
+
+[[stage.test]]
+name = "R7: PWD and CWD, relative and absolute"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "make_dir", path = "root/docs/old" },
+  { do = "write_file", path = "root/file.txt", content = "x" },
+  { do = "write_file", path = "secret/key", content = "s" },
+  { do = "symlink", path = "root/out", target = "../secret" },
+  { do = "make_dir", path = "root/say \"hi\"" },
+  { do = "make_dir", path = "root/two words" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/\" is the current directory\r\n" },
+  { do = "send", conn = "c", data = "CWD docs\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "CWD old\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "XPWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/docs/old\" is the current directory\r\n" },
+  { do = "send", conn = "c", data = "CDUP\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/docs\" is the current directory\r\n" },
+  { do = "send", conn = "c", data = "CWD /\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "CWD ./docs//old/\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "XCUP\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "XCWD /two words\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/two words\" is the current directory\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a quote in a directory name is doubled"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "make_dir", path = "root/docs/old" },
+  { do = "write_file", path = "root/file.txt", content = "x" },
+  { do = "write_file", path = "secret/key", content = "s" },
+  { do = "symlink", path = "root/out", target = "../secret" },
+  { do = "make_dir", path = "root/say \"hi\"" },
+  { do = "make_dir", path = "root/two words" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "CWD say \"hi\"\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/say \"\"hi\"\"\" is the current directory\r\n" },
+]
+
+[[stage.test]]
+name = "R7: .. never leaves the root"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "make_dir", path = "root/docs/old" },
+  { do = "write_file", path = "root/file.txt", content = "x" },
+  { do = "write_file", path = "secret/key", content = "s" },
+  { do = "symlink", path = "root/out", target = "../secret" },
+  { do = "make_dir", path = "root/say \"hi\"" },
+  { do = "make_dir", path = "root/two words" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "CDUP\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "CWD ../../..\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/\" is the current directory\r\n" },
+  { do = "send", conn = "c", data = "CWD /../secret\r\n" },
+  { do = "expect", conn = "c", data = "550 No such directory\r\n" },
+  { do = "send", conn = "c", data = "CWD docs/../../docs\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/docs\" is the current directory\r\n" },
+]
+
+[[stage.test]]
+name = "R7: a link that leads outside, a file and a missing name are no directory"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "make_dir", path = "root/docs/old" },
+  { do = "write_file", path = "root/file.txt", content = "x" },
+  { do = "write_file", path = "secret/key", content = "s" },
+  { do = "symlink", path = "root/out", target = "../secret" },
+  { do = "make_dir", path = "root/say \"hi\"" },
+  { do = "make_dir", path = "root/two words" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "CWD out\r\n" },
+  { do = "expect", conn = "c", data = "550 No such directory\r\n" },
+  { do = "send", conn = "c", data = "CWD file.txt\r\n" },
+  { do = "expect", conn = "c", data = "550 No such directory\r\n" },
+  { do = "send", conn = "c", data = "CWD nothing\r\n" },
+  { do = "expect", conn = "c", data = "550 No such directory\r\n" },
+  { do = "send", conn = "c", data = "CWD\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "PWD\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/\" is the current directory\r\n" },
+]
+
+[[stage.test]]
+name = "R8: TYPE, MODE and STRU"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "type a\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to A\r\n" },
+  { do = "send", conn = "c", data = "TYPE L 8\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "TYPE A N\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to A\r\n" },
+  { do = "send", conn = "c", data = "TYPE E\r\n" },
+  { do = "expect", conn = "c", data = "504 Unsupported parameter\r\n" },
+  { do = "send", conn = "c", data = "TYPE A T\r\n" },
+  { do = "expect", conn = "c", data = "504 Unsupported parameter\r\n" },
+  { do = "send", conn = "c", data = "TYPE\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "MODE s\r\n" },
+  { do = "expect", conn = "c", data = "200 Mode set to S\r\n" },
+  { do = "send", conn = "c", data = "MODE B\r\n" },
+  { do = "expect", conn = "c", data = "504 Unsupported parameter\r\n" },
+  { do = "send", conn = "c", data = "STRU F\r\n" },
+  { do = "expect", conn = "c", data = "200 Structure set to F\r\n" },
+  { do = "send", conn = "c", data = "STRU R\r\n" },
+  { do = "expect", conn = "c", data = "504 Unsupported parameter\r\n" },
+]
+
+[[stage]]
+id = "passive"
+title = "Offer a passive data connection"
+
+[[stage.test]]
+name = "R9: EPSV names a port that accepts"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "c", data = "EPSV 1\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "e", port = "{port2}" },
+]
+
+[[stage.test]]
+name = "R9: PASV spells address and port as six numbers"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "PASV\r\n" },
+  { do = "expect", conn = "c", data = "227 Entering Passive Mode (127,0,0,1,{port2_hi},{port2_lo}).\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+]
+
+[[stage.test]]
+name = "R9: a new data setup replaces the old one"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "e", port = "{port2}" },
+]
+
+[[stage.test]]
+name = "R9: other network protocols get 522"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV 2\r\n" },
+  { do = "expect", conn = "c", data = "522 Network protocol not supported, use (1)\r\n" },
+  { do = "send", conn = "c", data = "EPSV x\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R9: after EPSV ALL only EPSV is allowed"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV ALL\r\n" },
+  { do = "expect", conn = "c", data = "200 EPSV ALL accepted\r\n" },
+  { do = "send", conn = "c", data = "PASV\r\n" },
+  { do = "expect", conn = "c", data = "503 EPSV ALL was sent\r\n" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,195,80\r\n" },
+  { do = "expect", conn = "c", data = "503 EPSV ALL was sent\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|50000|\r\n" },
+  { do = "expect", conn = "c", data = "503 EPSV ALL was sent\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+]
+
+[[stage.test]]
+name = "R9: 425 when no port of the range is free"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "425 Cannot open data connection\r\n" },
+  { do = "send", conn = "c", data = "PASV\r\n" },
+  { do = "expect", conn = "c", data = "425 Cannot open data connection\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage]]
+id = "list"
+title = "Send directory listings"
+
+[[stage.test]]
+name = "R10: LIST shows the current directory"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/b notes.txt", content = "hello\n" },
+  { do = "write_file", path = "root/a.txt", content = "" },
+  { do = "write_file", path = "root/docs/inner.txt", content = "abc" },
+  { do = "make_dir", path = "root/empty" },
+  { do = "write_file", path = "root/.porter-tmp", content = "x" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "set_mtime", path = "root/b notes.txt", unix = 1796601599 },
+  { do = "set_mtime", path = "root/a.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs/inner.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs", unix = 1798275600 },
+  { do = "set_mtime", path = "root/empty", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "-rw-r--r-- 1 ftp ftp 0 Dec 26 2026 a.txt\r\n-rw-r--r-- 1 ftp ftp 6 Dec 06 2026 b notes.txt\r\ndrwxr-xr-x 1 ftp ftp 0 Dec 26 2026 docs\r\ndrwxr-xr-x 1 ftp ftp 0 Dec 26 2026 empty\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST -a\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "-rw-r--r-- 1 ftp ftp 0 Dec 26 2026 a.txt\r\n-rw-r--r-- 1 ftp ftp 6 Dec 06 2026 b notes.txt\r\ndrwxr-xr-x 1 ftp ftp 0 Dec 26 2026 docs\r\ndrwxr-xr-x 1 ftp ftp 0 Dec 26 2026 empty\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R10: LIST of a path, a file and an empty directory"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/b notes.txt", content = "hello\n" },
+  { do = "write_file", path = "root/a.txt", content = "" },
+  { do = "write_file", path = "root/docs/inner.txt", content = "abc" },
+  { do = "make_dir", path = "root/empty" },
+  { do = "write_file", path = "root/.porter-tmp", content = "x" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "set_mtime", path = "root/b notes.txt", unix = 1796601599 },
+  { do = "set_mtime", path = "root/a.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs/inner.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs", unix = 1798275600 },
+  { do = "set_mtime", path = "root/empty", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST docs\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "-rw-r--r-- 1 ftp ftp 3 Dec 26 2026 inner.txt\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST b notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "-rw-r--r-- 1 ftp ftp 6 Dec 06 2026 b notes.txt\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST empty\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R10: NLST sends names that RETR accepts"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/b notes.txt", content = "hello\n" },
+  { do = "write_file", path = "root/a.txt", content = "" },
+  { do = "write_file", path = "root/docs/inner.txt", content = "abc" },
+  { do = "make_dir", path = "root/empty" },
+  { do = "write_file", path = "root/.porter-tmp", content = "x" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "set_mtime", path = "root/b notes.txt", unix = 1796601599 },
+  { do = "set_mtime", path = "root/a.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs/inner.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs", unix = 1798275600 },
+  { do = "set_mtime", path = "root/empty", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "NLST\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "a.txt\r\nb notes.txt\r\ndocs\r\nempty\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "NLST docs\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "docs/inner.txt\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "NLST /docs/\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "/docs/inner.txt\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "NLST docs/inner.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "docs/inner.txt\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R10: a listing needs a data setup and an existing path"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/b notes.txt", content = "hello\n" },
+  { do = "write_file", path = "root/a.txt", content = "" },
+  { do = "write_file", path = "root/docs/inner.txt", content = "abc" },
+  { do = "make_dir", path = "root/empty" },
+  { do = "write_file", path = "root/.porter-tmp", content = "x" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "set_mtime", path = "root/b notes.txt", unix = 1796601599 },
+  { do = "set_mtime", path = "root/a.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs/inner.txt", unix = 1798275600 },
+  { do = "set_mtime", path = "root/docs", unix = 1798275600 },
+  { do = "set_mtime", path = "root/empty", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "LIST\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST nothing\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "NLST\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+]
+
+[[stage]]
+id = "retrieve"
+title = "Send files"
+
+[[stage.test]]
+name = "R11: RETR in type I sends the bytes unchanged"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR empty\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a large file arrives whole"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR sub/big\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "0123456789abcdef", repeat = 65536 },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R11: RETR after CWD, and by absolute path"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "CWD sub\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR ../bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR /bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R11: RETR works with PASV too"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "PASV\r\n" },
+  { do = "expect", conn = "c", data = "227 Entering Passive Mode (127,0,0,1,{port2_hi},{port2_lo}).\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R11: what is missing, outside or private cannot be fetched"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR nothing\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR sub\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR zz\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR ../secret\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR .porter-x\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+  { do = "send", conn = "c", data = "RETR\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R11: a data setup is used up by one transfer"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+]
+
+[[stage.test]]
+name = "R24: 425 when nobody connects in time"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}", "--data-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "send", conn = "c", data = "RETR bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "c", data = "425 Cannot open data connection\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R11: commands sent during a transfer are answered after it"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "write_file", path = "root/sub/big", content = "0123456789abcdef", repeat = 65536 },
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "write_file", path = "secret", content = "s" },
+  { do = "symlink", path = "root/zz", target = "../secret" },
+  { do = "write_file", path = "root/.porter-x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "send", conn = "c", data = "RETR bin\r\nNOOP\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "expect", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n200 OK\r\n" },
+]
+
+[[stage]]
+id = "resume"
+title = "Report sizes and times, and resume a download"
+
+[[stage.test]]
+name = "R12: SIZE and MDTM"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "SIZE notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "213 6\r\n" },
+  { do = "send", conn = "c", data = "MDTM notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "213 20261226090000\r\n" },
+  { do = "send", conn = "c", data = "SIZE sub\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "MDTM nothing\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "SIZE\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+]
+
+[[stage.test]]
+name = "R12: SIZE is refused in type A"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "SIZE notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "550 SIZE needs TYPE I\r\n" },
+]
+
+[[stage.test]]
+name = "R13: REST skips the first bytes, once"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "REST 4\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 4\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "o\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "hello\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R13: REST is kept across EPSV, and replaced by a newer one"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "REST 1\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 1\r\n" },
+  { do = "send", conn = "c", data = "REST 3\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 3\r\n" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "lo\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "REST 2\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 2\r\n" },
+  { do = "send", conn = "c", data = "REST 0\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 0\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "hello\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R13: an offset at the end sends nothing, past it is refused"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "REST 6\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 6\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "REST 7\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 7\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "554 Restart position is past the end\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "hello\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R13: REST needs type I, RETR and a number"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "set_mtime", path = "root/notes.txt", unix = 1798275600 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "REST 1\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 1\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "554 Restart needs TYPE I\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "REST 1\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 1\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "e", port = "{port2}" },
+  { do = "send", conn = "c", data = "LIST\r\n" },
+  { do = "expect", conn = "c", data = "554 Restart is only for RETR\r\n" },
+  { do = "send", conn = "c", data = "REST -1\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "REST abc\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "REST 99999999999999999999\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+]
+
+[[stage]]
+id = "store"
+title = "Receive files, all or nothing"
+
+[[stage.test]]
+name = "R14: STOR creates a file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR new.bin\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/new.bin", hex = "00 ff 0a 0d 0a 80 0d 00 2e 0a" },
+  { do = "expect_dir", path = "root", entries = ["new.bin"] },
+]
+
+[[stage.test]]
+name = "R14: STOR replaces a file, and accepts an empty one"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "old content" },
+  { do = "write_file", path = "root/sub/x", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "new" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/f", content = "new" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR /sub/x\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/sub/x", content = "" },
+]
+
+[[stage.test]]
+name = "R14: a large upload arrives whole"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR big\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "0123456789abcdef", repeat = 65536 },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/big", content = "0123456789abcdef", repeat = 65536 },
+]
+
+[[stage.test]]
+name = "R14: the old file stays until the upload is complete"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "old" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "new, but not ye" },
+  { do = "pause", ms = 150 },
+  { do = "expect_file", path = "root/f", content = "old" },
+  { do = "send", conn = "d", data = "t done" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/f", content = "new, but not yet done" },
+  { do = "expect_dir", path = "root", entries = ["f"] },
+]
+
+[[stage.test]]
+name = "R14: a stalled upload is 426 and leaves nothing behind"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "old" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}", "--data-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "partial" },
+  { do = "expect", conn = "c", data = "426 Transfer aborted\r\n" },
+  { do = "expect_file", path = "root/f", content = "old" },
+  { do = "expect_dir", path = "root", entries = ["f"] },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R14: an upload over max-file-bytes is 552"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "old" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}", "--max-file-bytes", "10"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR ten\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "0123456789" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/ten", content = "0123456789" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "0123456789A" },
+  { do = "expect", conn = "c", data = "552 File too large\r\n" },
+  { do = "expect_file", path = "root/f", content = "old" },
+  { do = "expect_dir", path = "root", entries = ["f", "ten"] },
+]
+
+[[stage.test]]
+name = "R14: names that cannot be written"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "make_dir", path = "root/sub" },
+  { do = "make_dir", path = "out" },
+  { do = "symlink", path = "root/link", target = "../out" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR sub\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR none/f\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR link/f\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR .porter-mine\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR /\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "expect_dir", path = "out", entries = [] },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+]
+
+[[stage.test]]
+name = "R13: STOR cannot be restarted"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "REST 3\r\n" },
+  { do = "expect", conn = "c", data = "350 Restarting at 3\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "554 Restart is only for RETR\r\n" },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage]]
+id = "manage"
+title = "Delete, create and rename"
+
+[[stage.test]]
+name = "R15: MKD and RMD"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "MKD inbox\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/inbox\" created\r\n" },
+  { do = "send", conn = "c", data = "CWD inbox\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "XMKD q\"q\r\n" },
+  { do = "expect", conn = "c", data = "257 \"/inbox/q\"\"q\" created\r\n" },
+  { do = "send", conn = "c", data = "CDUP\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory changed\r\n" },
+  { do = "send", conn = "c", data = "MKD inbox\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot create directory\r\n" },
+  { do = "send", conn = "c", data = "MKD no/such\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot create directory\r\n" },
+  { do = "send", conn = "c", data = "RMD inbox\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot remove directory\r\n" },
+  { do = "send", conn = "c", data = "XRMD inbox/q\"q\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory removed\r\n" },
+  { do = "send", conn = "c", data = "RMD inbox\r\n" },
+  { do = "expect", conn = "c", data = "250 Directory removed\r\n" },
+  { do = "send", conn = "c", data = "RMD inbox\r\n" },
+  { do = "expect", conn = "c", data = "550 No such directory\r\n" },
+  { do = "send", conn = "c", data = "RMD /\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot remove directory\r\n" },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R15: DELE removes files only"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/a", content = "A" },
+  { do = "write_file", path = "root/b", content = "B" },
+  { do = "make_dir", path = "root/full" },
+  { do = "write_file", path = "root/full/f", content = "f" },
+  { do = "make_dir", path = "root/say \"no\"" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "DELE a\r\n" },
+  { do = "expect", conn = "c", data = "250 File deleted\r\n" },
+  { do = "send", conn = "c", data = "DELE a\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "DELE full\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot delete\r\n" },
+  { do = "send", conn = "c", data = "DELE /full/f\r\n" },
+  { do = "expect", conn = "c", data = "250 File deleted\r\n" },
+  { do = "expect_dir", path = "root", entries = ["b", "full", "say \"no\""] },
+]
+
+[[stage.test]]
+name = "R15: RNFR and RNTO rename and move"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/a", content = "A" },
+  { do = "write_file", path = "root/b", content = "B" },
+  { do = "make_dir", path = "root/full" },
+  { do = "write_file", path = "root/full/f", content = "f" },
+  { do = "make_dir", path = "root/say \"no\"" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "RNFR a\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "RNTO full/moved\r\n" },
+  { do = "expect", conn = "c", data = "250 Renamed\r\n" },
+  { do = "expect_file", path = "root/full/moved", content = "A" },
+  { do = "send", conn = "c", data = "RNFR full\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "RNTO new dir\r\n" },
+  { do = "expect", conn = "c", data = "250 Renamed\r\n" },
+  { do = "expect_file", path = "root/new dir/f", content = "f" },
+]
+
+[[stage.test]]
+name = "R15: RNTO refuses to overwrite and must follow RNFR"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/a", content = "A" },
+  { do = "write_file", path = "root/b", content = "B" },
+  { do = "make_dir", path = "root/full" },
+  { do = "write_file", path = "root/full/f", content = "f" },
+  { do = "make_dir", path = "root/say \"no\"" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "RNTO x\r\n" },
+  { do = "expect", conn = "c", data = "503 Send RNFR first\r\n" },
+  { do = "send", conn = "c", data = "RNFR nothing\r\n" },
+  { do = "expect", conn = "c", data = "550 No such file\r\n" },
+  { do = "send", conn = "c", data = "RNFR /\r\n" },
+  { do = "expect", conn = "c", data = "550 Cannot rename\r\n" },
+  { do = "send", conn = "c", data = "RNFR a\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+  { do = "send", conn = "c", data = "RNTO c\r\n" },
+  { do = "expect", conn = "c", data = "503 Send RNFR first\r\n" },
+  { do = "send", conn = "c", data = "RNFR a\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "RNTO b\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "expect_file", path = "root/b", content = "B" },
+  { do = "send", conn = "c", data = "RNFR full\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "RNTO full/inside\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "send", conn = "c", data = "RNFR a\r\n" },
+  { do = "expect", conn = "c", data = "350 Ready for RNTO\r\n" },
+  { do = "send", conn = "c", data = "RNTO none/x\r\n" },
+  { do = "expect", conn = "c", data = "553 Cannot use that name\r\n" },
+  { do = "expect_file", path = "root/a", content = "A" },
+]
+
+[[stage.test]]
+name = "R16: anonymous users may read but change nothing"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/a", content = "A" },
+  { do = "write_file", path = "root/b", content = "B" },
+  { do = "make_dir", path = "root/full" },
+  { do = "write_file", path = "root/full/f", content = "f" },
+  { do = "make_dir", path = "root/say \"no\"" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}", "--anonymous"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER anonymous\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS x\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR a\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "A" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "DELE a\r\n" },
+  { do = "expect", conn = "c", data = "550 Permission denied\r\n" },
+  { do = "send", conn = "c", data = "MKD m\r\n" },
+  { do = "expect", conn = "c", data = "550 Permission denied\r\n" },
+  { do = "send", conn = "c", data = "RMD full\r\n" },
+  { do = "expect", conn = "c", data = "550 Permission denied\r\n" },
+  { do = "send", conn = "c", data = "RNFR a\r\n" },
+  { do = "expect", conn = "c", data = "550 Permission denied\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR c\r\n" },
+  { do = "expect", conn = "c", data = "550 Permission denied\r\n" },
+  { do = "expect_dir", path = "root", entries = ["a", "b", "full", "say \"no\""] },
+]
+
+[[stage]]
+id = "ascii"
+title = "Convert line ends in type A"
+
+[[stage.test]]
+name = "R17: RETR in type A sends CRLF"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/t", content = "a\nb\r\n\nc\rd\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR t\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "a\r\nb\r\n\r\nc\rd\r\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R17: conversion works on a large file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/t", content = "abcdefg\n", repeat = 30000 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "RETR t\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "d", data = "abcdefg\r\n", repeat = 30000 },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R17: STOR in type A stores LF"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR t\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "a\r\nb\r\n\r\nc\rd\r\r\ne\r" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/t", content = "a\nb\n\nc\rd\r\ne\r" },
+]
+
+[[stage.test]]
+name = "R17: a CRLF split over two reads is still one line end"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR t\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", hex = "61 0d" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "d", hex = "0a 62 0d" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "d", hex = "63" },
+  { do = "pause", ms = 150 },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/t", hex = "61 0a 62 0d 63" },
+]
+
+[[stage.test]]
+name = "R17: type I converts nothing"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR t\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "a\r\nb\n" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/t", content = "a\r\nb\n" },
+]
+
+[[stage]]
+id = "active"
+title = "Connect to the client in active mode"
+
+[[stage.test]]
+name = "R18: EPRT and RETR"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|{port2}|\r\n" },
+  { do = "expect", conn = "c", data = "200 EPRT accepted\r\n" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "accept", conn = "d", on = "l" },
+  { do = "expect", conn = "d", data = "hello\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+]
+
+[[stage.test]]
+name = "R18: PORT and STOR"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,{port2_hi},{port2_lo}\r\n" },
+  { do = "expect", conn = "c", data = "200 PORT accepted\r\n" },
+  { do = "send", conn = "c", data = "STOR up\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "accept", conn = "d", on = "l" },
+  { do = "send", conn = "d", data = "hi\n" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/up", content = "hi\n" },
+]
+
+[[stage.test]]
+name = "R18: another delimiter"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "send", conn = "c", data = "EPRT !1!127.0.0.1!{port2}!\r\n" },
+  { do = "expect", conn = "c", data = "200 EPRT accepted\r\n" },
+  { do = "send", conn = "c", data = "NLST\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "accept", conn = "d", on = "l" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+]
+
+[[stage.test]]
+name = "R18: nobody listening is 425"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|{port2}|\r\n" },
+  { do = "expect", conn = "c", data = "200 EPRT accepted\r\n" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "expect", conn = "c", data = "425 Cannot open data connection\r\n" },
+  { do = "send", conn = "c", data = "NOOP\r\n" },
+  { do = "expect", conn = "c", data = "200 OK\r\n" },
+]
+
+[[stage.test]]
+name = "R18: another host and low ports are refused"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/notes.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "PORT 10,0,0,1,195,80\r\n" },
+  { do = "expect", conn = "c", data = "504 Refused data address\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|192.0.2.7|50000|\r\n" },
+  { do = "expect", conn = "c", data = "504 Refused data address\r\n" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,0,80\r\n" },
+  { do = "expect", conn = "c", data = "504 Refused data address\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|1023|\r\n" },
+  { do = "expect", conn = "c", data = "504 Refused data address\r\n" },
+  { do = "send", conn = "c", data = "RETR notes.txt\r\n" },
+  { do = "expect", conn = "c", data = "425 Use PASV or PORT first\r\n" },
+]
+
+[[stage.test]]
+name = "R18: malformed addresses"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,256,1\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,4\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "PORT 127,0,0,1,4,1,1\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|99999|\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|localhost|50000|\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "EPRT |1|127.0.0.1|50000\r\n" },
+  { do = "expect", conn = "c", data = "501 Syntax error\r\n" },
+  { do = "send", conn = "c", data = "EPRT |2|::1|50000|\r\n" },
+  { do = "expect", conn = "c", data = "522 Network protocol not supported, use (1)\r\n" },
+]
+
+[[stage]]
+id = "client-ls"
+title = "Write the client: log in and list"
+
+[[stage.test]]
+name = "R19: ls sends the dialogue and prints the listing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "LIST\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "one\r\ntwo words\r\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "one\ntwo words\n" } },
+]
+
+[[stage.test]]
+name = "R19: ls --names with a path, a user and a password"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "--names", "--user", "alice", "docs", "--port", "{port}"], env = { PORTER_PASSWORD = "wonder land" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER alice\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS wonder land\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "NLST docs\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "docs/a\r\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "docs/a\n" } },
+]
+
+[[stage.test]]
+name = "R19: multi-line and split replies are read whole"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "120 wait a moment\r\n220-welcome\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", data = "230 not the end\r\n220-nor this\r\n 220 nor this\r\n22" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", data = "0 ready\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331-one\r\nmore\r\n331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230-hello\r\n230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "LIST\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "x\r\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "250 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "x\n" } },
+]
+
+[[stage.test]]
+name = "R19: a user that needs no password gets no PASS"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "LIST\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: without EPSV the client uses PASV and ignores its address"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "500 what\r\n" },
+  { do = "expect", conn = "s", data = "PASV\r\n" },
+  { do = "send", conn = "s", data = "227 Entering Passive Mode 10,9,8,7,{port2_hi},{port2_lo}\r\n" },
+  { do = "expect", conn = "s", data = "LIST\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "y\r\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "y\n" } },
+]
+
+[[stage.test]]
+name = "R19: a refused login is exit status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "530 Login incorrect\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["530 Login incorrect"] } },
+]
+
+[[stage.test]]
+name = "R19: a refused command is exit status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["ls", "nothing", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "LIST nothing\r\n" },
+  { do = "send", conn = "s", data = "550 No such file\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["550 No such file"] } },
+]
+
+[[stage.test]]
+name = "R19: a server that hangs up is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["ls", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R19: no server is exit status 1"
+steps = [
+  { do = "run", args = ["ls", "--port", "{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R19: a silent server is exit status 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["ls", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R19: a line break in a path is refused before connecting"
+steps = [
+  { do = "run", args = ["ls", "--port", "{port}", "a\r\nDELE b"], check = { exit = 2 } },
+  { do = "run", args = ["ls", "--port", "{port}", "--user", "a\nb"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "client-get"
+title = "Download, and resume a download"
+
+[[stage.test]]
+name = "R20: get saves under the last part of the path"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "pub/notes.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE pub/notes.txt\r\n" },
+  { do = "send", conn = "s", data = "213 6\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR pub/notes.txt\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "hello\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+  { do = "expect_file", path = "notes.txt", content = "hello\n" },
+  { do = "expect_dir", path = ".", entries = ["notes.txt"] },
+]
+
+[[stage.test]]
+name = "R20: get -o chooses the local name, and a server may refuse SIZE"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "-o", "b", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "502 no\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "data" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+  { do = "expect_file", path = "b", content = "data" },
+]
+
+[[stage.test]]
+name = "R20: get -o - writes to standard output"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "-o", "-", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 3\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "abc" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "abc" } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R20: a short file is exit status 1 and stays as .part"
+steps = [
+  { do = "write_file", path = "a", content = "previous" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 6\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "hel" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_file", path = "a", content = "previous" },
+  { do = "expect_file", path = "a.part", content = "hel" },
+]
+
+[[stage.test]]
+name = "R20: 426 keeps the .part file and is exit status 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 6\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "hel" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "426 aborted\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+  { do = "expect_file", path = "a.part", content = "hel" },
+  { do = "expect_dir", path = ".", entries = ["a.part"] },
+]
+
+[[stage.test]]
+name = "R20: --continue asks for the rest"
+steps = [
+  { do = "write_file", path = "a.part", content = "hel" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "--continue", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 6\r\n" },
+  { do = "expect", conn = "s", data = "REST 3\r\n" },
+  { do = "send", conn = "s", data = "350 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "lo\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+  { do = "expect_file", path = "a", content = "hello\n" },
+  { do = "expect_dir", path = ".", entries = ["a"] },
+]
+
+[[stage.test]]
+name = "R20: without --continue an old .part is overwritten"
+steps = [
+  { do = "write_file", path = "a.part", content = "junk junk junk" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 2\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "ok" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+  { do = "expect_file", path = "a", content = "ok" },
+  { do = "expect_dir", path = ".", entries = ["a"] },
+]
+
+[[stage.test]]
+name = "R20: --continue without a .part starts from the beginning"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "--continue", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 2\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "150 here it comes\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "send", conn = "d", data = "ok" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+  { do = "expect_file", path = "a", content = "ok" },
+]
+
+[[stage.test]]
+name = "R20: a refused REST leaves the .part alone"
+steps = [
+  { do = "write_file", path = "a.part", content = "hel" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "--continue", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "213 6\r\n" },
+  { do = "expect", conn = "s", data = "REST 3\r\n" },
+  { do = "send", conn = "s", data = "502 no\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+  { do = "expect_file", path = "a.part", content = "hel" },
+]
+
+[[stage.test]]
+name = "R20: a refused RETR creates no file"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["get", "a", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "SIZE a\r\n" },
+  { do = "send", conn = "s", data = "550 No such file\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "RETR a\r\n" },
+  { do = "send", conn = "s", data = "550 No such file\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R20: --continue cannot be used with -o -"
+steps = [
+  { do = "run", args = ["get", "--continue", "-o", "-", "a"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "client-put"
+title = "Upload"
+
+[[stage.test]]
+name = "R21: put uploads under the file name"
+steps = [
+  { do = "write_file", path = "local/notes.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["put", "local/notes.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "STOR notes.txt\r\n" },
+  { do = "send", conn = "s", data = "150 go\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "expect", conn = "d", data = "hello\n" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R21: put with a remote name"
+steps = [
+  { do = "write_file", path = "f", content = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["put", "f", "in/box file", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "STOR in/box file\r\n" },
+  { do = "send", conn = "s", data = "150 go\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "expect", conn = "d", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R21: a refusal after the data is exit status 3"
+steps = [
+  { do = "write_file", path = "f", content = "abc" },
+  { do = "listen", id = "l" },
+  { do = "listen", id = "dl", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["put", "f", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPSV\r\n" },
+  { do = "send", conn = "s", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "expect", conn = "s", data = "STOR f\r\n" },
+  { do = "send", conn = "s", data = "150 go\r\n" },
+  { do = "accept", conn = "d", on = "dl" },
+  { do = "expect", conn = "d", data = "abc" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "s", data = "552 File too large\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 3, stderr_contains = ["552"] } },
+]
+
+[[stage.test]]
+name = "R21: a local file that cannot be read is exit status 1"
+steps = [
+  { do = "run", args = ["put", "--port", "{port}", "nothing"], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "client-active"
+title = "Give the client an active mode"
+
+[[stage.test]]
+name = "R22: --active sends EPRT and accepts the server"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["ls", "--active", "--data-ports", "{port2}-{port2}", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPRT |1|127.0.0.1|{port2}|\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "LIST\r\n" },
+  { do = "send", conn = "s", data = "150 go\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "d", data = "z\r\n" },
+  { do = "close", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0, stdout = "z\n" } },
+]
+
+[[stage.test]]
+name = "R22: without EPRT the client sends PORT"
+steps = [
+  { do = "write_file", path = "f", content = "up" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "f", "--active", "--data-ports", "{port2}-{port2}", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 hi\r\n" },
+  { do = "expect", conn = "s", data = "USER anonymous\r\n" },
+  { do = "send", conn = "s", data = "331 ok\r\n" },
+  { do = "expect", conn = "s", data = "PASS porter@\r\n" },
+  { do = "send", conn = "s", data = "230 ok\r\n" },
+  { do = "expect", conn = "s", data = "TYPE I\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "EPRT |1|127.0.0.1|{port2}|\r\n" },
+  { do = "send", conn = "s", data = "502 no\r\n" },
+  { do = "expect", conn = "s", data = "PORT 127,0,0,1,{port2_hi},{port2_lo}\r\n" },
+  { do = "send", conn = "s", data = "200 ok\r\n" },
+  { do = "expect", conn = "s", data = "STOR f\r\n" },
+  { do = "send", conn = "s", data = "150 go\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "expect", conn = "d", data = "up" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "s", data = "226 done\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "wait", id = "cli", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R22: the client and the server of porter in active mode"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "through active" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "--port", "{port}", "--user", "alice", "--active", "--data-ports", "{port2}-{port2}", "f", "-o", "-"], env = { PORTER_PASSWORD = "wonderland" }, check = { stdout = "through active" } },
+]
+
+[[stage]]
+id = "production"
+title = "Configuration, limits and a clean shutdown"
+
+[[stage.test]]
+name = "R23: settings come from the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[server]\nport = {port}\nroot = \"root\"\nanonymous = true\n[server.users]\nalice = \"wonderland\"\n" },
+  { do = "write_file", path = "root/f", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER anonymous\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS y\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+]
+
+[[stage.test]]
+name = "R23: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "s.toml", content = "[server]\nport = {port3}\nroot = \"nowhere\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "s.toml", "--port", "{port}"], env = { PORTER_PORT = "{port2}", PORTER_ROOT = "root" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R23: the client reads its section too"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "root/f", content = "from file" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "write_file", path = "cl.toml", content = "[client]\nport = {port}\nuser = \"alice\"\npassword = \"wonderland\"\n" },
+  { do = "await_stderr", id = "srv", text = "listening" },
+  { do = "run", args = ["get", "--config", "cl.toml", "f", "-o", "-"], check = { stdout = "from file" } },
+]
+
+[[stage.test]]
+name = "R23: a bad configuration file is exit status 1"
+steps = [
+  { do = "write_file", path = "a.toml", content = "[server]\nprot = 1\n" },
+  { do = "run", args = ["serve", "--config", "a.toml"], check = { exit = 1 } },
+  { do = "write_file", path = "b.toml", content = "[server]\nmax_clients = 0\n" },
+  { do = "run", args = ["serve", "--config", "b.toml"], check = { exit = 1 } },
+  { do = "run", args = ["serve", "--config", "nothing.toml"], check = { exit = 1 } },
+  { do = "write_file", path = "d.toml", content = "[server]\ndata_ports = \"9-1\"\n" },
+  { do = "run", args = ["serve", "--config", "d.toml"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R23: a bad flag value is exit status 2"
+steps = [
+  { do = "run", args = ["serve", "--data-ports", "5-1"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--max-clients", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: a client too many is turned away"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--max-clients", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", data = "421 Too many connections\r\n" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "c", data = "QUIT\r\n" },
+  { do = "expect", conn = "c", data = "221 Goodbye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "e" },
+  { do = "expect", conn = "e", data = "220 porter ready\r\n" },
+]
+
+[[stage.test]]
+name = "R24: an idle session is closed"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "expect", conn = "c", data = "421 Idle timeout\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R24: half a command does not keep a session open"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "N" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "c", data = "O" },
+  { do = "pause", ms = 700 },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "c", data = "421 Idle timeout\r\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R24: the idle timeout does not run during a transfer"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}", "--timeout", "1", "--data-timeout", "5"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "a" },
+  { do = "pause", ms = 1500 },
+  { do = "send", conn = "d", data = "b" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n" },
+  { do = "expect_file", path = "root/f", content = "ab" },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C closes idle sessions and exits 0"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect", conn = "c", data = "421 Server shutting down\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C lets a running upload finish"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[server.users]\nalice = \"wonderland\"\nbob = \"pass with space\"\n" },
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--root", "root", "--config", "c.toml", "--data-ports", "{port2}-{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", data = "220 porter ready\r\n" },
+  { do = "send", conn = "c", data = "USER alice\r\n" },
+  { do = "expect", conn = "c", data = "331 Password required\r\n" },
+  { do = "send", conn = "c", data = "PASS wonderland\r\n" },
+  { do = "expect", conn = "c", data = "230 Logged in\r\n" },
+  { do = "send", conn = "c", data = "TYPE I\r\n" },
+  { do = "expect", conn = "c", data = "200 Type set to I\r\n" },
+  { do = "send", conn = "c", data = "EPSV\r\n" },
+  { do = "expect", conn = "c", data = "229 Entering Extended Passive Mode (|||{port2}|)\r\n" },
+  { do = "connect", conn = "d", port = "{port2}" },
+  { do = "send", conn = "c", data = "STOR f\r\n" },
+  { do = "expect", conn = "c", data = "150 Opening data connection\r\n" },
+  { do = "send", conn = "d", data = "first " },
+  { do = "pause", ms = 150 },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "d", data = "second" },
+  { do = "close", conn = "d" },
+  { do = "expect", conn = "c", data = "226 Transfer complete\r\n421 Server shutting down\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+  { do = "expect_file", path = "root/f", content = "first second" },
+]

@@ -1,0 +1,2250 @@
+name = "POP3 client"
+
+[[stage]]
+id = "banner"
+title = "Read the greeting and leave"
+
+[[stage.test]]
+name = "R1: --help and --version"
+steps = [
+  { do = "run", args = ["--help"], check = { exit = 0, stdout_contains = ["banner"] } },
+  { do = "run", args = ["--version"], check = { exit = 0, stdout_contains = ["popr"] } },
+]
+
+[[stage.test]]
+name = "R3: the greeting text is printed, then QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK POP3 server ready <1896.697170952@dbc.mtview.ca.us>\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "POP3 server ready <1896.697170952@dbc.mtview.ca.us>\n" } },
+]
+
+[[stage.test]]
+name = "R3: a bare +OK is a greeting with no text"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "\n" } },
+]
+
+[[stage.test]]
+name = "R4: a refused connection names the address"
+steps = [
+  { do = "run", args = ["banner", "--port", "{port}"], check = { exit = 1, stderr_contains = ["cannot connect", "127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R2: a bad port is a usage error"
+steps = [
+  { do = "run", args = ["banner", "--port", "0"], check = { exit = 2 } },
+  { do = "run", args = ["banner", "--port", "65536"], check = { exit = 2 } },
+  { do = "run", args = ["banner", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "lines"
+title = "Frame lines and judge the status"
+
+[[stage.test]]
+name = "R5: a greeting split across reads"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+O" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "K hel" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "lo\r" },
+  { do = "pause", ms = 50 },
+  { do = "expect_silence", conn = "c", ms = 100 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R5: a reply to QUIT that arrived early is not lost"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK hi\r\n+OK bye\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "hi\n" } },
+]
+
+[[stage.test]]
+name = "R6: a greeting with no status is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "OK ready\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a greeting with lower case is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+ok ready\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a greeting with no space after it is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OKAY\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a greeting with a bare LF is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R7: a greeting of -ERR is exit 3 and nothing is sent"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "-ERR too busy\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["too busy"] } },
+]
+
+[[stage.test]]
+name = "R7: control characters in server text are replaced"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "-ERR bad\u001b[2Jthing\r\n" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["bad?[2Jthing"], stderr_lacks = ["\u001b[2J"] } },
+]
+
+[[stage.test]]
+name = "R8: a greeting cut short"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK rea" },
+  { do = "pause", ms = 50 },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R8: closing before the greeting"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R9: a status line of exactly 512 bytes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK " },
+  { do = "send", conn = "c", data = "a", repeat = 506 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" } },
+]
+
+[[stage.test]]
+name = "R9: a status line of 513 bytes is too large"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK " },
+  { do = "send", conn = "c", data = "a", repeat = 507 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R3, R31: a lost QUIT reply is only a warning"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK hi\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "hi\n" } },
+]
+
+[[stage]]
+id = "login"
+title = "Log in and ask how much mail there is"
+
+[[stage.test]]
+name = "R10, R12: USER, PASS, STAT, QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 2 320\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "messages: 2\noctets: 320\n" } },
+]
+
+[[stage.test]]
+name = "R10: each command waits for its reply"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "expect_silence", conn = "c", ms = 150 },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "expect_silence", conn = "c", ms = 150 },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "messages: 0\noctets: 0\n" } },
+]
+
+[[stage.test]]
+name = "R12: text after the size is ignored"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 1 42 in your maildrop\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "messages: 1\noctets: 42\n" } },
+]
+
+[[stage.test]]
+name = "R6: a STAT reply with no size"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 2\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a STAT reply with a word for a number"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK two 320\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R2: no user name is a usage error"
+steps = [
+  { do = "run", args = ["stat", "--port", "{port}"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a user name with a space or CR LF"
+steps = [
+  { do = "run", args = ["stat", "-u", "a b"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["stat", "-u", "a\r\nDELE 1"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["stat", "-u", ""], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["stat", "-u", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "password"
+title = "Find the password, and keep it quiet"
+
+[[stage.test]]
+name = "R11: from a file, first line, spaces kept"
+steps = [
+  { do = "write_file", path = "pw", content = "from file \r\nsecond line\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--password-file", "pw", "--port", "{port}", "-u", "mrose"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS from file \r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R11: the flag beats the environment"
+steps = [
+  { do = "write_file", path = "pw", content = "from file \r\nsecond line\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--password-file", "pw", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "from env" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS from file \r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R11: the password is never logged"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "hunter2 zebra", RUST_LOG = "trace" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS hunter2 zebra\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stderr_lacks = ["hunter2 zebra"], stdout_lacks = ["hunter2"] } },
+]
+
+[[stage.test]]
+name = "R2: no password at all"
+steps = [
+  { do = "run", args = ["stat", "-u", "mrose", "--port", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: an unreadable, empty or bad password"
+steps = [
+  { do = "run", args = ["stat", "-u", "mrose", "--password-file", "missing"], check = { exit = 2 } },
+  { do = "write_file", path = "empty", content = "\n" },
+  { do = "run", args = ["stat", "-u", "mrose", "--password-file", "empty"], check = { exit = 2 } },
+  { do = "run", args = ["stat", "-u", "mrose"], env = { POPR_PASSWORD = "a\r\nDELE 1" }, check = { exit = 2, stderr_lacks = ["DELE 1"] } },
+  { do = "run", args = ["stat", "-u", "mrose"], env = { POPR_PASSWORD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: banner needs neither"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}"], env = { POPR_PASSWORD = "a\r\nb", POPR_USER = "x y" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage]]
+id = "refusals"
+title = "When the server says no"
+
+[[stage.test]]
+name = "R7, R10: a refused USER sends no PASS"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "-ERR no such mailbox\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["no such mailbox"] } },
+]
+
+[[stage.test]]
+name = "R7: a refused PASS"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "-ERR [IN-USE] maildrop busy\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["[IN-USE] maildrop busy"], stderr_lacks = ["secret"] } },
+]
+
+[[stage.test]]
+name = "R7, R31: a refused STAT still says QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "-ERR not now\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["not now"] } },
+]
+
+[[stage.test]]
+name = "R31: a failing QUIT does not change the status"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "-ERR nope\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R31: a lost QUIT reply after STAT is success"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "messages: 0\noctets: 0\n" } },
+]
+
+[[stage]]
+id = "list"
+title = "List the messages"
+
+[[stage.test]]
+name = "R13: LIST"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 120\r\n2 200\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "1 120\n2 200\n" } },
+]
+
+[[stage.test]]
+name = "R13: an empty maildrop"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R13: gaps and extra text"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n2 200 extra words\r\n7 5\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "2 200\n7 5\n" } },
+]
+
+[[stage.test]]
+name = "R13: LIST with a number is one line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST 2\r\n" },
+  { do = "send", conn = "c", data = "+OK 2 200\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "2 200\n" } },
+]
+
+[[stage.test]]
+name = "R7: LIST of a missing message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "3", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST 3\r\n" },
+  { do = "send", conn = "c", data = "-ERR no such message\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["no such message"] } },
+]
+
+[[stage.test]]
+name = "R5: a listing split in awkward places"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\n1 1" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "20\r\n." },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\r" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "1 120\n" } },
+]
+
+[[stage.test]]
+name = "R6: a scan listing with number 0"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n0 120\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a scan listing with no size"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R6: a scan listing with a word"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none 120\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R8: a listing with no end"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 120\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R9: more than 100000 entries"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["list", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "LIST\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "send", conn = "c", data = "1 5\r\n", repeat = 100001 },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R2: bad message numbers"
+steps = [
+  { do = "run", args = ["list", "0", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["list", "x", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["list", "4294967296", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "uidl"
+title = "List the unique ids"
+
+[[stage.test]]
+name = "R14: UIDL"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 whqtswO00WBw418f9t5JxYwZ\r\n2 QhdPYR:00WBw1Ph7x7\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "1 whqtswO00WBw418f9t5JxYwZ\n2 QhdPYR:00WBw1Ph7x7\n" } },
+]
+
+[[stage.test]]
+name = "R14: UIDL with a number"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL 2\r\n" },
+  { do = "send", conn = "c", data = "+OK 2 abc\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "2 abc\n" } },
+]
+
+[[stage.test]]
+name = "R14: an id of 70 characters"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL 1\r\n" },
+  { do = "send", conn = "c", data = "+OK 1 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "1 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\n" } },
+]
+
+[[stage.test]]
+name = "R14: an id of 71 characters is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: no id is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: text after the id is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 abc def\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R14: a byte outside visible ASCII is invalid"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a\u0001b\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage.test]]
+name = "R7: a server without UIDL"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["uidl", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "-ERR unknown command\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["unknown command"] } },
+]
+
+[[stage]]
+id = "show"
+title = "Print a message"
+
+[[stage.test]]
+name = "R15: RETR and unstuffing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK 120 octets\r\nSubject: dots\r\n\r\n..one dot\r\n..\r\n...\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "Subject: dots\r\n\r\n.one dot\r\n.\r\n..\r\n" } },
+]
+
+[[stage.test]]
+name = "R15: an empty message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R15: a stuffed line with one dot too few is still a line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n.hidden\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "hidden\r\n" } },
+]
+
+[[stage.test]]
+name = "R16: a lone LF does not end a line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\na\n.\r\nb\n.c\r\n\r.\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "a\n.\r\nb\n.c\r\n\r.\r\n" } },
+]
+
+[[stage.test]]
+name = "R5, R15: split between every important byte"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nfirst\r" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\n." },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = ".second\r\n." },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\r" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "first\r\n.second\r\n" } },
+]
+
+[[stage.test]]
+name = "R15: the message is printed as it arrives"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nearly\r\n" },
+  { do = "expect_stdout", id = "p", data = "early\r\n" },
+  { do = "send", conn = "c", data = "late\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "early\r\nlate\r\n" } },
+]
+
+[[stage.test]]
+name = "R5: bytes that are not UTF-8"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "send", conn = "c", hex = "ff fe 00 0d 0a 2e 0d 0a" },
+  { do = "expect_stdout", id = "p", hex = "ff fe 00 0d 0a" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R7: a missing message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "9", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 9\r\n" },
+  { do = "send", conn = "c", data = "-ERR no such message\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["no such message"] } },
+]
+
+[[stage.test]]
+name = "R2: show needs a number"
+steps = [
+  { do = "run", args = ["show", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["show", "0", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "limits"
+title = "Cut off, too long, too big"
+
+[[stage.test]]
+name = "R8, R31: a message with no end line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhello\r\n" },
+  { do = "pause", ms = 50 },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R8, R31: a message with no CRLF after the dot"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhello\r\n." },
+  { do = "pause", ms = 50 },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R8, R31: a message with a line cut in half"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhel" },
+  { do = "pause", ms = 50 },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+]
+
+[[stage.test]]
+name = "R18: a message of exactly max-size"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--max-size", "7", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n..abc\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = ".abc\r\n" } },
+]
+
+[[stage.test]]
+name = "R18, R31: one byte over max-size, and no QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--max-size", "6", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhello\r\n.\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R9: a data line of 1048576 bytes is allowed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "send", conn = "c", data = "a", repeat = 1048574 },
+  { do = "send", conn = "c", data = "\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R9: a data line of 1048577 bytes is too large"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "send", conn = "c", data = "a", repeat = 1048575 },
+  { do = "send", conn = "c", data = "\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R2: max-size out of range"
+steps = [
+  { do = "run", args = ["show", "1", "--max-size", "0", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "top"
+title = "Read only the top"
+
+[[stage.test]]
+name = "R17: TOP with no body lines"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["top", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "TOP 1 0\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nSubject: x\r\n\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "Subject: x\r\n\r\n" } },
+]
+
+[[stage.test]]
+name = "R17: TOP with body lines"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["top", "4", "-n", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "TOP 4 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nSubject: x\r\n\r\n..a\r\nb\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "Subject: x\r\n\r\n.a\r\nb\r\n" } },
+]
+
+[[stage.test]]
+name = "R17, R7: a server without TOP"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["top", "1", "--lines", "3", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "TOP 1 3\r\n" },
+  { do = "send", conn = "c", data = "-ERR unknown command\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["unknown command"] } },
+]
+
+[[stage]]
+id = "delete"
+title = "Delete, all or nothing"
+
+[[stage.test]]
+name = "R19: DELE each, QUIT, then report"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "2", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "deleted 2\ndeleted 1\n" } },
+]
+
+[[stage.test]]
+name = "R19: repeated numbers are sent once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "3", "3", "1", "3", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 3\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "deleted 3\ndeleted 1\n" } },
+]
+
+[[stage.test]]
+name = "R19, R31: one refusal undoes all"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "1", "9", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 9\r\n" },
+  { do = "send", conn = "c", data = "-ERR no such message\r\n" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["no such message"] } },
+]
+
+[[stage.test]]
+name = "R31: a refusal of the first needs no RSET"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "9", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 9\r\n" },
+  { do = "send", conn = "c", data = "-ERR no\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R19: -ERR to QUIT is exit 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "-ERR some deleted messages not removed\r\n" },
+  { do = "wait", id = "p", check = { exit = 3, stdout = "", stderr_contains = ["not removed"] } },
+]
+
+[[stage.test]]
+name = "R20: no reply to QUIT is unknown"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["unknown"] } },
+]
+
+[[stage.test]]
+name = "R31: an invalid reply means no QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["delete", "1", "2", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "DELE 2\r\n" },
+  { do = "send", conn = "c", data = "what?\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R2: delete needs numbers"
+steps = [
+  { do = "run", args = ["delete", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+  { do = "run", args = ["delete", "1", "0", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "apop"
+title = "Log in without sending the password"
+
+[[stage.test]]
+name = "R21: the digest of RFC 1939"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK POP3 server ready <1896.697170952@dbc.mtview.ca.us>\r\n" },
+  { do = "expect", conn = "c", data = "APOP mrose c4c9334bac560ecc979e58001b3e22fb\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 1 369\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "messages: 1\noctets: 369\n" } },
+]
+
+[[stage.test]]
+name = "R21: the timestamp is found among other text"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK [x] hi <1896.697170952@dbc.mtview.ca.us> welcome\r\n" },
+  { do = "expect", conn = "c", data = "APOP mrose c4c9334bac560ecc979e58001b3e22fb\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R21: a greeting with none offers no APOP"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["APOP"], stderr_lacks = ["tanstaaf"] } },
+]
+
+[[stage.test]]
+name = "R21: a greeting with no closing bracket offers no APOP"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK <abc\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["APOP"], stderr_lacks = ["tanstaaf"] } },
+]
+
+[[stage.test]]
+name = "R21: a greeting with a space inside offers no APOP"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK <a b@c>\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["APOP"], stderr_lacks = ["tanstaaf"] } },
+]
+
+[[stage.test]]
+name = "R21, R7: a refused digest"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--apop", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK <1896.697170952@dbc.mtview.ca.us>\r\n" },
+  { do = "expect", conn = "c", data = "APOP mrose c4c9334bac560ecc979e58001b3e22fb\r\n" },
+  { do = "send", conn = "c", data = "-ERR permission denied\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["permission denied"] } },
+]
+
+[[stage]]
+id = "cleartext"
+title = "Keep the password off the network"
+
+[[stage.test]]
+name = "R22: USER/PASS to another machine is refused"
+steps = [
+  { do = "run", args = ["stat", "-u", "mrose", "--host", "192.0.2.1", "--timeout", "1"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2, stderr_contains = ["cleartext"] } },
+]
+
+[[stage.test]]
+name = "R22: the flag permits it"
+steps = [
+  { do = "run", args = ["stat", "-u", "mrose", "--host", "192.0.2.1", "--timeout", "1", "--allow-cleartext"], env = { POPR_PASSWORD = "secret" }, check = { exit = 1, stderr_contains = ["cannot connect"] } },
+]
+
+[[stage.test]]
+name = "R22: APOP is not affected"
+steps = [
+  { do = "run", args = ["stat", "-u", "mrose", "--host", "192.0.2.1", "--timeout", "1", "--apop"], env = { POPR_PASSWORD = "secret" }, check = { exit = 1, stderr_contains = ["cannot connect"] } },
+]
+
+[[stage.test]]
+name = "R22: banner sends no password"
+steps = [
+  { do = "run", args = ["banner", "--host", "192.0.2.1", "--timeout", "1"], check = { exit = 1, stderr_contains = ["cannot connect"] } },
+]
+
+[[stage.test]]
+name = "R4: a name that resolves to this machine is fine"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--host", "localhost", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage]]
+id = "fetch"
+title = "Download what you do not have"
+
+[[stage.test]]
+name = "R23: a new folder gets every message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n..dot\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\ntwo\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "a1.eml\nb2.eml\n" } },
+  { do = "expect_file", path = "inbox/a1.eml", content = "one\r\n.dot\r\n" },
+  { do = "expect_file", path = "inbox/b2.eml", content = "two\r\n" },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml", "b2.eml"] },
+]
+
+[[stage.test]]
+name = "R23: saved messages are skipped"
+steps = [
+  { do = "write_file", path = "inbox/a1.eml", content = "mine" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\ntwo\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "b2.eml\n" } },
+  { do = "expect_file", path = "inbox/a1.eml", content = "mine" },
+]
+
+[[stage.test]]
+name = "R23: ids cannot escape the folder"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 ../x\r\n2 Ab\r\n3 msg-1_a\r\n4 ab\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 3\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n3\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 4\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n4\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "%2e%2e%2fx.eml\n%41b.eml\nmsg-1_a.eml\nab.eml\n" } },
+  { do = "expect_dir", path = "inbox", entries = ["%2e%2e%2fx.eml", "%41b.eml", "msg-1_a.eml", "ab.eml"] },
+]
+
+[[stage.test]]
+name = "R24: a cut-off message leaves nothing behind"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhalf\r\n" },
+  { do = "pause", ms = 50 },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["incomplete"] } },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml"] },
+]
+
+[[stage.test]]
+name = "R24: an oversized message leaves nothing behind"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--max-size", "3", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\ntoo long\r\n.\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["too large"] } },
+  { do = "expect_dir", path = "inbox", entries = [] },
+]
+
+[[stage.test]]
+name = "R7: a server without UIDL"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "-ERR unknown command\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["unknown command"] } },
+]
+
+[[stage.test]]
+name = "R23: a folder that cannot be made"
+steps = [
+  { do = "write_file", path = "inbox", content = "a file" },
+  { do = "run", args = ["fetch", "inbox", "-u", "mrose", "--port", "{port}"], env = { POPR_PASSWORD = "secret" }, check = { exit = 1 } },
+]
+
+[[stage]]
+id = "fetch-delete"
+title = "Delete only what is safe"
+
+[[stage.test]]
+name = "R25: DELE follows each saved or present file"
+steps = [
+  { do = "write_file", path = "inbox/a1.eml", content = "old" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--delete", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\ntwo\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 2\r\n" },
+  { do = "expect_file", path = "inbox/b2.eml", content = "two\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "b2.eml\n" } },
+]
+
+[[stage.test]]
+name = "R25: a failure later means no QUIT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--delete", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhalf\r\n" },
+  { do = "pause", ms = 50 },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1 } },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml"] },
+]
+
+[[stage.test]]
+name = "R25, R31: -ERR after a DELE resets"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--delete", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "-ERR gone\r\n" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 3, stderr_contains = ["gone"] } },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml"] },
+]
+
+[[stage.test]]
+name = "R20: no reply to QUIT is unknown"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--delete", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["unknown"] } },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml"] },
+]
+
+[[stage]]
+id = "shell"
+title = "Many commands, one session"
+
+[[stage.test]]
+name = "R26: each command and its output"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "stat\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 2 320\r\n" },
+  { do = "expect_stdout", id = "p", data = "messages: 2\noctets: 320\n" },
+  { do = "stdin_send", id = "p", data = "LIST 2\r\n" },
+  { do = "expect", conn = "c", data = "LIST 2\r\n" },
+  { do = "send", conn = "c", data = "+OK 2 200\r\n" },
+  { do = "expect_stdout", id = "p", data = "2 200\n" },
+  { do = "stdin_send", id = "p", data = "uidl\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a\r\n.\r\n" },
+  { do = "expect_stdout", id = "p", data = "1 a\n" },
+  { do = "stdin_send", id = "p", data = "show 1\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n..x\r\n.\r\n" },
+  { do = "expect_stdout", id = "p", data = ".x\r\n" },
+  { do = "stdin_send", id = "p", data = "top 1 0\n" },
+  { do = "expect", conn = "c", data = "TOP 1 0\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nH: 1\r\n\r\n.\r\n" },
+  { do = "expect_stdout", id = "p", data = "H: 1\r\n\r\n" },
+  { do = "stdin_send", id = "p", data = "Dele 2\n" },
+  { do = "expect", conn = "c", data = "DELE 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "marked 2\n" },
+  { do = "stdin_send", id = "p", data = "rset\n" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "restored\n" },
+  { do = "stdin_send", id = "p", data = "noop\n" },
+  { do = "expect", conn = "c", data = "NOOP\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "ok\n" },
+  { do = "stdin_send", id = "p", data = "quit\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R26: bad commands send nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "retr 1\nshow\nshow 0\nstat now\ndele 1 2\n\n" },
+  { do = "await_stderr", id = "p", text = "bad command" },
+  { do = "expect_silence", conn = "c", ms = 200 },
+  { do = "stdin_send", id = "p", data = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nnoop\n" },
+  { do = "expect", conn = "c", data = "NOOP\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "ok\n" },
+  { do = "stdin_send", id = "p", data = "quit\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stderr_contains = ["bad command"] } },
+]
+
+[[stage.test]]
+name = "R26: -ERR does not end the shell"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "show 9\nnoop\n" },
+  { do = "expect", conn = "c", data = "RETR 9\r\n" },
+  { do = "send", conn = "c", data = "-ERR no such message\r\n" },
+  { do = "expect", conn = "c", data = "NOOP\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "ok\n" },
+  { do = "stdin_send", id = "p", data = "quit\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stderr_contains = ["no such message"] } },
+]
+
+[[stage.test]]
+name = "R27: end of input discards the marks"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "dele 1\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "marked 1\n" },
+  { do = "stdin_close", id = "p" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stderr_contains = ["discarded"] } },
+]
+
+[[stage.test]]
+name = "R27: nothing marked, no RSET"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_close", id = "p" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R27: rset clears what is marked"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "dele 1\nrset\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RSET\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_close", id = "p" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R26: -ERR to quit is exit 3"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "quit\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "-ERR no\r\n" },
+  { do = "wait", id = "p", check = { exit = 3 } },
+]
+
+[[stage.test]]
+name = "R20: no reply to quit is unknown"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "dele 1\nquit\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["unknown"] } },
+]
+
+[[stage.test]]
+name = "R26, R31: an invalid reply ends the shell"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "noop\n" },
+  { do = "expect", conn = "c", data = "NOOP\r\n" },
+  { do = "send", conn = "c", data = "huh\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["invalid"] } },
+]
+
+[[stage]]
+id = "config"
+title = "A configuration file and precedence"
+
+[[stage.test]]
+name = "R28: everything from the file"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nport = {port}\nuser = \"mrose\"\npassword_file = \"pw\"\n" },
+  { do = "write_file", path = "pw", content = "secret\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--config", "popr.toml"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R28: POPR_CONFIG and environment beat the file"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nport = 1\nuser = \"other\"\npassword_file = \"nowhere\"\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat"], env = { POPR_CONFIG = "popr.toml", POPR_PORT = "{port}", POPR_USER = "mrose", POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R28: flags beat the environment"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nport = {port}\nuser = \"mrose\"\npassword_file = \"pw\"\n" },
+  { do = "write_file", path = "pw", content = "secret\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--config", "popr.toml", "--port", "{port}", "-u", "mrose"], env = { POPR_USER = "other", POPR_PORT = "1" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R28: apop from the file"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nport = {port}\nuser = \"mrose\"\napop = true\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["stat", "--config", "popr.toml"], env = { POPR_PASSWORD = "tanstaaf" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK <1896.697170952@dbc.mtview.ca.us>\r\n" },
+  { do = "expect", conn = "c", data = "APOP mrose c4c9334bac560ecc979e58001b3e22fb\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "STAT\r\n" },
+  { do = "send", conn = "c", data = "+OK 0 0\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R28: allow_cleartext from the file"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nallow_cleartext = true\n" },
+  { do = "run", args = ["stat", "-u", "mrose", "--host", "192.0.2.1", "--timeout", "1", "--config", "popr.toml"], env = { POPR_PASSWORD = "secret" }, check = { exit = 1, stderr_contains = ["cannot connect"] } },
+]
+
+[[stage.test]]
+name = "R28: an unknown key is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\npasword = \"x\"\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: an unknown table is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[server]\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a wrong type is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nport = \"110\"\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a value out of range is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\ntimeout = 0\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a bad user name is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client]\nuser = \"a b\"\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: broken TOML is a usage error"
+steps = [
+  { do = "write_file", path = "popr.toml", content = "[client\n" },
+  { do = "run", args = ["stat", "--config", "popr.toml", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a missing file"
+steps = [
+  { do = "run", args = ["banner", "--config", "nowhere.toml"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R28: a bad environment value"
+steps = [
+  { do = "run", args = ["banner"], env = { POPR_PORT = "pop" }, check = { exit = 2 } },
+  { do = "run", args = ["banner"], env = { POPR_TIMEOUT = "3601" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "patience"
+title = "Silence and Ctrl-C"
+
+[[stage.test]]
+name = "R29: no greeting"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["banner", "--port", "{port}", "--timeout", "1"] },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R29: silence in the middle of a message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--timeout", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhalf\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R29: the connection is never answered"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["banner", "--port", "{port}", "--timeout", "1"], check = { exit = 1, stderr_contains = ["cannot connect", "timed out"] } },
+]
+
+[[stage.test]]
+name = "R29: the timeout restarts at each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["show", "1", "--timeout", "1", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\na\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "c", data = "b\r\n" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "c", data = ".\r\n" },
+  { do = "expect", conn = "c", data = "QUIT\r\n" },
+  { do = "send", conn = "c", data = "+OK bye\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 0, stdout = "a\r\nb\r\n" } },
+]
+
+[[stage.test]]
+name = "R30: Ctrl-C during a download"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["fetch", "inbox", "--delete", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" } },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "UIDL\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n1 a1\r\n2 b2\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "RETR 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\none\r\n.\r\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "RETR 2\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\nhalf\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "p" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 130 } },
+  { do = "expect_dir", path = "inbox", entries = ["a1.eml"] },
+]
+
+[[stage.test]]
+name = "R30: Ctrl-C in the shell"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "p", args = ["shell", "--port", "{port}", "-u", "mrose"], env = { POPR_PASSWORD = "secret" }, stdin = "", stdin_open = true },
+  { do = "accept", conn = "c", on = "l" },
+  { do = "send", conn = "c", data = "+OK ready\r\n" },
+  { do = "expect", conn = "c", data = "USER mrose\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect", conn = "c", data = "PASS secret\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "stdin_send", id = "p", data = "dele 1\n" },
+  { do = "expect", conn = "c", data = "DELE 1\r\n" },
+  { do = "send", conn = "c", data = "+OK\r\n" },
+  { do = "expect_stdout", id = "p", data = "marked 1\n" },
+  { do = "interrupt", id = "p" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 130 } },
+]

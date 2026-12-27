@@ -1,0 +1,519 @@
+name = "netcat clone"
+
+[[stage]]
+id = "cli"
+title = "A command line with two subcommands"
+
+[[stage.test]]
+name = "R1: --help lists both subcommands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["connect", "listen"] } },
+]
+
+[[stage.test]]
+name = "R1: --version prints a version"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["."] } },
+]
+
+[[stage.test]]
+name = "R1: no subcommand is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: connect needs a host and a port"
+steps = [
+  { do = "run", args = ["connect", "127.0.0.1"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: listen needs a port"
+steps = [
+  { do = "run", args = ["listen"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: connect cannot use port 0"
+steps = [
+  { do = "run", args = ["connect", "127.0.0.1", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a port above 65535 is a usage error"
+steps = [
+  { do = "run", args = ["listen", "70000"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = ["connect", "--bogus", "127.0.0.1", "7006"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "receive"
+title = "Connect and print what arrives"
+
+[[stage.test]]
+name = "R2: a refused connection is exit 1 and names the address"
+steps = [
+  { do = "run", args = ["connect", "127.0.0.1", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R3, R4: received bytes go to stdout, and the program ends at end of stream"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "hello\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R3: bytes without a newline are printed at once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "password: " },
+  { do = "expect_stdout", id = "nc", data = "password: " },
+]
+
+[[stage.test]]
+name = "R3: bytes that are not text are printed unchanged"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "localhost", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "00 ff fe 0d 0a 80" },
+  { do = "expect_stdout", id = "nc", hex = "00 ff fe 0d 0a 80" },
+]
+
+[[stage]]
+id = "two-way"
+title = "Copy both ways at once"
+
+[[stage.test]]
+name = "R5: the program can speak first"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "stdin_send", id = "nc", data = "ping\n" },
+  { do = "expect", conn = "s", data = "ping\n" },
+  { do = "send", conn = "s", data = "pong\n" },
+  { do = "expect_stdout", id = "nc", data = "pong\n" },
+  { do = "stdin_send", id = "nc", data = "again" },
+  { do = "expect", conn = "s", data = "again" },
+]
+
+[[stage.test]]
+name = "R5: the peer can speak first"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "220 ready\r\n" },
+  { do = "expect_stdout", id = "nc", data = "220 ready\r\n" },
+  { do = "stdin_send", id = "nc", hex = "00 ff 80" },
+  { do = "expect", conn = "s", hex = "00 ff 80" },
+]
+
+[[stage.test]]
+name = "R6: 4 MiB each way, with the peer sending all of its data before it reads any"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin = "0123456789abcdef", stdin_repeat = 262144 },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "abcdefghijklmnop", repeat = 262144 },
+  { do = "expect", conn = "s", data = "0123456789abcdef", repeat = 262144 },
+]
+
+[[stage]]
+id = "half-close"
+title = "End each direction on its own"
+
+[[stage.test]]
+name = "R7: end of input half-closes, and the reply still arrives"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin = "request\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "request\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", data = "a late reply\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "a late reply\n" } },
+]
+
+[[stage.test]]
+name = "R8: after the peer half-closes, input is still sent"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "go on\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_stdout", id = "nc", data = "go on\n" },
+  { do = "pause", ms = 200 },
+  { do = "stdin_send", id = "nc", data = "still talking\n" },
+  { do = "expect", conn = "s", data = "still talking\n" },
+  { do = "stdin_close", id = "nc" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "go on\n" } },
+]
+
+[[stage.test]]
+name = "R4, R7: a large transfer ends cleanly in both directions"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin = "0123456789abcdef", stdin_repeat = 262144 },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "abcdefghijklmnop", repeat = 262144 },
+  { do = "expect", conn = "s", data = "0123456789abcdef", repeat = 262144 },
+  { do = "expect_eof", conn = "s" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "abcdefghijklmnop", stdout_repeat = 262144 } },
+]
+
+[[stage]]
+id = "failures"
+title = "Fail loudly when the connection breaks"
+
+[[stage.test]]
+name = "R9: a reset ends the program even while input is open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "stdin_send", id = "nc", data = "never read by the peer\n" },
+  { do = "pause", ms = 300 },
+  # Closing with unread data makes the system send a reset.
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R10: input that can no longer be sent is a failure"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "close", conn = "s" },
+  { do = "pause", ms = 200 },
+  { do = "stdin_send", id = "nc", data = "first\n" },
+  { do = "pause", ms = 200 },
+  { do = "stdin_send", id = "nc", data = "second\n" },
+  { do = "pause", ms = 200 },
+  { do = "stdin_close", id = "nc" },
+  { do = "wait", id = "nc", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "listen"
+title = "Accept a connection"
+
+[[stage.test]]
+name = "R12: listen copies both ways and ends like connect"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "{port}"], stdin_open = true },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "to the listener\n" },
+  { do = "expect_stdout", id = "nc", data = "to the listener\n" },
+  { do = "stdin_send", id = "nc", data = "from the listener\n" },
+  { do = "expect", conn = "c", data = "from the listener\n" },
+  { do = "stdin_close", id = "nc" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "nc", check = { stdout = "to the listener\n" } },
+]
+
+[[stage.test]]
+name = "R12: only one connection is accepted"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "{port}"], stdin_open = true },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "first" },
+  { do = "expect_stdout", id = "nc", data = "first" },
+  { do = "run", args = ["connect", "127.0.0.1", "{port}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R13: a port in use is exit 1 and names the address"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["listen", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R14: -v logs the listening address"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "-v", "{port}"], stdin_open = true },
+  { do = "await_stderr", id = "nc", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Give up on silence"
+
+[[stage.test]]
+name = "R15: an idle connection is exit 1"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--idle-timeout", "1", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "nc", check = { exit = 1, stderr_contains = ["idle"] } },
+]
+
+[[stage.test]]
+name = "R15: data in either direction restarts the idle timer"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--idle-timeout", "1", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "pause", ms = 500 },
+  { do = "send", conn = "s", data = "a" },
+  { do = "expect_stdout", id = "nc", data = "a" },
+  { do = "pause", ms = 500 },
+  { do = "stdin_send", id = "nc", data = "b" },
+  { do = "expect", conn = "s", data = "b" },
+  { do = "pause", ms = 500 },
+  { do = "stdin_send", id = "nc", data = "c" },
+  { do = "expect", conn = "s", data = "c" },
+  { do = "pause", ms = 500 },
+  { do = "send", conn = "s", data = "d" },
+  { do = "expect_stdout", id = "nc", data = "d" },
+  { do = "stdin_close", id = "nc" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc" },
+]
+
+[[stage.test]]
+name = "R16: --quit-after ends the wait for a peer that stays open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--quit-after", "1", "127.0.0.1", "{port}"], stdin = "bye\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "bye\n" },
+  { do = "send", conn = "s", data = "ok\n" },
+  { do = "wait", id = "nc", check = { stdout = "ok\n" } },
+]
+
+[[stage.test]]
+name = "R16: the --quit-after timer starts at end of input, not before"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--quit-after", "0", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "still here" },
+  { do = "expect_stdout", id = "nc", data = "still here" },
+  { do = "stdin_close", id = "nc" },
+  { do = "wait", id = "nc" },
+]
+
+[[stage]]
+id = "endings"
+title = "Choose when a session ends"
+
+[[stage.test]]
+name = "R18: --close-on-eof exits when the peer stops sending"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--close-on-eof", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "goodbye\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "goodbye\n" } },
+]
+
+[[stage.test]]
+name = "R19: --no-shutdown leaves the sending side open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--no-shutdown", "127.0.0.1", "{port}"], stdin = "request\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "request\n" },
+  { do = "expect_silence", conn = "s", ms = 500 },
+  { do = "send", conn = "s", data = "reply\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "reply\n" } },
+]
+
+[[stage]]
+id = "modes"
+title = "CRLF, receive only, and keeping a listener open"
+
+[[stage.test]]
+name = "R20: --crlf sends CR LF for LF, also when a pair is split between reads"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--crlf", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "stdin_send", id = "nc", data = "\n" },
+  { do = "expect", conn = "s", data = "\r\n" },
+  { do = "stdin_send", id = "nc", data = "a\n\nb\r\n" },
+  { do = "expect", conn = "s", data = "a\r\n\r\nb\r\n" },
+  { do = "stdin_send", id = "nc", data = "c\r" },
+  { do = "expect", conn = "s", data = "c\r" },
+  { do = "pause", ms = 100 },
+  { do = "stdin_send", id = "nc", data = "\nd\n" },
+  { do = "expect", conn = "s", data = "\nd\r\n" },
+  { do = "send", conn = "s", data = "received\nas is\n" },
+  { do = "expect_stdout", id = "nc", data = "received\nas is\n" },
+]
+
+[[stage.test]]
+name = "R21: --recv-only sends nothing and does not half-close"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--recv-only", "127.0.0.1", "{port}"], stdin = "must not be sent\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect_silence", conn = "s", ms = 500 },
+  { do = "send", conn = "s", data = "data\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "nc", check = { stdout = "data\n" } },
+]
+
+[[stage.test]]
+name = "R22: --keep-open needs --recv-only"
+steps = [
+  { do = "run", args = ["listen", "--keep-open", "{port}"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R22: --keep-open serves one connection after another"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "--keep-open", "--recv-only", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "one\n" },
+  { do = "close", conn = "a" },
+  { do = "expect_stdout", id = "nc", data = "one\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "two\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_stdout", id = "nc", data = "two\n" },
+]
+
+[[stage.test]]
+name = "R22: an idle connection is dropped and the next one served"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "--keep-open", "--recv-only", "--idle-timeout", "1", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "after\n" },
+  { do = "expect_stdout", id = "nc", data = "after\n" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R23: quit_after is read from the file"
+steps = [
+  { do = "write_file", path = "duplex.toml", content = "[transfer]\nquit_after = 0\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--config", "duplex.toml", "127.0.0.1", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "nc" },
+]
+
+[[stage.test]]
+name = "R23: the environment overrides the file"
+steps = [
+  { do = "write_file", path = "duplex.toml", content = "[transfer]\nidle_timeout = 3600\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], env = { DUPLEX_CONFIG = "duplex.toml", DUPLEX_IDLE_TIMEOUT = "1" }, stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "nc", check = { exit = 1, stderr_contains = ["idle"] } },
+]
+
+[[stage.test]]
+name = "R23: a flag overrides the environment"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "--idle-timeout", "1", "127.0.0.1", "{port}"], env = { DUPLEX_IDLE_TIMEOUT = "3600" }, stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "nc", check = { exit = 1, stderr_contains = ["idle"] } },
+]
+
+[[stage.test]]
+name = "R23: the listen host comes from the file"
+steps = [
+  # 192.0.2.1 is reserved for documentation, so no machine can listen on it.
+  { do = "write_file", path = "duplex.toml", content = "[listen]\nhost = \"192.0.2.1\"\n" },
+  { do = "run", args = ["listen", "--config", "duplex.toml", "{port}"], check = { exit = 1, stderr_contains = ["192.0.2.1"] } },
+]
+
+[[stage.test]]
+name = "R23: --host overrides DUPLEX_HOST"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "-v", "--host", "127.0.0.1", "{port}"], env = { DUPLEX_HOST = "192.0.2.1" }, stdin_open = true },
+  { do = "await_stderr", id = "nc", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R23: an unknown key is a usage error"
+steps = [
+  { do = "write_file", path = "duplex.toml", content = "[transfer]\nidle = 5\n" },
+  { do = "run", args = ["connect", "--config", "duplex.toml", "127.0.0.1", "{port}"], check = { exit = 2, stderr_contains = ["idle"] } },
+]
+
+[[stage.test]]
+name = "R23: a value out of range is a usage error"
+steps = [
+  { do = "write_file", path = "duplex.toml", content = "[transfer]\nidle_timeout = 0\n" },
+  { do = "run", args = ["connect", "--config", "duplex.toml", "127.0.0.1", "{port}"], check = { exit = 2, stderr_contains = ["idle_timeout"] } },
+]
+
+[[stage.test]]
+name = "R23: a missing file is a usage error"
+steps = [
+  { do = "run", args = ["connect", "--config", "nowhere.toml", "127.0.0.1", "{port}"], check = { exit = 2, stderr_contains = ["nowhere.toml"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R24: Ctrl-C during a session closes it and exits 130"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "nc", args = ["connect", "127.0.0.1", "{port}"], stdin_open = true },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", data = "x" },
+  { do = "expect_stdout", id = "nc", data = "x" },
+  { do = "interrupt", id = "nc" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "nc", check = { exit = 130, stdout = "x" } },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C while waiting for a connection exits 130"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "-v", "{port}"], stdin_open = true },
+  { do = "await_stderr", id = "nc", text = "listening on" },
+  { do = "interrupt", id = "nc" },
+  { do = "wait", id = "nc", check = { exit = 130 } },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C is the normal way to stop a --keep-open listener"
+steps = [
+  { do = "spawn", id = "nc", args = ["listen", "--keep-open", "--recv-only", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "x" },
+  { do = "expect_stdout", id = "nc", data = "x" },
+  { do = "interrupt", id = "nc" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "nc" },
+]

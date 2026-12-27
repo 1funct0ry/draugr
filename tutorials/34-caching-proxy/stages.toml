@@ -1,0 +1,3066 @@
+name = "HTTP caching proxy"
+
+[[stage]]
+id = "listen"
+title = "Listen and refuse bad requests"
+
+[[stage.test]]
+name = "R1: --help lists the flags"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "--port", "--connect-port", "--max-size" ] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "larder" ] } },
+]
+
+[[stage.test]]
+name = "R1: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = [ "--nope" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: the bound address is logged"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+]
+
+[[stage.test]]
+name = "R2: a taken port is reported with the address"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "run", args = [ "--port", "{port2}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port2}" ] } },
+]
+
+[[stage.test]]
+name = "R3: a path without a host is 400, then the connection closes"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an asterisk target is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an https URL is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET https://h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: TRACE is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "TRACE http://h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a user name is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://u@h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: port 0 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h:0/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: port 65536 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h:65536/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an empty host is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http:///a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: no Host is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: two Host lines is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\nHost: h\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: two spaces is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET  http://h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: HTTP/2.0 is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/2.0\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 505 HTTP Version Not Supported" },
+  { do = "expect_until", conn = "c", until = "505 HTTP Version Not Supported\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 31\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a space before the colon is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\nHost : h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a folded line is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\nHost: h\r\nX: a\r\n b\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a CR inside a value is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\nHost: h\r\nX: a\rb\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an error answering HEAD has no body"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "HEAD /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Content-Length: 16\r\n", "Connection: close\r\n" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a head over 32768 bytes is 431"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\nHost: h\r\nX: " },
+  { do = "send", conn = "c", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", repeat = 33 },
+  { do = "send", conn = "c", data = "\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 431 Request Header Fields Too Large" },
+  { do = "expect_until", conn = "c", until = "431 Request Header Fields Too Large\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 36\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a head that never ends is 408"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://h/ HT" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 408 Request Timeout" },
+  { do = "expect_until", conn = "c", until = "408 Request Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "forward"
+title = "Forward a request"
+
+[[stage.test]]
+name = "R4, R5: the request is rewritten and the response relayed, byte for byte"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Type: text/plain\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R4: an empty path becomes /, and the query is kept"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2} HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}?q=%41&r HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect", conn = "t", data = "GET /?q=%41&r HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R4: every address of a name is tried, and Host is taken from the target"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://localhost:{port2}/n HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /n HTTP/1.1\r\nHost: localhost:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 3\r\n\r\nhi\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 3\r\n\r\nhi\n" },
+]
+
+[[stage.test]]
+name = "R4: fields are passed on in order"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nUser-Agent: t/1\r\nAccept: */*\r\nX-A:  1 \r\nX-A: 2\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: t/1\r\nAccept: */*\r\nX-A: 1\r\nX-A: 2\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R3, R4: a request split into pieces, after an empty line, with bare LFs"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\nGET http://127.0.0.1:{port2}/a HT" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "TP/1.1\nHost: h\r\n\r" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R5, R7: the status and reason come from the origin, and a split head is read"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 4" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "18 Short and stout\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Le" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "ngth: 3\r\n\r\ntea" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 418 Short and stout\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 3\r\n\r\ntea" },
+]
+
+[[stage]]
+id = "headers"
+title = "Clean the fields and add Via"
+
+[[stage.test]]
+name = "R6: connection fields of the request are removed, and Via is added after others"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nProxy-Connection: keep-alive\r\nConnection: X-Hop, keep-alive\r\nX-Hop: 1\r\nKeep-Alive: 5\r\nTE: trailers\r\nUpgrade: websocket\r\nTrailer: X-T\r\nProxy-Authorization: Basic eA==\r\nAuthorization: Basic eQ==\r\nVia: 1.0 first\r\nX-Keep: yes\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nAuthorization: Basic eQ==\r\nVia: 1.0 first\r\nX-Keep: yes\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R6: connection fields of the response are removed, others are kept"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nConnection: X-Hop, close\r\nX-Hop: 1\r\nKeep-Alive: 5\r\nUpgrade: h2c\r\nProxy-Authenticate: Basic\r\nVia: 1.1 origin-cache\r\nCache-Status: far; hit\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 origin-cache\r\nCache-Status: far; hit\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R5: a missing Date is added"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\nok", contains = [ "\r\nDate: ", " GMT\r\nVia: 1.1 larder\r\n" ] },
+]
+
+[[stage.test]]
+name = "R6: Via names the version of the message received"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.0\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.0 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.0 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.0 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: a request that has been here before is 508"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nVia: 1.0 other, 1.1 LARDER\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 508 Loop Detected" },
+  { do = "expect_until", conn = "c", until = "508 Loop Detected\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 18\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6, R23: --name changes Via and Cache-Status"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--name", "pantry" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = [ "Via: 1.1 pantry\r\n" ] },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\nok", contains = [ "Via: 1.1 pantry\r\n", "Cache-Status: pantry; fwd=uri-miss\r\n" ] },
+]
+
+[[stage]]
+id = "framing"
+title = "Frame responses and keep connections"
+
+[[stage.test]]
+name = "R7: a chunked response is decoded and chunked again"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n0\r\nX-Trailer: 1\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "0\r\n\r\n", contains = [ "hello" ], lacks = [ "ext=1", "X-Trailer" ] },
+]
+
+[[stage.test]]
+name = "R7: a response that ends by closing is sent chunked, and the client connection stays"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\n\r\nhello" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "0\r\n\r\n", contains = [ "hello" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/b HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R7, R8: an HTTP/1.0 client gets the plain body and a close"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.0\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n0\r\nX-Trailer: 1\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nConnection: close\r\n\r\nhello" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5, R7: the body is relayed as it arrives"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "send", conn = "s", data = "defghij" },
+  { do = "expect", conn = "c", data = "defghij" },
+]
+
+[[stage.test]]
+name = "R7: a body much larger than the buffers passes through"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 8388608\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 8388608\r\n\r\n" },
+  { do = "transfer", from = "s", to = "c", data = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", repeat = 8192, delay_ms = 300 },
+]
+
+[[stage.test]]
+name = "R7: interim responses are passed on to HTTP/1.1 clients"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\nConnection: X-H\r\nX-H: 1\r\n\r\nHTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R7: HTTP/1.0 clients get no interim response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.0\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\nConnection: X-H\r\nX-H: 1\r\n\r\nHTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R5: HEAD keeps Content-Length and has no body, as have 204 and 304"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "HEAD http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "HEAD /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 5\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 5\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/b HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 204 No Content\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\n\r\n" },
+  { do = "close", conn = "t" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 204 No Content\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\n\r\n" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/c HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"x\"\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect", conn = "u", data = "GET /c HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nIf-None-Match: \"x\"\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 304 Not Modified\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nETag: \"x\"\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 304 Not Modified\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nETag: \"x\"\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R8: two requests in one write are answered in order"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/1 HTTP/1.1\r\nHost: h\r\n\r\nGET http://127.0.0.1:{port2}/2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /1 HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 3\r\n\r\none" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect", conn = "t", data = "GET /2 HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 3\r\n\r\ntwo" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 3\r\n\r\noneHTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 3\r\n\r\ntwo" },
+]
+
+[[stage.test]]
+name = "R8: Connection: close is honoured"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: an idle connection is closed without a word"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--idle-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a truncated body closes the client connection"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a chunked body cut short closes without the last chunk"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "abc\r\n", lacks = [ "0\r\n\r\n" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "bodies"
+title = "Methods and request bodies"
+
+[[stage.test]]
+name = "R9: a body with a length is forwarded"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/f HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nab" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "cde" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "POST /f HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\nabcde" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=method\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R9: a chunked body is decoded and sent with its length"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PUT http://127.0.0.1:{port2}/f HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=1\r\nde\r\n0\r\nX-T: 1\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "PUT /f HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nContent-Length: 5\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\nabcde" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=method\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R9: Expect: 100-continue is answered by the proxy"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/f HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 100 Continue\r\n\r\n" },
+  { do = "send", conn = "c", data = "abc" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "POST /f HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nContent-Length: 3\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\nabc" },
+]
+
+[[stage.test]]
+name = "R9: an empty body keeps its Content-Length"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/f HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "POST /f HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nContent-Length: 0\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a large upload passes through"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PUT http://127.0.0.1:{port2}/f HTTP/1.1\r\nHost: h\r\nContent-Length: 8388608\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "PUT /f HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nContent-Length: 8388608\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", repeat = 8192, delay_ms = 300 },
+]
+
+[[stage.test]]
+name = "R9: two different lengths is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: a length that is not a number is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: +1\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: both framings is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: another coding is refused"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: a bad chunk size is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: a chunked body over 16 MiB is 413"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n1000001\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 413 Content Too Large" },
+  { do = "expect_until", conn = "c", until = "413 Content Too Large\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 22\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: OPTIONS with Max-Forwards: 0 is answered here"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS http://127.0.0.1:{port2} HTTP/1.1\r\nHost: h\r\nMax-Forwards: 0\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Date: ", "Content-Length: 0\r\n" ], lacks = [ "Connection:" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R9: Max-Forwards is decreased, and a bare OPTIONS URL becomes *"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS http://127.0.0.1:{port2} HTTP/1.1\r\nHost: h\r\nMax-Forwards: 5\r\nX: 1\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nMax-Forwards: 4\r\nX: 1\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage]]
+id = "errors"
+title = "When the origin fails"
+
+[[stage.test]]
+name = "R10: nothing listening is 502"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port3}/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port3}/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "d", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "d", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "d" },
+]
+
+[[stage.test]]
+name = "R10: a name that does not exist is 502"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://nothing.invalid/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: closing before the head is complete is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with HTTP/2.0 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/2.0 200 OK\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with status 099 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 099 No\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with status 600 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 600 No\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with 101 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with both framings is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with another coding is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with two different lengths is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response with a folded line is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nX: a\r\n b\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: a response head over 65536 bytes is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nX: " },
+  { do = "send", conn = "s", data = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", repeat = 66 },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R10: an origin that does not answer is 504"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "connect"
+title = "CONNECT tunnels"
+
+[[stage.test]]
+name = "R11: bytes pass both ways, unchanged"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "send", conn = "c", hex = "00 ff 0d 0a" },
+  { do = "expect", conn = "s", hex = "00 ff 0d 0a" },
+  { do = "send", conn = "s", data = "from origin" },
+  { do = "expect", conn = "c", data = "from origin" },
+  { do = "send", conn = "c", data = "GET http://h/ HTTP/1.1\r\n\r\n" },
+  { do = "expect", conn = "s", data = "GET http://h/ HTTP/1.1\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R11: bytes sent with the request head go into the tunnel"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\nearly bytes" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "expect", conn = "s", data = "early bytes" },
+]
+
+[[stage.test]]
+name = "R11: a large transfer"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", repeat = 8192, delay_ms = 300 },
+  { do = "transfer", from = "s", to = "c", data = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", repeat = 8192, delay_ms = 300 },
+]
+
+[[stage.test]]
+name = "R11: when the origin closes, the client gets the rest and then EOF"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "send", conn = "s", data = "bye" },
+  { do = "close", conn = "s" },
+  { do = "expect", conn = "c", data = "bye" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: when the client stops sending, both connections are closed"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "send", conn = "c", data = "last" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "s", data = "last" },
+  { do = "expect_eof", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a port that is not allowed is 403, and only 443 is allowed by default"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 403 Forbidden" },
+  { do = "expect_until", conn = "c", until = "403 Forbidden\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 14\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: after a refusal nothing more is read"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\nGET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 403 Forbidden" },
+  { do = "expect_until", conn = "c", until = "403 Forbidden\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a target without a port is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT h HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a URL as target is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT http://h:443/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a CONNECT with a body is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT h:443 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: nothing listening is 502"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port3} HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: traffic in one direction keeps a tunnel open"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}", "--tunnel-timeout", "2" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "send", conn = "s", data = "." },
+  { do = "expect", conn = "c", data = "." },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "." },
+  { do = "expect", conn = "c", data = "." },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "." },
+  { do = "expect", conn = "c", data = "." },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "." },
+  { do = "expect", conn = "c", data = "." },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", data = "." },
+  { do = "expect", conn = "c", data = "." },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "c", data = "still here" },
+  { do = "expect", conn = "s", data = "still here" },
+]
+
+[[stage.test]]
+name = "R11: a silent tunnel is closed"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}", "--tunnel-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage]]
+id = "store"
+title = "Store and serve again"
+
+[[stage.test]]
+name = "R12: the second GET is a hit, and the origin is not asked"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: ", "Cache-Control: max-age=3600\r\n", "Date: ", "Via: 1.1 larder\r\n", "Content-Length: 9\r\n" ] },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "d", until = "body-one\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+]
+
+[[stage.test]]
+name = "R12: HEAD is answered from the stored GET"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "HEAD http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Cache-Status: larder; hit\r\n", "Content-Length: 9\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R12: a HEAD that misses is forwarded as HEAD and stores nothing"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "HEAD http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "HEAD /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "fwd=uri-miss" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R12: the key ignores the case of scheme and host, but not the query"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://localhost:{port2}/k HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n" },
+  { do = "send", conn = "c", data = "GET HTTP://LocalHost:{port2}/k HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://localhost:{port2}/k?x HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "fwd=uri-miss" ] },
+]
+
+[[stage.test]]
+name = "R6, R12: a chunked response is stored with a length, without connection fields"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nConnection: X-Hop\r\nX-Hop: 1\r\nX-End: 2\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nbody\r\n5\r\n-one\n\r\n0\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "\r\n0\r\n\r\n" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: ", "Content-Length: 9\r\n", "X-End: 2\r\n" ], lacks = [ "X-Hop", "Transfer-Encoding" ] },
+]
+
+[[stage.test]]
+name = "R12: the status and reason are stored too"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 404 Nope\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 404 Nope\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 404 Nope\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage]]
+id = "storable"
+title = "What must not be stored"
+
+[[stage.test]]
+name = "R13: no-store"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, no-store\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, no-store\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: no-store on a second line, in capitals"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nCache-Control: NO-STORE\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nCache-Control: NO-STORE\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: private"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: private, max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: private, max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: private with field names"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: private=\"Set-Cookie\", max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: private=\"Set-Cookie\", max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: must-understand"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, must-understand\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, must-understand\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: Set-Cookie"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nSet-Cookie: a=1\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nSet-Cookie: a=1\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: Vary: *"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: *\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: *\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: a request with no-store"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: no-store\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: no-store\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: a request with Authorization"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R12: Authorization and public"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, public\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R12: Authorization and s-maxage"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: s-maxage=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R13: a 302 that says nothing about caching"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 302 Found\r\nLast-Modified: Wed, 01 Jan 2020 00:00:00 GMT\r\nLocation: /x\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 302 Found\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 302 Found\r\nLast-Modified: Wed, 01 Jan 2020 00:00:00 GMT\r\nLocation: /x\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 302 Found\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R12: a 302 with max-age"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 302 Found\r\nCache-Control: max-age=3600\r\nLocation: /x\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 302 Found\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 302 Found\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R13: a stored response is not used for a request with Authorization"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nAuthorization: Basic eA==\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=request\r\n" ] },
+]
+
+[[stage.test]]
+name = "R13: Range and 206 go around the cache"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nRange: bytes=0-3\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n", contains = [ "Range: bytes=0-3\r\n" ] },
+  { do = "send", conn = "t", data = "HTTP/1.1 206 Partial Content\r\nCache-Control: max-age=3600\r\nContent-Range: bytes 0-3/9\r\nContent-Length: 4\r\n\r\nbody" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\nbody", contains = [ "206 Partial Content", "Cache-Status: larder; fwd=request\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R13: If-Match is forwarded unchanged"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-Match: \"v1\"\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect", conn = "t", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nIf-Match: \"v1\"\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R13: a truncated response is not stored"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 20\r\n\r\nabc" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\nabc" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "d", until = "body-two\n", contains = [ "fwd=uri-miss" ] },
+]
+
+[[stage.test]]
+name = "R13, R23: max_size 0 turns the cache off"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--max-size", "0" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=bypass\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=bypass\r\n" ] },
+]
+
+[[stage]]
+id = "freshness"
+title = "Freshness, age and request directives"
+
+[[stage.test]]
+name = "R14: a response stops being fresh"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=1\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "pause", ms = 2100 },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=1\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: s-maxage wins over max-age"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, s-maxage=0\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, s-maxage=0\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: s-maxage wins over max-age, the other way"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0, s-maxage=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R14: Expires in the future"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nExpires: Fri, 01 Jan 2100 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R14: Expires in the past"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nExpires: Sat, 01 Jan 2000 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nExpires: Sat, 01 Jan 2000 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: an invalid Expires"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nExpires: 0\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nExpires: 0\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: max-age wins over Expires"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nExpires: Fri, 01 Jan 2100 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nExpires: Fri, 01 Jan 2100 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: heuristic freshness from Last-Modified"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nLast-Modified: Wed, 01 Jan 2020 00:00:00 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R14: nothing to go by"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nX: 1\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nX: 1\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: an old Date makes a response old"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: the origin's Age counts"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nAge: 100\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: ", "Age: 10" ] },
+]
+
+[[stage.test]]
+name = "R14: an Age beyond max-age"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nAge: 4000\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nAge: 4000\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: the first max-age counts"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600, max-age=0\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R14: an invalid max-age is stale"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=soon\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=soon\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R14: a huge max-age does not overflow"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=99999999999999999999\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R14: a comma inside a quoted string is not a separator"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: x=\"a, no-store, b\", max-age=\"3600\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R15: the request's no-cache asks the origin"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: no-cache\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=request\r\n" ] },
+]
+
+[[stage.test]]
+name = "R15: the request's max-age=0 asks the origin"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: max-age=0\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=request\r\n" ] },
+]
+
+[[stage.test]]
+name = "R15: the request's min-fresh asks the origin"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: min-fresh=7200\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=request\r\n" ] },
+]
+
+[[stage.test]]
+name = "R15: max-stale accepts a stale response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=1\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "pause", ms = 2100 },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: max-stale\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: max-stale=600\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: max-stale=0\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R15: max-stale does not override must-revalidate"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=1, must-revalidate\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "pause", ms = 2100 },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: max-stale\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+]
+
+[[stage.test]]
+name = "R15: only-if-cached answers from the cache"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: only-if-cached\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R15: only-if-cached with nothing stored is 504"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: only-if-cached\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "validation"
+title = "Validate stale responses"
+
+[[stage.test]]
+name = "R16: a 304 refreshes the stored response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nX-Old: 1\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nIf-None-Match: \"v1\"\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\nCache-Control: max-age=3600\r\nETag: \"v1\"\r\nX-Old: 2\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale; fwd-status=304\r\n", "X-Old: 2\r\n", "Content-Length: 9\r\n" ], lacks = [ "Age:", "X-Old: 1", "max-age=0" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: ", "X-Old: 2\r\n", "Cache-Control: max-age=3600\r\n" ] },
+]
+
+[[stage.test]]
+name = "R16: Last-Modified is sent as If-Modified-Since, after If-None-Match"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nLast-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX: 1\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nX: 1\r\nIf-None-Match: \"v1\"\r\nIf-Modified-Since: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R16: the client's own validators are replaced"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"zzz\"\r\nIf-Modified-Since: Tue, 14 Nov 2023 22:13:20 GMT\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nIf-None-Match: \"v1\"\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R16: a new response replaces the old one"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R16: a response that may not be stored removes the old one"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 11\r\n\r\nbody-three\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-three\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R16: no-cache is validated every time, with fwd=stale"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: no-cache, max-age=3600\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = [ "If-None-Match: \"v1\"\r\n" ] },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "fwd=stale; fwd-status=304" ] },
+]
+
+[[stage.test]]
+name = "R16: a request's no-cache validates a fresh response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: no-cache\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = [ "If-None-Match: \"v1\"\r\n" ] },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "fwd=request; fwd-status=304" ] },
+]
+
+[[stage.test]]
+name = "R16: a 304 about another version is not applied"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = [ "If-None-Match" ] },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\nETag: \"v9\"\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect", conn = "t", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "expect_until", conn = "c", until = "body-two\n" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R16: a 5xx is passed on and the stored response is kept"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 503 Busy\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 503 Busy\r\n", "Cache-Status: larder; fwd=stale\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n", contains = [ "If-None-Match: \"v1\"\r\n" ] },
+]
+
+[[stage.test]]
+name = "R17: a stale response is served when the origin fails"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Age: ", "Cache-Status: larder; fwd=stale; detail=offline\r\n" ] },
+]
+
+[[stage.test]]
+name = "R17: must-revalidate forbids it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0, must-revalidate\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: proxy-revalidate forbids it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0, proxy-revalidate\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: no-cache forbids it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0, no-cache\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: s-maxage=0 forbids it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0, s-maxage=0\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R17: the client's no-cache forbids it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nCache-Control: no-cache\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "conditional"
+title = "Answer the client's conditions"
+
+[[stage.test]]
+name = "R18: a matching tag gets 304 with the fields that guide a cache"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nETag: \"v1\"\r\nLast-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Type: text/x\r\nVary: X-L\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"v1\"\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Cache-Status: larder; hit\r\n", "Age: ", "Via: 1.1 larder\r\n", "Date: ", "Cache-Control: max-age=3600\r\n", "ETag: \"v1\"\r\n", "Vary: X-L\r\n" ], lacks = [ "Content-Length", "Content-Type", "Last-Modified" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: W/\"v1\"\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Cache-Status: larder; hit\r\n", "Age: ", "Via: 1.1 larder\r\n", "Date: " ], lacks = [ "Content-Length", "Content-Type", "Last-Modified" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"a\", \"v1\"\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Cache-Status: larder; hit\r\n", "Age: ", "Via: 1.1 larder\r\n", "Date: " ], lacks = [ "Content-Length", "Content-Type", "Last-Modified" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: *\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Cache-Status: larder; hit\r\n", "Age: ", "Via: 1.1 larder\r\n", "Date: " ], lacks = [ "Content-Length", "Content-Type", "Last-Modified" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R18: If-Modified-Since"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nLast-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-Modified-Since: Tue, 14 Nov 2023 22:13:20 GMT\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Last-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-Modified-Since: Mon, 13 Nov 2023 00:00:00 GMT\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-Modified-Since: yesterday\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R18: If-None-Match silences If-Modified-Since"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nETag: \"v1\"\r\nLast-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Type: text/x\r\nVary: X-L\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"v2\"\r\nIf-Modified-Since: Tue, 14 Nov 2023 22:13:20 GMT\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R16, R18: conditions are checked after validation too"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s0", on = "o" },
+  { do = "expect_until", conn = "s0", until = "\r\n\r\n" },
+  { do = "send", conn = "s0", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=0\r\nETag: \"v1\"\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s0" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"v1\"\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "fwd=stale; fwd-status=304" ], lacks = [ "Age:" ] },
+]
+
+[[stage.test]]
+name = "R18: on a miss the condition goes to the origin, and a 304 is not stored"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nIf-None-Match: \"v1\"\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nIf-None-Match: \"v1\"\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 304 Not Modified\r\nCache-Control: max-age=3600\r\nETag: \"v1\"\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 304 Not Modified" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "fwd=uri-miss" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage]]
+id = "vary"
+title = "Vary and invalidation"
+
+[[stage.test]]
+name = "R19: each value of a Vary field has its own entry"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: en\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: fr\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=vary-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: en\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nx-lang:   fr  \r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R19: an absent field differs from an empty one"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: \r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=vary-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R19: several names, on several lines"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B: 2\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-A\r\nVary: x-b\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-B: 2\r\nX-A: 1\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B: 3\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=vary-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R20: a successful POST removes every entry for the URI"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: en\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: fr\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=vary-miss\r\n" ] },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 200 OK", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: en\r\n\r\n" },
+  { do = "accept", conn = "v", on = "o" },
+  { do = "expect_until", conn = "v", until = "\r\n\r\n" },
+  { do = "send", conn = "v", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 11\r\n\r\nbody-three\n" },
+  { do = "close", conn = "v" },
+  { do = "expect_until", conn = "c", until = "body-three\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nX-Lang: fr\r\n\r\n" },
+  { do = "accept", conn = "w", on = "o" },
+  { do = "expect_until", conn = "w", until = "\r\n\r\n" },
+  { do = "send", conn = "w", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nVary: X-Lang\r\nContent-Length: 10\r\n\r\nbody-four\n" },
+  { do = "close", conn = "w" },
+  { do = "expect_until", conn = "c", until = "body-four\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=vary-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R20: a method nobody knows is treated as unsafe"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "PURGE http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 303 See Other\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 303 See Other", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R20: a failed DELETE removes nothing"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "DELETE http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 403 Forbidden", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R20: OPTIONS removes nothing"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "OPTIONS http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 200 OK", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage.test]]
+name = "R20: Location and Content-Location on the same origin are invalidated"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/x HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/y HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/z HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 201 Created\r\nLocation: /x\r\nContent-Location: http://127.0.0.1:{port2}/y\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 201 Created", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/x HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "v", on = "o" },
+  { do = "expect_until", conn = "v", until = "\r\n\r\n" },
+  { do = "send", conn = "v", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 11\r\n\r\nbody-three\n" },
+  { do = "close", conn = "v" },
+  { do = "expect_until", conn = "c", until = "body-three\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/y HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "w", on = "o" },
+  { do = "expect_until", conn = "w", until = "\r\n\r\n" },
+  { do = "send", conn = "w", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 10\r\n\r\nbody-four\n" },
+  { do = "close", conn = "w" },
+  { do = "expect_until", conn = "c", until = "body-four\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R20: another host's URL in Location is ignored"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/x HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "POST http://127.0.0.1:{port2}/z HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 201 Created\r\nLocation: http://other.invalid/x\r\nContent-Location: //127.0.0.1:{port2}/x\r\nContent-Length: 0\r\n\r\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "HTTP/1.1 201 Created", "fwd=method" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/x HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+]
+
+[[stage]]
+id = "limits"
+title = "Limits and many clients"
+
+[[stage.test]]
+name = "R21: max_object"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--max-object", "9" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/b HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 11\r\n\r\nbody-three\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-three\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/b HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 11\r\n\r\nbody-three\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "body-three\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R21: max_object applies when the length is not known in advance"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--max-object", "8" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nbody-one\n\r\n0\r\n\r\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "\r\n0\r\n\r\n" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 8\r\n\r\nbody-two" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "body-two", contains = [ "fwd=uri-miss" ] },
+]
+
+[[stage.test]]
+name = "R21: when the cache is full, the least recently used entry goes"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--max-size", "1500" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 596\r\n\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxend-1\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "end-1\n", contains = [ "fwd=uri-miss" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 596\r\n\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxend-2\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "c", until = "end-2\n", contains = [ "fwd=uri-miss" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "end-1\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "u", on = "o" },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n" },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 596\r\n\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxend-3\n" },
+  { do = "close", conn = "u" },
+  { do = "expect_until", conn = "c", until = "end-3\n", contains = [ "fwd=uri-miss" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "end-1\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "end-3\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "v", on = "o" },
+  { do = "expect_until", conn = "v", until = "\r\n\r\n" },
+  { do = "send", conn = "v", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 596\r\n\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxend-2\n" },
+  { do = "close", conn = "v" },
+  { do = "expect_until", conn = "c", until = "end-2\n", contains = [ "fwd=uri-miss" ] },
+]
+
+[[stage.test]]
+name = "R22: a waiting origin does not delay other clients"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/slow HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /slow HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port2}/quick HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "d", until = "body-two\n" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port2}/quick HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "d", until = "body-two\n", contains = [ "Cache-Status: larder; hit\r\n" ] },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n" },
+]
+
+[[stage.test]]
+name = "R22: a slow client does not delay others"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "GET http://" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R22: over max_connections a new connection is closed, and places are given back"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--max-connections", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "connect", conn = "d" },
+  { do = "expect_eof", conn = "d" },
+  { do = "close", conn = "c" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "e" },
+  { do = "send", conn = "e", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-two\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "e", until = "body-two\n" },
+]
+
+[[stage]]
+id = "production"
+title = "Configuration, shutdown and logs"
+
+[[stage.test]]
+name = "R23: the file sets the values"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\nport = {port}\nname = \"filed\"\n[cache]\nmax_size = 0\n" },
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--config", "{dir}/larder.toml" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "Cache-Status: filed; fwd=bypass\r\n" ] },
+]
+
+[[stage.test]]
+name = "R23: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\nport = {port3}\nname = \"filed\"\n[cache]\nmax_size = 0\n" },
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--config", "{dir}/larder.toml", "--port", "{port}" ], env = { LARDER_NAME = "enved", LARDER_PORT = "{port4}", LARDER_MAX_SIZE = "1000000" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "Cache-Status: enved; fwd=uri-miss\r\n" ] },
+]
+
+[[stage.test]]
+name = "R23: LARDER_CONNECT_PORTS is a list"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ], env = { LARDER_CONNECT_PORTS = "1,{port2}" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R23: an empty connect_ports turns CONNECT off"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\nport = {port}\nconnect_ports = []\n" },
+  { do = "spawn", id = "srv", args = [ "--config", "{dir}/larder.toml" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT h:443 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 403 Forbidden" },
+  { do = "expect_until", conn = "c", until = "403 Forbidden\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 14\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R23: an unknown key is a usage error"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\nprot = 1\n" },
+  { do = "run", args = [ "--config", "{dir}/larder.toml" ], check = { exit = 2, stderr_contains = [ "larder.toml" ] } },
+]
+
+[[stage.test]]
+name = "R23: an unknown table is a usage error"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxi]\n" },
+  { do = "run", args = [ "--config", "{dir}/larder.toml" ], check = { exit = 2, stderr_contains = [ "larder.toml" ] } },
+]
+
+[[stage.test]]
+name = "R23: a value out of range is a usage error"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\ntimeout = 0\n" },
+  { do = "run", args = [ "--config", "{dir}/larder.toml" ], check = { exit = 2, stderr_contains = [ "larder.toml" ] } },
+]
+
+[[stage.test]]
+name = "R23: a bad name is a usage error"
+steps = [
+  { do = "write_file", path = "larder.toml", content = "[proxy]\nname = \"a b\"\n" },
+  { do = "run", args = [ "--config", "{dir}/larder.toml" ], check = { exit = 2, stderr_contains = [ "larder.toml" ] } },
+]
+
+[[stage.test]]
+name = "R23: a config file that does not exist is a usage error"
+steps = [
+  { do = "run", args = [ "--config", "{dir}/none.toml" ], check = { exit = 2, stderr_contains = [ "none.toml" ] } },
+]
+
+[[stage.test]]
+name = "R23: flag values are checked"
+steps = [
+  { do = "run", args = [ "--connect-port", "0" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R23: --name is checked"
+steps = [
+  { do = "run", args = [ "--name", "1.1" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R24: Ctrl-C closes idle connections and tunnels"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}", "--connect-port", "{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT 127.0.0.1:{port2} HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 Connection Established\r\n\r\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "t", on = "o" },
+  { do = "expect_until", conn = "t", until = "\r\n\r\n" },
+  { do = "send", conn = "t", data = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "t" },
+  { do = "expect_until", conn = "d", until = "body-one\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "d" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R24: a request in progress is finished first"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect", conn = "s", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nVia: 1.1 larder\r\nConnection: close\r\n\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nContent-Length: 5\r\n\r\ndone\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Tue, 14 Nov 2023 22:13:20 GMT\r\nVia: 1.1 larder\r\nCache-Status: larder; fwd=uri-miss\r\nContent-Length: 5\r\nConnection: close\r\n\r\ndone\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R25: the access log"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "o" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\nContent-Length: 9\r\n\r\nbody-one\n" },
+  { do = "close", conn = "s" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; fwd=uri-miss\r\n" ] },
+  { do = "send", conn = "c", data = "GET http://127.0.0.1:{port2}/a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "body-one\n", contains = [ "HTTP/1.1 200 OK\r\n", "Cache-Status: larder; hit\r\n", "Age: " ] },
+  { do = "await_stderr", id = "srv", text = "\"GET http://127.0.0.1:{port2}/a HTTP/1.1\" 200 9 fwd=uri-miss" },
+  { do = "await_stderr", id = "srv", text = "\"GET http://127.0.0.1:{port2}/a HTTP/1.1\" 200 9 hit" },
+]
+
+[[stage.test]]
+name = "R25: the request line is escaped in the log"
+steps = [
+  { do = "spawn", id = "srv", args = [ "--port", "{port}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "G\"T\\ \u0001 x\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:", "Cache-Status:" ] },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "srv", text = "\"G\\x22T\\x5c \\x01 x\" 400 16 error" },
+]

@@ -1,0 +1,902 @@
+# Stages for tutorial 20. Each test starts in an empty directory.
+name = "TCP port forwarder"
+
+[[stage]]
+id = "check"
+title = "Read the settings and print them"
+
+[[stage.test]]
+name = "R1: --help lists both commands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["run", "check"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["portfwd"] } },
+]
+
+[[stage.test]]
+name = "R2: the defaults, and a port alone listens on 127.0.0.1"
+steps = [
+  { do = "run", args = ["check", "-f", "8080=127.0.0.1:8000"], check = { stdout = "max_connections 64\nconnect_timeout 10\nidle_timeout 600\ngrace 10\nforward 1 127.0.0.1:8080 -> 127.0.0.1:8000\n" } },
+]
+
+[[stage.test]]
+name = "R2: several forwards are numbered, and flags change the settings"
+steps = [
+  { do = "run", args = ["check", "--forward", "[::1]:9000=devbox:22", "--forward", "0.0.0.0:0=[::1]:80", "--max-connections", "5", "--connect-timeout", "3", "--idle-timeout", "0", "--grace", "0"], check = { stdout = "max_connections 5\nconnect_timeout 3\nidle_timeout 0\ngrace 0\nforward 1 [::1]:9000 -> devbox:22\nforward 2 0.0.0.0:0 -> [::1]:80\n" } },
+]
+
+[[stage.test]]
+name = "R2: a comma separates forwards"
+steps = [
+  { do = "run", args = ["check", "-f", "1=a:2,3=b-c.d_e:4"], check = { stdout = "max_connections 64\nconnect_timeout 10\nidle_timeout 600\ngrace 10\nforward 1 127.0.0.1:1 -> a:2\nforward 2 127.0.0.1:3 -> b-c.d_e:4\n" } },
+]
+
+[[stage.test]]
+name = "R3: a forward needs both sides, with good ports"
+steps = [
+  { do = "run", args = ["check", "-f", "8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=devbox"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=devbox:0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "=devbox:22"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "65536=devbox:22"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=devbox:70000"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=:22"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "::1:80=devbox:80"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=a b:22"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "+80=devbox:22"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a forward is required, and values have limits"
+steps = [
+  { do = "run", args = ["check"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1=a:2", "--max-connections", "0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1=a:2", "--max-connections", "1025"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1=a:2", "--connect-timeout", "0"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1=a:2", "--idle-timeout", "86401"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1=a:2", "--grace", "601"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "1000=a:2,1001=a:2,1002=a:2,1003=a:2,1004=a:2,1005=a:2,1006=a:2,1007=a:2,1008=a:2,1009=a:2,1010=a:2,1011=a:2,1012=a:2,1013=a:2,1014=a:2,1015=a:2,1016=a:2,1017=a:2,1018=a:2,1019=a:2,1020=a:2,1021=a:2,1022=a:2,1023=a:2,1024=a:2,1025=a:2,1026=a:2,1027=a:2,1028=a:2,1029=a:2,1030=a:2,1031=a:2,1032=a:2,1033=a:2,1034=a:2,1035=a:2,1036=a:2,1037=a:2,1038=a:2,1039=a:2,1040=a:2,1041=a:2,1042=a:2,1043=a:2,1044=a:2,1045=a:2,1046=a:2,1047=a:2,1048=a:2,1049=a:2,1050=a:2,1051=a:2,1052=a:2,1053=a:2,1054=a:2,1055=a:2,1056=a:2,1057=a:2,1058=a:2,1059=a:2,1060=a:2,1061=a:2,1062=a:2,1063=a:2,1064=a:2"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: a forward to itself is refused"
+steps = [
+  { do = "run", args = ["check", "-f", "8080=127.0.0.1:8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=localhost:8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "0.0.0.0:8080=127.0.0.1:8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "[::1]:8080=[::1]:8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=127.0.0.1:9090,9090=127.0.0.1:8080"], check = { exit = 2 } },
+  { do = "run", args = ["check", "-f", "8080=10.0.0.1:8080"], check = { stdout_contains = ["10.0.0.1:8080"] } },
+  { do = "run", args = ["check", "-f", "0=127.0.0.1:8080"], check = { stdout_contains = ["127.0.0.1:0 ->"] } },
+]
+
+[[stage]]
+id = "listen"
+title = "Listen on every forward"
+
+[[stage.test]]
+name = "R4: the listening address and target are logged"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "fw", text = "listening on 127.0.0.1:{port} -> 127.0.0.1:{port2}" },
+]
+
+[[stage.test]]
+name = "R4, R17: every forward listens"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "-f", "{port3}=127.0.0.1:{port4}"] },
+  { do = "await_stderr", id = "fw", text = "listening on 127.0.0.1:{port} -> 127.0.0.1:{port2}" },
+  { do = "await_stderr", id = "fw", text = "listening on 127.0.0.1:{port3} -> 127.0.0.1:{port4}" },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b", port = "{port3}" },
+]
+
+[[stage.test]]
+name = "R4: a port in use is exit status 1"
+steps = [
+  { do = "listen", id = "busy" },
+  { do = "run", args = ["run", "-f", "{port}=127.0.0.1:{port2}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R4: one busy port among several is exit status 1"
+steps = [
+  { do = "listen", id = "busy", port = "{port3}" },
+  { do = "run", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "-f", "{port3}=127.0.0.1:{port4}"], check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R3: a bad forward is exit status 2"
+steps = [
+  { do = "run", args = ["run", "-f", "nonsense"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "oneway"
+title = "Connect to the target and pass the client's bytes on"
+
+[[stage.test]]
+name = "R5, R6: bytes reach the target as they are sent"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "hello" },
+  { do = "expect", conn = "s", data = "hello" },
+  { do = "send", conn = "c", data = " world\n" },
+  { do = "expect", conn = "s", data = " world\n" },
+]
+
+[[stage.test]]
+name = "R6: every byte value passes unchanged"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", hex = "00 ff 0d 0a 80 00 1a 7f" },
+  { do = "expect", conn = "s", hex = "00 ff 0d 0a 80 00 1a 7f" },
+]
+
+[[stage.test]]
+name = "R5: bytes sent before the target accepts are not lost"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "early" },
+  { do = "pause", ms = 200 },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect", conn = "s", data = "early" },
+]
+
+[[stage.test]]
+name = "R5: every address of a name is tried"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=localhost:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "via localhost\n" },
+  { do = "expect", conn = "s", data = "via localhost\n" },
+]
+
+[[stage]]
+id = "duplex"
+title = "Copy in both directions at once"
+
+[[stage.test]]
+name = "R6: the target may speak first"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "s", data = "220 ready\r\n" },
+  { do = "expect", conn = "c", data = "220 ready\r\n" },
+  { do = "send", conn = "c", data = "QUIT\r\n" },
+  { do = "expect", conn = "s", data = "QUIT\r\n" },
+  { do = "send", conn = "s", data = "221 bye\r\n" },
+  { do = "expect", conn = "c", data = "221 bye\r\n" },
+]
+
+[[stage.test]]
+name = "R6: both sides send before either reads"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "from client" },
+  { do = "send", conn = "s", data = "from target" },
+  { do = "expect", conn = "s", data = "from client" },
+  { do = "expect", conn = "c", data = "from target" },
+]
+
+[[stage.test]]
+name = "R6: binary data flows down as well"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "s", hex = "ff 00 c3 28" },
+  { do = "expect", conn = "c", hex = "ff 00 c3 28" },
+]
+
+[[stage]]
+id = "halfclose"
+title = "Pass on a half-close"
+
+[[stage.test]]
+name = "R7, R8: the client finishes first and still gets the reply"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "request" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "s", data = "request" },
+  { do = "expect_eof", conn = "s" },
+  { do = "expect_silence", conn = "c", ms = 200 },
+  { do = "send", conn = "s", data = "reply" },
+  { do = "expect", conn = "c", data = "reply" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: the target finishes first and still hears the client"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "s", data = "bye\n" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect", conn = "c", data = "bye\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_silence", conn = "s", ms = 200 },
+  { do = "send", conn = "c", data = "thanks\n" },
+  { do = "expect", conn = "s", data = "thanks\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R8: the forwarder serves on after a session ends"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "c2" },
+  { do = "accept", conn = "s2", on = "t" },
+  { do = "send", conn = "c2", data = "again\n" },
+  { do = "expect", conn = "s2", data = "again\n" },
+]
+
+[[stage]]
+id = "concurrent"
+title = "Serve many sessions and forwards at once"
+
+[[stage.test]]
+name = "R11: a quiet session does not delay another"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "connect", conn = "b" },
+  { do = "accept", conn = "tb", on = "t" },
+  { do = "send", conn = "b", data = "second\n" },
+  { do = "expect", conn = "tb", data = "second\n" },
+  { do = "send", conn = "tb", data = "answer\n" },
+  { do = "expect", conn = "b", data = "answer\n" },
+  { do = "send", conn = "a", data = "first\n" },
+  { do = "expect", conn = "ta", data = "first\n" },
+]
+
+[[stage.test]]
+name = "R17: each forward reaches its own target"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "listen", id = "tb", port = "{port4}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "-f", "{port3}=127.0.0.1:{port4}"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "connect", conn = "b", port = "{port3}" },
+  { do = "accept", conn = "tb", on = "tb" },
+  { do = "send", conn = "a", data = "for A\n" },
+  { do = "expect", conn = "ta", data = "for A\n" },
+  { do = "send", conn = "b", data = "for B\n" },
+  { do = "expect", conn = "tb", data = "for B\n" },
+  { do = "send", conn = "tb", data = "from B\n" },
+  { do = "expect", conn = "b", data = "from B\n" },
+  { do = "send", conn = "ta", data = "from A\n" },
+  { do = "expect", conn = "a", data = "from A\n" },
+]
+
+[[stage]]
+id = "failures"
+title = "Survive a target that fails and a connection that breaks"
+
+[[stage.test]]
+name = "R10: a refused target closes the client, and the forwarder stays"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "connect to 127.0.0.1:{port2} failed" },
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "connect", conn = "c2" },
+  { do = "accept", conn = "s2", on = "t" },
+  { do = "send", conn = "c2", data = "now it works\n" },
+  { do = "expect", conn = "s2", data = "now it works\n" },
+]
+
+[[stage.test]]
+name = "R10: a name that does not exist"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=no-such-host.invalid:80"] },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "connect to no-such-host.invalid:80 failed" },
+  { do = "connect", conn = "c2" },
+  { do = "expect_eof", conn = "c2" },
+]
+
+[[stage.test]]
+name = "R5: a silent target is given up after connect_timeout"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--connect-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "connect to 127.0.0.1:{port2} failed" },
+]
+
+[[stage.test]]
+name = "R11: sessions that are still connecting do not queue behind each other"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--connect-timeout", "4"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: a client that resets takes the target connection with it"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "s", data = "unread" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "connect", conn = "c2" },
+  { do = "accept", conn = "s2", on = "t" },
+  { do = "send", conn = "c2", data = "still here\n" },
+  { do = "expect", conn = "s2", data = "still here\n" },
+]
+
+[[stage.test]]
+name = "R9: a target that resets takes the client connection with it"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "unread" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "c2" },
+  { do = "accept", conn = "s2", on = "t" },
+  { do = "send", conn = "c2", data = "still here\n" },
+  { do = "expect", conn = "s2", data = "still here\n" },
+]
+
+[[stage]]
+id = "bulk"
+title = "Move a lot of data to a slow reader"
+
+[[stage.test]]
+name = "R12, R7: a large upload arrives whole, and then ends"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcde\n", repeat = 500000 },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R12: a large download arrives whole"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "transfer", from = "s", to = "c", data = "0123456789abcde\n", repeat = 500000 },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: nothing is lost while the reader is slow"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcde\n", repeat = 500000, delay_ms = 1000 },
+]
+
+[[stage.test]]
+name = "R11, R12: a blocked session does not delay another"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "send", conn = "ta", data = "0123456789abcde\n", repeat = 2000 },
+  { do = "connect", conn = "b" },
+  { do = "accept", conn = "tb", on = "t" },
+  { do = "send", conn = "b", data = "not blocked\n" },
+  { do = "expect", conn = "tb", data = "not blocked\n" },
+  { do = "send", conn = "tb", data = "reply\n" },
+  { do = "expect", conn = "b", data = "reply\n" },
+  { do = "expect", conn = "a", data = "0123456789abcde\n", repeat = 2000 },
+]
+
+[[stage]]
+id = "limit"
+title = "Limit the number of sessions"
+
+[[stage.test]]
+name = "R13: a client over the limit is closed at once, and a place is freed"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "connect", conn = "b" },
+  { do = "accept", conn = "tb", on = "t" },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "refused" },
+  { do = "send", conn = "a", data = "still open\n" },
+  { do = "expect", conn = "ta", data = "still open\n" },
+  { do = "close", conn = "a" },
+  { do = "close", conn = "ta" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "d" },
+  { do = "accept", conn = "td", on = "t" },
+  { do = "send", conn = "d", data = "got in\n" },
+  { do = "expect", conn = "td", data = "got in\n" },
+]
+
+[[stage.test]]
+name = "R13: a session counts while it is still connecting"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--max-connections", "1", "--connect-timeout", "30"] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "await_stderr", id = "fw", text = "refused" },
+]
+
+[[stage.test]]
+name = "R13: the limit is shared by all forwards"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "listen", id = "tb", port = "{port4}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "-f", "{port3}=127.0.0.1:{port4}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "connect", conn = "b", port = "{port3}" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R13: a failed connection gives its place back"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect_eof", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "pause", ms = 300 },
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "room again\n" },
+  { do = "expect", conn = "s", data = "room again\n" },
+]
+
+[[stage.test]]
+name = "R13: a half-closed session still holds its place"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--max-connections", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "connect", conn = "d" },
+  { do = "expect_eof", conn = "d" },
+  { do = "send", conn = "s", data = "open\n" },
+  { do = "expect", conn = "c", data = "open\n" },
+]
+
+[[stage]]
+id = "idle"
+title = "Close sessions that have gone quiet"
+
+[[stage.test]]
+name = "R15: a silent session is closed on both sides"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+]
+
+[[stage.test]]
+name = "R15: traffic in one direction keeps the session open"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "2"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick\n" },
+  { do = "expect", conn = "c", data = "tick\n" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick\n" },
+  { do = "expect", conn = "c", data = "tick\n" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick\n" },
+  { do = "expect", conn = "c", data = "tick\n" },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "s", data = "tick\n" },
+  { do = "expect", conn = "c", data = "tick\n" },
+  { do = "send", conn = "c", data = "still open\n" },
+  { do = "expect", conn = "s", data = "still open\n" },
+]
+
+[[stage.test]]
+name = "R15: the timer restarts with traffic, then runs out"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "2"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "one\n" },
+  { do = "expect", conn = "s", data = "one\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "c", data = "two\n" },
+  { do = "expect", conn = "s", data = "two\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R15: 0 turns the timeout off"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "0"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_silence", conn = "c", ms = 1500 },
+  { do = "send", conn = "c", data = "alive\n" },
+  { do = "expect", conn = "s", data = "alive\n" },
+]
+
+[[stage.test]]
+name = "R15: a half-closed session is not exempt"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7, R15: a last reply followed by a close arrives whole, with the timeout on"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "30"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "ask" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "s", data = "ask" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "0123456789abcde\n", repeat = 4096 },
+  { do = "close", conn = "s" },
+  { do = "pause", ms = 200 },
+  { do = "expect", conn = "c", data = "0123456789abcde\n", repeat = 4096 },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "report"
+title = "Count the bytes and say how each session ended"
+
+[[stage.test]]
+name = "R16: bytes each way, when both sides finish"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "hello" },
+  { do = "expect", conn = "s", data = "hello" },
+  { do = "send", conn = "s", data = "hi!" },
+  { do = "expect", conn = "c", data = "hi!" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "closed 1 127.0.0.1:" },
+  { do = "await_stderr", id = "fw", text = "5 bytes up, 3 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R16: a half-closed session that ends cleanly is done, not an error"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "ask" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect", conn = "s", data = "ask" },
+  { do = "expect_eof", conn = "s" },
+  { do = "send", conn = "s", data = "0123456789abcde\n", repeat = 4096 },
+  { do = "close", conn = "s" },
+  { do = "pause", ms = 200 },
+  { do = "expect", conn = "c", data = "0123456789abcde\n", repeat = 4096 },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "3 bytes up, 65536 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R16: large counts are exact"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "transfer", from = "c", to = "s", data = "0123456789abcde\n", repeat = 200000 },
+  { do = "shutdown_write", conn = "c" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "await_stderr", id = "fw", text = "3200000 bytes up, 0 bytes down, done" },
+]
+
+[[stage.test]]
+name = "R16: a reset is an error"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "s", data = "hello" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "0 bytes up, 5 bytes down, error" },
+]
+
+[[stage.test]]
+name = "R16: an idle session says so"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--idle-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "abc" },
+  { do = "expect", conn = "s", data = "abc" },
+  { do = "expect_eof", conn = "s" },
+  { do = "await_stderr", id = "fw", text = "3 bytes up, 0 bytes down, idle" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R18, R20: with no session open, it exits at once and stdout is empty"
+steps = [
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}"] },
+  { do = "await_stderr", id = "fw", text = "listening on" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "fw" },
+  { do = "wait", id = "fw", check = { stdout = "", stderr_contains = ["shutting down"] } },
+]
+
+[[stage.test]]
+name = "R18: open sessions go on, and the program exits when they finish"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--grace", "30"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "before\n" },
+  { do = "expect", conn = "s", data = "before\n" },
+  { do = "interrupt", id = "fw" },
+  { do = "await_stderr", id = "fw", text = "shutting down" },
+  { do = "send", conn = "c", data = "after\n" },
+  { do = "expect", conn = "s", data = "after\n" },
+  { do = "send", conn = "s", data = "also after\n" },
+  { do = "expect", conn = "c", data = "also after\n" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "fw", check = { stdout = "", stderr_contains = ["13 bytes up, 11 bytes down, done"] } },
+]
+
+[[stage.test]]
+name = "R18: no new connections are accepted during the grace period"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--grace", "30"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "interrupt", id = "fw" },
+  { do = "await_stderr", id = "fw", text = "shutting down" },
+  { do = "pause", ms = 500 },
+  { do = "listen", id = "again" },
+  { do = "send", conn = "c", data = "old session lives\n" },
+  { do = "expect", conn = "s", data = "old session lives\n" },
+]
+
+[[stage.test]]
+name = "R18: sessions left after the grace period are closed"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--grace", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "send", conn = "c", data = "x" },
+  { do = "expect", conn = "s", data = "x" },
+  { do = "interrupt", id = "fw" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "fw", check = { stderr_contains = ["1 bytes up, 0 bytes down, shutdown"] } },
+]
+
+[[stage.test]]
+name = "R18: grace 0 closes at once"
+steps = [
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--grace", "0"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "fw" },
+  { do = "expect_eof", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "fw" },
+]
+
+[[stage.test]]
+name = "R18: a connection still being made does not hold up the exit"
+steps = [
+  { do = "stall", id = "x", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "-f", "{port}=127.0.0.1:{port2}", "--grace", "1", "--connect-timeout", "30"] },
+  { do = "connect", conn = "c" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "fw" },
+  { do = "wait", id = "fw" },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file, with a limit for each forward"
+
+[[stage.test]]
+name = "R19: the file sets values and forwards"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "max_connections = 8\nidle_timeout = 30\ngrace = 20\n\n[[forward]]\nname = \"web\"\nlisten = \"8080\"\ntarget = \"127.0.0.1:8000\"\n\n[[forward]]\nlisten = \"127.0.0.1:5000\"\ntarget = \"db.internal:5432\"\nmax_connections = 4\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml"], check = { stdout = "max_connections 8\nconnect_timeout 10\nidle_timeout 30\ngrace 20\nforward web 127.0.0.1:8080 -> 127.0.0.1:8000\nforward 2 127.0.0.1:5000 -> db.internal:5432 max_connections 4\n" } },
+  { do = "run", args = ["check"], env = { PORTFWD_CONFIG = "portfwd.toml" }, check = { stdout_contains = ["forward web"] } },
+]
+
+[[stage.test]]
+name = "R19: the environment beats the file, and a flag beats both"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "max_connections = 8\nidle_timeout = 30\ngrace = 20\n\n[[forward]]\nname = \"web\"\nlisten = \"8080\"\ntarget = \"127.0.0.1:8000\"\n\n[[forward]]\nlisten = \"127.0.0.1:5000\"\ntarget = \"db.internal:5432\"\nmax_connections = 4\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml"], env = { PORTFWD_MAX_CONNECTIONS = "9", PORTFWD_GRACE = "1" }, check = { stdout = "max_connections 9\nconnect_timeout 10\nidle_timeout 30\ngrace 1\nforward web 127.0.0.1:8080 -> 127.0.0.1:8000\nforward 2 127.0.0.1:5000 -> db.internal:5432 max_connections 4\n" } },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "--max-connections", "10"], env = { PORTFWD_MAX_CONNECTIONS = "9" }, check = { stdout_contains = ["max_connections 10\n"] } },
+]
+
+[[stage.test]]
+name = "R19: forwards from the variable or a flag replace the file's"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "max_connections = 8\nidle_timeout = 30\ngrace = 20\n\n[[forward]]\nname = \"web\"\nlisten = \"8080\"\ntarget = \"127.0.0.1:8000\"\n\n[[forward]]\nlisten = \"127.0.0.1:5000\"\ntarget = \"db.internal:5432\"\nmax_connections = 4\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml"], env = { PORTFWD_FORWARD = "1=a:2,3=b:4" }, check = { stdout_contains = ["forward 1 127.0.0.1:1 -> a:2\nforward 2 127.0.0.1:3 -> b:4\n"], stdout_lacks = ["web", "db.internal"] } },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "5=c:6"], env = { PORTFWD_FORWARD = "1=a:2" }, check = { stdout_contains = ["forward 1 127.0.0.1:5 -> c:6\n"], stdout_lacks = ["a:2", "web"] } },
+]
+
+[[stage.test]]
+name = "R19: unknown keys, wrong types and bad values are errors"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "max_conections = 3\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "grace = \"10\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "max_connections = 0\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\ntimeout = 1\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\nmax_connections = 0\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\nname = \"has space\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "this is not TOML" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R19, R3: forwards in the file must not clash"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\nname = \"x\"\n[[forward]]\nname = \"x\"\nlisten = \"3\"\ntarget = \"a:2\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\n[[forward]]\nlisten = \"1\"\ntarget = \"a:2\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nlisten = \"1\"\ntarget = \"127.0.0.1:1\"\n" },
+  { do = "run", args = ["check", "--config", "portfwd.toml", "-f", "9=z:9", "--max-connections", "3"], check = { exit = 2 } },
+  { do = "run", args = ["check", "--config", "missing.toml", "-f", "1=a:2"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R14: a full forward refuses, while another still accepts"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nname = \"web\"\nlisten = \"{port}\"\ntarget = \"127.0.0.1:{port2}\"\nmax_connections = 1\n\n[[forward]]\nname = \"db\"\nlisten = \"{port3}\"\ntarget = \"127.0.0.1:{port4}\"\n" },
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "listen", id = "tb", port = "{port4}" },
+  { do = "spawn", id = "fw", args = ["run", "--config", "portfwd.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "accept", conn = "ta", on = "t" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "await_stderr", id = "fw", text = "refused" },
+  { do = "connect", conn = "d", port = "{port3}" },
+  { do = "accept", conn = "td", on = "tb" },
+  { do = "send", conn = "d", data = "other forward\n" },
+  { do = "expect", conn = "td", data = "other forward\n" },
+  { do = "close", conn = "a" },
+  { do = "close", conn = "ta" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "e" },
+  { do = "accept", conn = "te", on = "t" },
+  { do = "send", conn = "e", data = "free again\n" },
+  { do = "expect", conn = "te", data = "free again\n" },
+]
+
+[[stage.test]]
+name = "R16: the log line names the forward"
+steps = [
+  { do = "write_file", path = "portfwd.toml", content = "[[forward]]\nname = \"web\"\nlisten = \"{port}\"\ntarget = \"127.0.0.1:{port2}\"\nmax_connections = 1\n\n[[forward]]\nname = \"db\"\nlisten = \"{port3}\"\ntarget = \"127.0.0.1:{port4}\"\n" },
+  { do = "listen", id = "t", port = "{port2}" },
+  { do = "spawn", id = "fw", args = ["run", "--config", "portfwd.toml"] },
+  { do = "connect", conn = "c" },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "shutdown_write", conn = "c" },
+  { do = "expect_eof", conn = "s" },
+  { do = "shutdown_write", conn = "s" },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "fw", text = "closed web 127.0.0.1:" },
+]

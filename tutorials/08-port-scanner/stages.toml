@@ -1,0 +1,486 @@
+name = "Port scanner"
+
+[[stage]]
+id = "probe"
+title = "Probe one port"
+
+[[stage.test]]
+name = "R1: --help lists the scan command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["scan"] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["pscan"] } },
+]
+
+[[stage.test]]
+name = "R1: a missing command or host is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R9, R14: a listening port is open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}"], check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R9, R15: a closed port is not listed"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}"], check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R9, R16: --all lists a closed port"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--all"], check = { stdout = "{port} closed\n" } },
+]
+
+[[stage.test]]
+name = "R13: the scanner sends nothing and closes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "expect_eof", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open\n" } },
+]
+
+[[stage]]
+id = "ports"
+title = "Port lists and ranges"
+
+[[stage.test]]
+name = "R3, R16: ports are reported in ascending order"
+steps = [
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port2},{port}", "--all"], check = { stdout = "{port} closed\n{port2} open\n" } },
+]
+
+[[stage.test]]
+name = "R2: a range includes both ends"
+steps = [
+  { do = "listen", id = "a" },
+  { do = "listen", id = "b", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}"], check = { stdout = "{port} open\n{port2} open\n" } },
+]
+
+[[stage.test]]
+name = "R3: a port named twice is scanned once"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port},{port},{port}-{port2}", "--all"], check = { stdout = "{port} open\n{port2} closed\n" } },
+]
+
+[[stage.test]]
+name = "R2: -p is short for --ports"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "-p", "{port}"], check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R2: a range of one port is allowed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port}"], check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R2: ports must be 1 to 65535"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "65536"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "99999"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "0-10"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R2: a reversed range is an error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "20-10"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R2: malformed lists are errors"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", ""], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "1,,2"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "80,"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "abc"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "+80"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "1-2-3"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "80 "], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "-5"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "5-"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "states"
+title = "Timeouts and failures"
+
+[[stage.test]]
+name = "R8, R9: a port that never answers is filtered"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--all", "--timeout-ms", "300"], check = { stdout = "{port} filtered\n" } },
+]
+
+[[stage.test]]
+name = "R8: the default timeout ends a silent attempt"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--all"], check = { stdout = "{port} filtered\n" } },
+]
+
+[[stage.test]]
+name = "R15: a filtered port is not listed without --all"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--timeout-ms", "300"], check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R9: a silent port does not hide the next one"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--all", "--timeout-ms", "300"], check = { stdout = "{port} filtered\n{port2} open\n" } },
+]
+
+[[stage.test]]
+name = "R6: a host name is resolved"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "localhost", "--ports", "{port}"], check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R7: an unknown host is an error"
+steps = [
+  { do = "run", args = ["scan", "no-such-host.invalid", "--ports", "80", "--all"], check = { exit = 1, stdout = "", stderr_contains = ["no-such-host.invalid"] } },
+]
+
+[[stage.test]]
+name = "R18: the scan is announced and summed up on stderr"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}"], check = { stdout = "{port} open\n", stderr_contains = ["scanning 127.0.0.1", "2 ports", "1 open, 1 closed, 0 filtered"] } },
+]
+
+[[stage.test]]
+name = "R5: a timeout out of range is a usage error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--timeout-ms", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--timeout-ms", "60001"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--timeout-ms", "soon"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "pool"
+title = "Scan many ports at once"
+
+[[stage.test]]
+name = "R5: a worker count out of range is a usage error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--workers", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["scan", "127.0.0.1", "--workers", "1025"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: one worker is enough to finish"
+steps = [
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--all", "--workers", "1"], check = { stdout = "{port} closed\n{port2} open\n" } },
+]
+
+[[stage.test]]
+name = "R12: two silent ports are waited for together"
+steps = [
+  { do = "stall", id = "a" },
+  { do = "stall", id = "b", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--all", "--workers", "2", "--timeout-ms", "3000"], check = { stdout = "{port} filtered\n{port2} filtered\n" } },
+]
+
+[[stage.test]]
+name = "R3: order does not depend on which scan finishes first"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--all", "--workers", "2", "--timeout-ms", "500"], check = { stdout = "{port} filtered\n{port2} open\n" } },
+]
+
+[[stage.test]]
+name = "R12: twenty thousand ports are all scanned"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "1-20000", "--workers", "100"], check = { stderr_contains = ["20000 ports"] } },
+]
+
+[[stage]]
+id = "banner"
+title = "Read the banner"
+
+[[stage.test]]
+name = "R19, R20: the first line is the banner"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "SSH-2.0-Test_1.0\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open SSH-2.0-Test_1.0\n" } },
+]
+
+[[stage.test]]
+name = "R19: a banner sent in pieces is put together"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "SSH-2." },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "t", data = "0-x\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "t", data = "\nmore\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open SSH-2.0-x\n" } },
+]
+
+[[stage.test]]
+name = "R20: only the first line is reported"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "220-first\r\n220 second\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open 220-first\n" } },
+]
+
+[[stage.test]]
+name = "R19: a close ends a banner without a line feed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "hello" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open hello\n" } },
+]
+
+[[stage.test]]
+name = "R20: an empty line is no banner"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "\r\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R20: unprintable bytes are replaced and trailing spaces dropped"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", hex = "1b 5b 32 4a 41 09 00 ff 7e 20 20 0d 0a" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open ?[2JA???~\n" } },
+]
+
+[[stage.test]]
+name = "R19: a banner is cut at 256 bytes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", repeat = 1000, data = "a" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" } },
+]
+
+[[stage.test]]
+name = "R19: the deadline ends a banner that stops"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner", "--banner-timeout-ms", "1000"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "220 ready" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open 220 ready\n" } },
+]
+
+[[stage.test]]
+name = "R19: the deadline covers the whole banner, not each read"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner", "--banner-timeout-ms", "1000"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "a" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "t", data = "b" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "t", data = "c\n" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open ab\n" } },
+]
+
+[[stage.test]]
+name = "R19: a silent open port is still open"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner", "--banner-timeout-ms", "300"], check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R13: nothing is sent while reading a banner"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "ready\n" },
+  { do = "expect_eof", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open ready\n" } },
+]
+
+[[stage.test]]
+name = "R21: --banner changes nothing for a closed port"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--banner", "--all"], check = { stdout = "{port} closed\n" } },
+]
+
+[[stage.test]]
+name = "R5: a banner timeout out of range is a usage error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--banner-timeout-ms", "0"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R4: settings come from the file"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nports = \"{port}\"\nall = true\ntimeout_ms = 300\n" },
+  { do = "stall", id = "s" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml"], check = { stdout = "{port} filtered\n" } },
+]
+
+[[stage.test]]
+name = "R4: the file can turn the banner on"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nports = \"{port}\"\nbanner = true\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--config", "pscan.toml"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "hi\n" },
+  { do = "close", conn = "t" },
+  { do = "wait", id = "cli", check = { stdout = "{port} open hi\n" } },
+]
+
+[[stage.test]]
+name = "R4: the environment overrides the file"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nports = \"{port2}\"\n" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml", "--all"], env = { PSCAN_PORTS = "{port}" }, check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R4: a flag overrides the environment"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "{port}", "--all"], env = { PSCAN_PORTS = "{port2}" }, check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R4: PSCAN_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nports = \"{port}\"\n" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["scan", "127.0.0.1"], env = { PSCAN_CONFIG = "pscan.toml" }, check = { stdout = "{port} open\n" } },
+]
+
+[[stage.test]]
+name = "R4: an unknown key is an error"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nthreads = 4\n" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4: an unknown table is an error"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[server]\nworkers = 4\n" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4, R5: a bad value in the file is an error even if overridden"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nworkers = 0\n" },
+  { do = "run", args = ["scan", "127.0.0.1", "--workers", "4", "--ports", "80", "--config", "pscan.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4: a bad port list in the file is an error"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\nports = \"20-10\"\n" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4: a value of the wrong type is an error"
+steps = [
+  { do = "write_file", path = "pscan.toml", content = "[scan]\ntimeout_ms = \"soon\"\n" },
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "pscan.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4: a missing file is an error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--config", "nope.toml"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R4, R5: a bad environment value is an error"
+steps = [
+  { do = "run", args = ["scan", "127.0.0.1", "--ports", "80"], env = { PSCAN_WORKERS = "many" }, check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R22: no new port is started after Ctrl-C"
+steps = [
+  { do = "stall", id = "s" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--workers", "1", "--timeout-ms", "3000"] },
+  { do = "await_stderr", id = "cli", text = "scanning" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 130, stdout = "", stderr_contains = ["interrupted: 1 of 2 ports"] } },
+]
+
+[[stage.test]]
+name = "R22: results so far are printed, with the attempt in progress"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "stall", id = "s", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["scan", "127.0.0.1", "--ports", "{port}-{port2}", "--all", "--banner", "--workers", "1", "--timeout-ms", "3000"] },
+  { do = "accept", conn = "t", on = "l" },
+  { do = "send", conn = "t", data = "hi\n" },
+  { do = "expect_eof", conn = "t" },
+  { do = "pause", ms = 300 },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 130, stdout = "{port} open hi\n{port2} filtered\n" } },
+]

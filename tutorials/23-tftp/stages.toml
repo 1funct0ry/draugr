@@ -1,0 +1,1637 @@
+name = "TFTP client and server"
+
+[[stage]]
+id = "read"
+title = "Answer a read request"
+
+[[stage.test]]
+name = "R1: --help lists the serve command"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "serve" ] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "tote" ] } },
+]
+
+[[stage.test]]
+name = "R1: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a root that is not a directory is rejected"
+steps = [
+  { do = "run", args = [ "serve", "--port", "{port}", "--root", "no-such-dir" ], check = { exit = 2, stderr_contains = [ "no-such-dir" ] } },
+]
+
+[[stage.test]]
+name = "R2: a port that is taken is reported with the address"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "run", args = [ "serve", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port}" ] } },
+]
+
+[[stage.test]]
+name = "R3: a read is answered with DATA 1 from a new port"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "c", save = "p", len = 17, at = [ { offset = 0, hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" } ], from_port_not = "{port}" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R3: the server keeps serving after a transfer"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "a" },
+  { do = "udp_send", sock = "a", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "a", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "a", hex = "00 04 00 01" },
+  { do = "udp_open", sock = "b" },
+  { do = "udp_send", sock = "b", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "b", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "b", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R3, R4: an empty file is one empty block"
+steps = [
+  { do = "write_file", path = "root/empty", content = "" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 65 6d 70 74 79 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R3: bytes are sent unchanged"
+steps = [
+  { do = "write_file", path = "root/bin", hex = "00 ff 0d 0a 0d 00 80" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 62 69 6e 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 00 ff 0d 0a 0d 00 80" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R5: the mode is not case sensitive"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 4f 63 54 65 54 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R5: options after the mode are ignored"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00 62 6c 6b 73 69 7a 65 00 31 30 32 34 00 74 73 69 7a 65 00 30 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage]]
+id = "blocks"
+title = "Send files of any size, in lock step"
+
+[[stage.test]]
+name = "R4: the next block waits for the ACK"
+steps = [
+  { do = "write_file", path = "root/two", content = "abcdefgh", repeat = 125 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "abcdefgh", head = "00 03 00 01", repeat = 64 },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "abcdefgh", head = "00 03 00 02", repeat = 61 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+]
+
+[[stage.test]]
+name = "R4: 512 bytes are followed by an empty block"
+steps = [
+  { do = "write_file", path = "root/one", content = "0123456789abcdef", repeat = 32 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 6f 6e 65 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 02" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+]
+
+[[stage.test]]
+name = "R4: 1024 bytes are two blocks and an empty one"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 03" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 03" },
+]
+
+[[stage.test]]
+name = "R4: blocks are numbered one after another"
+steps = [
+  { do = "write_file", path = "root/big", content = "0123456789abcdef", repeat = 640 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 62 69 67 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 03", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 03" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 04", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 04" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 05", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 05" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 06", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 06" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 07", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 07" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 08", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 08" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 09", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 09" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0a", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0a" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0b", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0b" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0c", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0c" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0d", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0d" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0e", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0e" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 0f", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 0f" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 10", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 10" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 11", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 11" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 12", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 12" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 13", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 13" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 14", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 14" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 15" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 15" },
+]
+
+[[stage]]
+id = "refuse"
+title = "Say no"
+
+[[stage.test]]
+name = "R6: a missing file is error 1"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 6e 6f 70 65 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 01 46 69 6c 65 20 6e 6f 74 20 66 6f 75 6e 64 00" },
+]
+
+[[stage.test]]
+name = "R6: an absolute name is error 2"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 2f 65 74 63 2f 68 6f 73 74 73 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: a parent component is error 2"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 2e 2e 2f 73 65 63 72 65 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: a parent component in the middle is error 2"
+steps = [
+  { do = "make_dir", path = "root/sub" },
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 73 75 62 2f 2e 2e 2f 2e 2e 2f 73 65 63 72 65 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: a symbolic link out of the root is error 2"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "symlink", path = "root/leak", target = "{dir}/secret" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 6c 65 61 6b 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: a directory is error 2"
+steps = [
+  { do = "make_dir", path = "root/sub" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 73 75 62 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: a control character in a name is error 2"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61 0a 62 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: an empty name is error 4"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: the mail mode is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6d 61 69 6c 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R6: an unknown mode is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 62 69 6e 61 72 79 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R5, R6: a file in a subdirectory is served"
+steps = [
+  { do = "write_file", path = "root/a/b/c.txt", content = "deep" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61 2f 62 2f 63 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 64 65 65 70" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R6: a symbolic link inside the root is served"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "symlink", path = "root/alias", target = "hello.txt" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61 6c 69 61 73 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: an unknown opcode on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 09 00 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: an ACK on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: a request with no mode on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: a mode with no zero byte on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61 00 6f 63 74 65 74" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: a name with no zero byte on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 61" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: two bytes on the listening port is error 4"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R7: a request longer than 512 bytes is error 4"
+steps = [
+  { do = "write_file", path = "root/a", content = "x" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", data = "x", head = "00 01 61 00 6f 63 74 65 74 00", repeat = 503 },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+]
+
+[[stage.test]]
+name = "R7: an ERROR and a one byte datagram get no answer"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 05 00 00 6f 6f 70 73 00" },
+  { do = "udp_send", sock = "c", hex = "00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+]
+
+[[stage]]
+id = "retransmit"
+title = "Survive lost and repeated packets"
+
+[[stage.test]]
+name = "R8: an unacknowledged block is sent again"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "c", save = "d", len = 516 },
+  { do = "udp_recv", sock = "c", save = "e", len = 516, same = { saved = "d", offset = 0, len = 516 }, within_ms = 1500 },
+]
+
+[[stage.test]]
+name = "R8: each wait is twice the one before"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "400" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "c", save = "d" },
+  { do = "udp_recv", sock = "c", save = "e", same = { saved = "d", offset = 0, len = 516 }, within_ms = 1500 },
+  { do = "udp_expect_silence", sock = "c", ms = 550 },
+  { do = "udp_recv", sock = "c", save = "f", same = { saved = "d", offset = 0, len = 516 }, within_ms = 900 },
+]
+
+[[stage.test]]
+name = "R8: the server gives up after the last retry"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "100", "--retries", "1" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 00 54 69 6d 65 64 20 6f 75 74 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 700 },
+]
+
+[[stage.test]]
+name = "R8: progress sets the wait back to the first value"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "500", "--retries", "3" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_recv", sock = "c", save = "e", len = 516, within_ms = 900 },
+]
+
+[[stage.test]]
+name = "R9: a repeated ACK is not answered"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect_silence", sock = "c", ms = 400 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 03" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 03" },
+]
+
+[[stage.test]]
+name = "R9: a repeated ACK does not restart the wait"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "800" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "pause", ms = 550 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_recv", sock = "c", save = "e", len = 516, within_ms = 550 },
+]
+
+[[stage.test]]
+name = "R9: an ACK for a block not yet sent is ignored"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 09" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+]
+
+[[stage.test]]
+name = "R14: an ERROR from the client ends the transfer in silence"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 05 00 00 73 74 6f 70 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 800 },
+]
+
+[[stage.test]]
+name = "R14: an unexpected packet from the client is error 4"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 78" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 600 },
+]
+
+[[stage.test]]
+name = "R14: a short packet from the client is error 4"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 600 },
+]
+
+[[stage]]
+id = "transfers"
+title = "Many transfers, and strangers"
+
+[[stage.test]]
+name = "R10: a second transfer starts while the first is waiting"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "d", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 03" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 03" },
+]
+
+[[stage.test]]
+name = "R11: a stranger gets error 5 and the transfer goes on"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_open", sock = "x", peer_of = "c" },
+  { do = "udp_send", sock = "x", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "x", hex = "00 05 00 05 55 6e 6b 6e 6f 77 6e 20 74 72 61 6e 73 66 65 72 20 49 44 00" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+]
+
+[[stage.test]]
+name = "R11: a stranger sending an ERROR does not end the transfer"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_open", sock = "x", peer_of = "c" },
+  { do = "udp_send", sock = "x", hex = "00 05 00 00 67 6f 20 61 77 61 79 00" },
+  { do = "udp_expect", sock = "x", hex = "00 05 00 05 55 6e 6b 6e 6f 77 6e 20 74 72 61 6e 73 66 65 72 20 49 44 00" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+]
+
+[[stage.test]]
+name = "R12: a duplicated request starts one transfer"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "2000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_expect_silence", sock = "c", ms = 400 },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R13: a transfer beyond the limit is refused"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--max-transfers", "1", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_open", sock = "d" },
+  { do = "udp_send", sock = "d", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "d", hex = "00 05 00 00 53 65 72 76 65 72 20 62 75 73 79 00" },
+  { do = "udp_send", sock = "c", hex = "00 05 00 00 64 6f 6e 65 00" },
+  { do = "pause", ms = 300 },
+  { do = "udp_open", sock = "e" },
+  { do = "udp_send", sock = "e", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "e", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "e", hex = "00 04 00 01" },
+]
+
+[[stage]]
+id = "write"
+title = "Accept uploads"
+
+[[stage.test]]
+name = "R15: without --writable an upload is refused"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R16: a small upload is stored"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "c", save = "p", len = 4, at = [ { offset = 0, hex = "00 04 00 00" } ], from_port_not = "{port}" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 6e 65 77 0a" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "root/up.txt", content = "new\n" },
+  { do = "expect_dir", path = "root", entries = [ "up.txt" ] },
+]
+
+[[stage.test]]
+name = "R16: an upload of several blocks is stored"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 02 65 6e 64" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 02" },
+  { do = "expect_file", path = "root/up.txt", content = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend" },
+]
+
+[[stage.test]]
+name = "R16: an empty last block ends the upload"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 02" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 03" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 03" },
+  { do = "expect_file", path = "root/up.txt", content = "0123456789abcdef", repeat = 64 },
+  { do = "expect_dir", path = "root", entries = [ "up.txt" ] },
+]
+
+[[stage.test]]
+name = "R16: the name does not exist until the upload is complete"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "run", args = [ "--version" ] },
+  { do = "udp_send", sock = "c", hex = "00 05 00 00 73 74 6f 70 00" },
+  { do = "pause", ms = 300 },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R16: an upload that times out leaves nothing"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "100", "--retries", "1" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 00 54 69 6d 65 64 20 6f 75 74 00" },
+  { do = "pause", ms = 200 },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R16: a failed overwrite keeps the old file"
+steps = [
+  { do = "write_file", path = "root/up.txt", content = "old" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--overwrite" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 05 00 00 73 74 6f 70 00" },
+  { do = "pause", ms = 300 },
+  { do = "expect_file", path = "root/up.txt", content = "old" },
+  { do = "expect_dir", path = "root", entries = [ "up.txt" ] },
+]
+
+[[stage.test]]
+name = "R17: an existing file is error 6"
+steps = [
+  { do = "write_file", path = "root/up.txt", content = "old" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 06 46 69 6c 65 20 61 6c 72 65 61 64 79 20 65 78 69 73 74 73 00" },
+  { do = "expect_file", path = "root/up.txt", content = "old" },
+]
+
+[[stage.test]]
+name = "R17: --overwrite replaces an existing file"
+steps = [
+  { do = "write_file", path = "root/up.txt", content = "old" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--overwrite" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 6e 65 77" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "root/up.txt", content = "new" },
+]
+
+[[stage.test]]
+name = "R17: a missing directory is error 1"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 6e 6f 64 69 72 2f 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 01 46 69 6c 65 20 6e 6f 74 20 66 6f 75 6e 64 00" },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R6, R17: an upload outside the root is error 2"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 2e 2e 2f 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 02 41 63 63 65 73 73 20 76 69 6f 6c 61 74 69 6f 6e 00" },
+  { do = "expect_dir", path = ".", entries = [ "root" ] },
+]
+
+[[stage.test]]
+name = "R17: a file over --max-size is error 3"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--max-size", "600" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 03 44 69 73 6b 20 66 75 6c 6c 20 6f 72 20 61 6c 6c 6f 63 61 74 69 6f 6e 20 65 78 63 65 65 64 65 64 00" },
+  { do = "pause", ms = 200 },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R18: a repeated last block is acknowledged again"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "1000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 6c 61 73 74" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "root/up.txt", content = "last" },
+  { do = "pause", ms = 200 },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 6c 61 73 74" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "root/up.txt", content = "last" },
+]
+
+[[stage.test]]
+name = "R19: a repeated block is stored once"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 02 65 6e 64" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 02" },
+  { do = "expect_file", path = "root/up.txt", content = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend" },
+]
+
+[[stage.test]]
+name = "R8: an unanswered ACK 0 is sent again"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "200" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_recv", sock = "c", save = "p", len = 4, at = [ { offset = 0, hex = "00 04 00 00" } ], within_ms = 1500 },
+]
+
+[[stage.test]]
+name = "R19: a block that skips ahead is ignored"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 07 78" },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 6f 6b" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "root/up.txt", content = "ok" },
+]
+
+[[stage.test]]
+name = "R14: a block over 512 bytes is error 4"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "x", head = "00 03 00 01", repeat = 513 },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "pause", ms = 200 },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage]]
+id = "get"
+title = "Fetch a file"
+
+[[stage.test]]
+name = "R20: get stores the file and reports its size"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "received 13 bytes\n" } },
+  { do = "expect_file", path = "hello.txt", content = "Hello, TFTP!\n" },
+  { do = "expect_dir", path = ".", entries = [ "hello.txt" ] },
+]
+
+[[stage.test]]
+name = "R20: the local name is the last part of the remote one"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "boot/menu.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 62 6f 6f 74 2f 6d 65 6e 75 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 6d 65 6e 75" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli" },
+  { do = "expect_file", path = "menu.txt", content = "menu" },
+]
+
+[[stage.test]]
+name = "R20: a local name can be given"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "copy", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 78" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "received 1 bytes\n" } },
+  { do = "expect_file", path = "copy", content = "x" },
+]
+
+[[stage.test]]
+name = "R20: with - the file goes to standard output alone"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "-", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "Hello, TFTP!\n" } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R20, R21: later packets go to the port the server answered from"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "two", "--timeout-ms", "1500", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_recv", sock = "t", save = "a", len = 4, at = [ { offset = 0, hex = "00 04 00 01" } ], same_sender = true },
+  { do = "udp_send", sock = "t", hex = "00 03 00 02 65 6e 64" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 02" },
+  { do = "udp_expect_silence", sock = "s", ms = 200 },
+  { do = "wait", id = "cli" },
+  { do = "expect_file", path = "two", content = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend" },
+]
+
+[[stage.test]]
+name = "R21: a stranger gets error 5 and the download goes on"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "two", "--timeout-ms", "1500", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_open", sock = "x", peer_of = "t" },
+  { do = "udp_send", sock = "x", hex = "00 03 00 02 65 76 69 6c" },
+  { do = "udp_expect", sock = "x", hex = "00 05 00 05 55 6e 6b 6e 6f 77 6e 20 74 72 61 6e 73 66 65 72 20 49 44 00" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 02 67 6f 6f 64" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 02" },
+  { do = "wait", id = "cli" },
+  { do = "expect_file", path = "two", content = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefgood" },
+]
+
+[[stage.test]]
+name = "R22: a server error is reported and nothing is written"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "keep" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 05 00 01 46 69 6c 65 20 6e 6f 74 20 66 6f 75 6e 64 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "server error 1: File not found" ] } },
+  { do = "expect_file", path = "hello.txt", content = "keep" },
+  { do = "expect_dir", path = ".", entries = [ "hello.txt" ] },
+]
+
+[[stage.test]]
+name = "R22: control characters in a message are replaced"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 05 00 00 61 1b 62 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "server error 0: a?b" ] } },
+]
+
+[[stage.test]]
+name = "R22: an error part way leaves no file behind"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "two", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "t", hex = "00 05 00 03 66 75 6c 6c 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "server error 3: full" ] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R23: an unanswered request is sent again from the same port"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--port", "{port}", "--timeout-ms", "200" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "s", save = "q", len = 18, at = [ { offset = 0, hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" } ], same_sender = true, within_ms = 1500 },
+]
+
+[[stage.test]]
+name = "R23: the client gives up and names the server"
+steps = [
+  { do = "run", args = [ "get", "hello.txt", "--port", "{port}", "--timeout-ms", "100", "--retries", "1" ], check = { exit = 1, stderr_contains = [ "timed out", "127.0.0.1:{port}" ] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R18: the client acknowledges a repeated last block"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--timeout-ms", "1000", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "pause", ms = 200 },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "received 13 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R19: the client stores a repeated block once"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "two", "--timeout-ms", "1500", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 02 65 6e 64" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 02" },
+  { do = "wait", id = "cli" },
+  { do = "expect_file", path = "two", content = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefend" },
+]
+
+[[stage.test]]
+name = "R14: an illegal packet from the server is error 4"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "hello.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 05 00 04 49 6c 6c 65 67 61 6c 20 54 46 54 50 20 6f 70 65 72 61 74 69 6f 6e 00" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R28: a remote name too long for a request is rejected"
+steps = [
+  { do = "run", args = [ "get", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "x", "--port", "{port}" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "put"
+title = "Send a file"
+
+[[stage.test]]
+name = "R24: put sends the file and reports its size"
+steps = [
+  { do = "write_file", path = "f.txt", content = "Hello, TFTP!\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "sent 13 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R24: the remote name is the last part of the local one"
+steps = [
+  { do = "write_file", path = "dir/g.txt", content = "g" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "dir/g.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 67 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 67" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R24: a remote name can be given"
+steps = [
+  { do = "write_file", path = "f.txt", content = "Hello, TFTP!\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "up/other", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 75 70 2f 6f 74 68 65 72 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R24: with - the file comes from standard input"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "-", "in", "--port", "{port}" ], stdin = "piped" },
+  { do = "udp_expect", sock = "s", hex = "00 02 69 6e 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 70 69 70 65 64" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "sent 5 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R24: a local file that cannot be opened sends nothing"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "run", args = [ "put", "missing", "--port", "{port}" ], check = { exit = 1, stderr_contains = [ "missing" ] } },
+  { do = "udp_expect_silence", sock = "s", ms = 200 },
+]
+
+[[stage.test]]
+name = "R4, R24: a multiple of 512 bytes ends with an empty block"
+steps = [
+  { do = "write_file", path = "f.txt", content = "0123456789abcdef", repeat = 64 },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "t", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+  { do = "udp_send", sock = "t", hex = "00 04 00 02" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 03" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 03" },
+  { do = "wait", id = "cli", check = { stdout = "sent 1024 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R9: put ignores a repeated ACK"
+steps = [
+  { do = "write_file", path = "f.txt", content = "0123456789abcdef", repeat = 64 },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--timeout-ms", "1500", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect_silence", sock = "t", ms = 300 },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "t", data = "0123456789abcdef", head = "00 03 00 02", repeat = 32 },
+]
+
+[[stage.test]]
+name = "R8, R23: put repeats an unanswered WRQ"
+steps = [
+  { do = "write_file", path = "f.txt", content = "Hello, TFTP!\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--port", "{port}", "--timeout-ms", "200" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_recv", sock = "s", save = "q", at = [ { offset = 0, hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" } ], same_sender = true, within_ms = 1500 },
+]
+
+[[stage.test]]
+name = "R21: put answers a stranger with error 5"
+steps = [
+  { do = "write_file", path = "f.txt", content = "Hello, TFTP!\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--timeout-ms", "1500", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_open", sock = "x", peer_of = "t" },
+  { do = "udp_send", sock = "x", hex = "00 04 00 01" },
+  { do = "udp_expect", sock = "x", hex = "00 05 00 05 55 6e 6b 6e 6f 77 6e 20 74 72 61 6e 73 66 65 72 20 49 44 00" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli" },
+]
+
+[[stage.test]]
+name = "R22: put reports a server error"
+steps = [
+  { do = "write_file", path = "f.txt", content = "Hello, TFTP!\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 05 00 06 46 69 6c 65 20 61 6c 72 65 61 64 79 20 65 78 69 73 74 73 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = [ "server error 6: File already exists" ] } },
+]
+
+[[stage]]
+id = "netascii"
+title = "Translate text"
+
+[[stage.test]]
+name = "R25: the server translates line ends"
+steps = [
+  { do = "write_file", path = "root/t", hex = "61 0a 62 0d 63" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 61 0d 0a 62 0d 00 63" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R25: a pair is split across two blocks"
+steps = [
+  { do = "write_file", path = "root/t", content = "xxxxxxx\n", repeat = 60 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_recv", sock = "c", save = "a", len = 516, at = [ { offset = 0, hex = "00 03 00 01" }, { offset = 515, hex = "0d" } ] },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_recv", sock = "c", save = "b", len = 32, at = [ { offset = 0, hex = "00 03 00 02 0a" } ] },
+  { do = "udp_send", sock = "c", hex = "00 04 00 02" },
+]
+
+[[stage.test]]
+name = "R26: the server translates an upload"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 74 00 4e 45 54 41 53 43 49 49 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 61 0d 0a 62 0d 00 63" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "t", hex = "61 0a 62 0d 63" },
+]
+
+[[stage.test]]
+name = "R26: a CR with no partner is kept"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 01 61 0d 62 0a 63 0d" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "expect_file", path = "t", hex = "61 0d 62 0a 63 0d" },
+]
+
+[[stage.test]]
+name = "R26: a pair split between two blocks is recognized"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "\nxxxxxx\r", head = "00 03 00 01", repeat = 64 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", data = "\nxxxxxx", head = "00 03 00 02" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 02" },
+  { do = "expect_file", path = "t", content = "\nxxxxxx", repeat = 65 },
+]
+
+[[stage.test]]
+name = "R26: a CR and a NUL in different blocks become one CR"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--writable" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "xxxxxxx\r", head = "00 03 00 01", repeat = 64 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_send", sock = "c", hex = "00 03 00 02 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 02" },
+  { do = "expect_file", path = "t", content = "xxxxxxx\r", repeat = 64 },
+]
+
+[[stage.test]]
+name = "R26: get translates what it receives"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "t", "--mode", "netascii", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 03 00 01 61 0d 0a 62 0d 00 63" },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "received 5 bytes\n" } },
+  { do = "expect_file", path = "t", hex = "61 0a 62 0d 63" },
+]
+
+[[stage.test]]
+name = "R25: put translates what it sends"
+steps = [
+  { do = "write_file", path = "t", hex = "61 0a 62 0d 63" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "t", "--mode", "netascii", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 74 00 6e 65 74 61 73 63 69 69 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", hex = "00 03 00 01 61 0d 0a 62 0d 00 63" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 01" },
+  { do = "wait", id = "cli", check = { stdout = "sent 5 bytes\n" } },
+]
+
+[[stage.test]]
+name = "R1: an unknown --mode is a usage error"
+steps = [
+  { do = "run", args = [ "get", "f", "--mode", "binary" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R28: the server reads its table"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[server]\nport = {port}\nroot = \"files\"\nwritable = true\n" },
+  { do = "write_file", path = "files/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "tote.toml" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "udp_open", sock = "w" },
+  { do = "udp_send", sock = "w", hex = "00 02 75 70 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "w", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "w", hex = "00 03 00 01 78" },
+  { do = "udp_expect", sock = "w", hex = "00 04 00 01" },
+  { do = "expect_file", path = "files/up", content = "x" },
+]
+
+[[stage.test]]
+name = "R28: the environment beats the file"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[server]\nport = {port}\nroot = \"absent\"\n" },
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve" ], env = { TOTE_CONFIG = "tote.toml", TOTE_ROOT = "root" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R28: a flag beats the environment"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ], env = { TOTE_PORT = "1", TOTE_ROOT = "absent" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+]
+
+[[stage.test]]
+name = "R28: the client reads its table"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[client]\nport = {port}\nmode = \"netascii\"\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "f", "--config", "tote.toml" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 66 00 6e 65 74 61 73 63 69 69 00" },
+]
+
+[[stage.test]]
+name = "R28: the client flag beats the file"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[client]\nport = 1\nmode = \"netascii\"\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "f", "--config", "tote.toml", "--port", "{port}", "--mode", "octet" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 66 00 6f 63 74 65 74 00" },
+]
+
+[[stage.test]]
+name = "R28: an unknown key is rejected"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[server]\nwritabel = true\n" },
+  { do = "run", args = [ "serve", "--port", "{port}", "--config", "tote.toml" ], check = { exit = 2, stderr_contains = [ "writabel" ] } },
+]
+
+[[stage.test]]
+name = "R28: an unknown table is rejected"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[sever]\n" },
+  { do = "run", args = [ "serve", "--port", "{port}", "--config", "tote.toml" ], check = { exit = 2, stderr_contains = [ "sever" ] } },
+]
+
+[[stage.test]]
+name = "R28: a value out of range is rejected"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[server]\ntimeout_ms = 10\n" },
+  { do = "run", args = [ "serve", "--port", "{port}", "--config", "tote.toml" ], check = { exit = 2, stderr_contains = [ "timeout_ms" ] } },
+]
+
+[[stage.test]]
+name = "R28: a value of the wrong type is rejected"
+steps = [
+  { do = "write_file", path = "tote.toml", content = "[server]\nport = \"x\"\n" },
+  { do = "run", args = [ "serve", "--port", "{port}", "--config", "tote.toml" ], check = { exit = 2, stderr_contains = [ "port" ] } },
+]
+
+[[stage.test]]
+name = "R28: a named file that is missing is rejected"
+steps = [
+  { do = "run", args = [ "serve", "--config", "none.toml" ], check = { exit = 2, stderr_contains = [ "none.toml" ] } },
+]
+
+[[stage.test]]
+name = "R28: an environment value out of range is rejected"
+steps = [
+  { do = "run", args = [ "get", "f" ], env = { TOTE_RETRIES = "99" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a flag out of range is rejected"
+steps = [
+  { do = "run", args = [ "get", "f", "--timeout-ms", "5" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R29: Ctrl-C stops an idle server"
+steps = [
+  { do = "write_file", path = "root/hello.txt", content = "Hello, TFTP!\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 68 65 6c 6c 6f 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 03 00 01 48 65 6c 6c 6f 2c 20 54 46 54 50 21 0a" },
+  { do = "udp_send", sock = "c", hex = "00 04 00 01" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R29: a download in progress is told"
+steps = [
+  { do = "write_file", path = "root/two", content = "0123456789abcdef", repeat = 64 },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "interrupt", id = "srv" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 00 53 65 72 76 65 72 20 73 68 75 74 74 69 6e 67 20 64 6f 77 6e 00" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R29: an unfinished upload is removed"
+steps = [
+  { do = "make_dir", path = "root" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--root", "root", "--writable", "--timeout-ms", "5000" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c" },
+  { do = "udp_send", sock = "c", hex = "00 02 75 70 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 00" },
+  { do = "udp_send", sock = "c", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "c", hex = "00 04 00 01" },
+  { do = "interrupt", id = "srv" },
+  { do = "udp_expect", sock = "c", hex = "00 05 00 00 53 65 72 76 65 72 20 73 68 75 74 74 69 6e 67 20 64 6f 77 6e 00" },
+  { do = "wait", id = "srv" },
+  { do = "expect_dir", path = "root", entries = [] },
+]
+
+[[stage.test]]
+name = "R30: an interrupted get tells the server and leaves no file"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "two", "--timeout-ms", "5000", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 74 77 6f 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "udp_expect", sock = "t", hex = "00 04 00 01" },
+  { do = "interrupt", id = "cli" },
+  { do = "udp_expect", sock = "t", hex = "00 05 00 00 54 72 61 6e 73 66 65 72 20 69 6e 74 65 72 72 75 70 74 65 64 00" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R30: an interrupted put tells the server"
+steps = [
+  { do = "write_file", path = "f.txt", content = "0123456789abcdef", repeat = 64 },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "put", "f.txt", "--timeout-ms", "5000", "--port", "{port}" ] },
+  { do = "udp_expect", sock = "s", hex = "00 02 66 2e 74 78 74 00 6f 63 74 65 74 00" },
+  { do = "udp_open", sock = "t", peer_of = "s" },
+  { do = "udp_send", sock = "t", hex = "00 04 00 00" },
+  { do = "udp_expect", sock = "t", data = "0123456789abcdef", head = "00 03 00 01", repeat = 32 },
+  { do = "interrupt", id = "cli" },
+  { do = "udp_expect", sock = "t", hex = "00 05 00 00 54 72 61 6e 73 66 65 72 20 69 6e 74 65 72 72 75 70 74 65 64 00" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R30: Ctrl-C before any answer stops the client"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "cli", args = [ "get", "f", "--port", "{port}", "--timeout-ms", "5000" ] },
+  { do = "udp_expect", sock = "s", hex = "00 01 66 00 6f 63 74 65 74 00" },
+  { do = "interrupt", id = "cli" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+  { do = "expect_dir", path = ".", entries = [] },
+]

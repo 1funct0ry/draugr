@@ -1,0 +1,61 @@
+:root {
+    --content-max-width: 860px;
+}
+
+.content main {
+    line-height: 1.7;
+}
+
+.content h1,
+.content h2 {
+    letter-spacing: -0.02em;
+}
+
+.content h2 {
+    margin-top: 2.2em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--table-border-color);
+}
+
+.content table {
+    width: 100%;
+    font-size: 0.92em;
+}
+
+.content pre {
+    border-radius: 8px;
+}
+
+.content details {
+    margin: 1em 0;
+    padding: 0.6em 1em;
+    border: 1px solid var(--table-border-color);
+    border-radius: 8px;
+}
+
+.content summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+/* Introduction page banner. */
+.content .hero {
+    margin: 1.5em 0 2.5em;
+    text-align: center;
+}
+
+.content .hero img {
+    border: 1px solid var(--table-border-color);
+    border-radius: 24px;
+}
+
+.content .hero h1 {
+    margin: 0.3em 0 0;
+    font-size: 2.8em;
+}
+
+.content .hero p {
+    max-width: 34em;
+    margin: 0.5em auto 0;
+    font-size: 1.1em;
+}

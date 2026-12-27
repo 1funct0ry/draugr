@@ -1,0 +1,395 @@
+name = "01. Echo server and client"
+
+[[stage]]
+id = "cli"
+title = "A command line with two subcommands"
+
+[[stage.test]]
+name = "R1: --help lists both subcommands"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "send"] } },
+]
+
+[[stage.test]]
+name = "R1: --version prints a version"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["."] } },
+]
+
+[[stage.test]]
+name = "R1: no subcommand is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--bogus"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a port above 65535 is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--port", "70000"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: the client cannot connect to port 0"
+steps = [
+  { do = "run", args = ["send", "--port", "0", "hi"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a zero timeout is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "echo"
+title = "Echo one connection"
+
+[[stage.test]]
+name = "R2: a line comes back unchanged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hello\n" },
+  { do = "expect", conn = "a", data = "hello\n" },
+]
+
+[[stage.test]]
+name = "R2: bytes that are not text come back unchanged"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "00 ff fe 0d 0a 80" },
+  { do = "expect", conn = "a", hex = "00 ff fe 0d 0a 80" },
+]
+
+[[stage.test]]
+name = "R3: data without a newline is echoed at once"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "no newline" },
+  { do = "expect", conn = "a", data = "no newline" },
+]
+
+[[stage.test]]
+name = "R3: a line sent in two parts is echoed part by part"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "hel" },
+  { do = "expect", conn = "a", data = "hel" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", data = "lo\n" },
+  { do = "expect", conn = "a", data = "lo\n" },
+]
+
+[[stage.test]]
+name = "R2: several lines sent at once all come back"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\nb\nc\n" },
+  { do = "expect", conn = "a", data = "a\nb\nc\n" },
+]
+
+[[stage.test]]
+name = "R2: 16 MiB comes back while it is still being sent"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "exchange", conn = "a", send = "0123456789abcdef", expect = "0123456789abcdef", repeat = 1048576 },
+]
+
+[[stage.test]]
+name = "R4: after a half-close the echo arrives, then the server closes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "last words\n" },
+  { do = "shutdown_write", conn = "a" },
+  { do = "expect", conn = "a", data = "last words\n" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage]]
+id = "loop"
+title = "Keep serving, and survive errors"
+
+[[stage.test]]
+name = "R5: a second connection is served after the first closes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "first\n" },
+  { do = "expect", conn = "a", data = "first\n" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "second\n" },
+  { do = "expect", conn = "b", data = "second\n" },
+]
+
+[[stage.test]]
+name = "R5: a waiting client is served when its turn comes"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "a\n" },
+  { do = "expect", conn = "a", data = "a\n" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "b\n" },
+  { do = "close", conn = "a" },
+  { do = "expect", conn = "b", data = "b\n" },
+]
+
+[[stage.test]]
+name = "R6: a client that resets the connection does not stop the server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "never read\n" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "still here\n" },
+  { do = "expect", conn = "b", data = "still here\n" },
+]
+
+[[stage.test]]
+name = "R8: an address in use is reported with exit 1"
+steps = [
+  { do = "listen", id = "taken" },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "client"
+title = "Send one message and check the echo"
+
+[[stage.test]]
+name = "R11: the message is sent with a newline and the echo printed"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "hello\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R11: an echo that arrives in two parts is put together"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "hel" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "s", data = "lo\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "hello\n" } },
+]
+
+[[stage.test]]
+name = "R14: a wrong echo is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "jello\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R14: a server that closes early is an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "hel" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R16: connection refused names the address"
+steps = [
+  { do = "run", args = ["send", "--port", "{port}", "hello"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage]]
+id = "stream"
+title = "Relay standard input and half-close"
+
+[[stage.test]]
+name = "R12, R13: stdin is relayed, then the client half-closes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}"], stdin = "from stdin\n" },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "from stdin\n" },
+  { do = "send", conn = "s", data = "from stdin\n" },
+  { do = "expect_eof", conn = "s" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "from stdin\n" } },
+]
+
+[[stage.test]]
+name = "R12: empty input sends nothing and succeeds"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect_eof", conn = "s" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R13: extra bytes from the server are an error"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "hello\nand more" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R12: 16 MiB goes through your client and your server"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "ready" },
+  { do = "close", conn = "ready" },
+  { do = "run", args = ["send", "--port", "{port}"], stdin = "0123456789abcdef", stdin_repeat = 1048576, check = { stdout = "0123456789abcdef", stdout_repeat = 1048576 } },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Never wait for ever"
+
+[[stage.test]]
+name = "R7: an idle connection is closed and the next one served"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "idle" },
+  { do = "expect_eof", conn = "idle" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", data = "next\n" },
+  { do = "expect", conn = "b", data = "next\n" },
+]
+
+[[stage.test]]
+name = "R7: the idle timer restarts when data arrives"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "one\n" },
+  { do = "expect", conn = "a", data = "one\n" },
+  { do = "pause", ms = 1200 },
+  { do = "send", conn = "a", data = "two\n" },
+  { do = "expect", conn = "a", data = "two\n" },
+]
+
+[[stage.test]]
+name = "R15: the client gives up on a silent server"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "--timeout", "1", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R15: the client gives up on a server that never closes"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "--port", "{port}", "--timeout", "1", "hello"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "hello\n" },
+  { do = "send", conn = "s", data = "hello\n" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage]]
+id = "env"
+title = "Settings from the environment"
+
+[[stage.test]]
+name = "R10: the server takes its port from RECHO_PORT"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve"], env = { RECHO_PORT = "{port}" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "env\n" },
+  { do = "expect", conn = "a", data = "env\n" },
+]
+
+[[stage.test]]
+name = "R10: the client takes its port from RECHO_PORT"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["send", "env"], env = { RECHO_PORT = "{port}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", data = "env\n" },
+  { do = "send", conn = "s", data = "env\n" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { stdout = "env\n" } },
+]
+
+[[stage.test]]
+name = "R10: a flag wins over the environment"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { RECHO_PORT = "1" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "flag\n" },
+  { do = "expect", conn = "a", data = "flag\n" },
+]
+
+[[stage.test]]
+name = "R10: a bad value in the environment is a usage error"
+steps = [
+  { do = "run", args = ["serve"], env = { RECHO_PORT = "abc" }, check = { exit = 2 } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R9, R17: Ctrl-C while waiting for a connection exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { RUST_LOG = "info" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "bye\n" },
+  { do = "expect", conn = "a", data = "bye\n" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "", stderr_contains = ["listening on 127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R17: Ctrl-C with a client connected closes it and exits 0"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", data = "bye\n" },
+  { do = "expect", conn = "a", data = "bye\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+  { do = "expect_eof", conn = "a" },
+]

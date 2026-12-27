@@ -1,0 +1,1284 @@
+name = "Network block device server"
+
+[[stage]]
+id = "cli"
+title = "A command line that makes disk images"
+
+[[stage.test]]
+name = "R1: --help and --version"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "create"] } },
+  { do = "run", args = ["--version"], check = { stdout_contains = ["slab"] } },
+  { do = "run", args = ["serve", "--help"], check = { stdout_contains = ["--export", "--read-only", "--port", "--max-inflight", "--config"] } },
+]
+
+[[stage.test]]
+name = "R1: usage errors are status 2"
+steps = [
+  { do = "run", args = ["--nope"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = [], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["create", "disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R2: create makes an image of the size given, full of zeros"
+steps = [
+  { do = "run", args = ["create", "disk.img", "64K"], check = { stdout = "" } },
+  { do = "expect_file", path = "disk.img", hex = "00", repeat = 65536 },
+  { do = "run", args = ["create", "one.img", "1"] },
+  { do = "expect_file", path = "one.img", hex = "00" },
+  { do = "run", args = ["create", "big.img", "2m"] },
+  { do = "expect_file", path = "big.img", hex = "00", repeat = 2097152 },
+]
+
+[[stage.test]]
+name = "R2: an existing file is never touched"
+steps = [
+  { do = "write_file", path = "disk.img", content = "precious" },
+  { do = "run", args = ["create", "disk.img", "1K"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["disk.img"] } },
+  { do = "expect_file", path = "disk.img", hex = "70 72 65 63 69 6f 75 73" },
+]
+
+[[stage.test]]
+name = "R2: a bad size is a usage error and creates nothing"
+steps = [
+  { do = "run", args = ["create", "a.img", "0"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["create", "a.img", "12X"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["create", "a.img", "K"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["create", "a.img", "2000G"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["create", "a.img", "99999999999999999999G"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage]]
+id = "listen"
+title = "Open the images and greet the client"
+
+[[stage.test]]
+name = "R4: the bound address is logged and clients are greeted"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R4: a port that cannot be bound is exit 1"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "listen", id = "l", port = "{port}" },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R3: exports must be given, well formed and distinct"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "run", args = ["serve", "--port", "{port}"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk="], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "d=disk.img", "--export", "d=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R3: a missing, empty or unusable image is exit 1"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "a=missing.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["missing.img"] } },
+  { do = "write_file", path = "empty.img", content = "" },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "a=empty.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["empty.img"] } },
+  { do = "make_dir", path = "folder" },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "a=folder"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["folder"] } },
+]
+
+[[stage]]
+id = "options"
+title = "Read client flags and options"
+
+[[stage.test]]
+name = "R6: ABORT is acknowledged and the connection closed"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 02 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 02 00 00 00 01 00 00 00 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: unknown options and their data are consumed"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 08 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 08 80 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 05 00 00 00 00 49 48 41 56 45 4f 50 54 00 00 00 99 00 00 00 05 01 02 03 04 05" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 05 80 00 00 01 00 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 99 80 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 02 00 00 00 02 ff ff" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 02 00 00 00 01 00 00 00 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: flags and options that arrive in pieces"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", hex = "00 03 49 48 41 56" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", hex = "45 4f 50 54 00 00 00 99 00 00 00 04 aa" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", hex = "bb cc dd" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 99 80 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R5: unknown or missing client flags close the connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 07" },
+  { do = "expect_eof", conn = "b" },
+  { do = "connect", conn = "d" },
+  { do = "expect", conn = "d", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "d", hex = "00 00 00 01" },
+  { do = "send", conn = "d", hex = "49 48 41 56 45 4f 50 54 00 00 00 02 00 00 00 00" },
+  { do = "expect", conn = "d", hex = "00 03 e8 89 04 55 65 a9 00 00 00 02 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R5: a bad option magic or absurd length closes the connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 58 00 00 00 02 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 02 00 01 00 01" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage]]
+id = "list"
+title = "List the exports"
+
+[[stage.test]]
+name = "R7: LIST names every export, in order, any number of times"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--export", "golden=golden.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 03 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 08 00 00 00 04 64 69 73 6b 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 0a 00 00 00 06 67 6f 6c 64 65 6e 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 03 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 08 00 00 00 04 64 69 73 6b 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 0a 00 00 00 06 67 6f 6c 64 65 6e 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R7: LIST with data is invalid, and the next option still works"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--export", "golden=golden.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 03 00 00 00 03 01 02 03" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 03 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 03 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 08 00 00 00 04 64 69 73 6b 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 0a 00 00 00 06 67 6f 6c 64 65 6e 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 01 00 00 00 00" },
+]
+
+[[stage]]
+id = "go"
+title = "Describe an export and start transmission"
+
+[[stage.test]]
+name = "R8: GO answers with the size, the flags and the block sizes"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 1048576 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 10 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R8: the empty name is the first export"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 1024 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--export", "golden=golden.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 06 00 00 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0c 00 00 00 06 67 6f 6c 64 65 6e 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 04 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R8: INFO describes and keeps negotiating, whatever is requested"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 5000 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 06 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 13 88 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 06 00 00 00 10 00 00 00 04 64 69 73 6b 00 03 00 03 00 01 01 f4" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 13 88 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 06 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0c 00 00 00 04 64 69 73 6b 00 01 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 13 88 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R9: an unknown name is ERR_UNKNOWN"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 6e 6f 70 65 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 80 00 00 06 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 06 00 00 00 0a 00 00 00 04 44 49 53 4b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 06 80 00 00 06 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R9: data whose lengths do not add up is ERR_INVALID"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 02 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 64 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 06 00 00 00 06 ff ff ff ff 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 06 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0c 00 00 00 04 64 69 73 6b 00 02 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0b 00 00 00 04 64 69 73 6b 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 80 00 00 03 00 00 00 00" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage]]
+id = "export-name"
+title = "The older way to choose an export"
+
+[[stage.test]]
+name = "R10: EXPORT_NAME sends size and flags, without padding when agreed"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 01 00 00 00 04 64 69 73 6b" },
+  { do = "expect", conn = "c", hex = "00 00 00 00 00 00 20 00 01 6d" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R10: without NO_ZEROES, 124 zero bytes follow; the empty name is the default"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 01" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 01 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 00 00 00 00 00 20 00 01 6d 00*124" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+]
+
+[[stage.test]]
+name = "R10: an unknown name closes the connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 01 00 00 00 04 6e 6f 70 65" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "read"
+title = "Answer reads and disconnect"
+
+[[stage.test]]
+name = "R11: READ returns bytes of the image"
+steps = [
+  { do = "write_file", path = "disk.img", content = "hello, disk" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 00 0b 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 04" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 6c 6c 6f 2c" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 ff ee dd cc bb aa 99 88 00 00 00 00 00 00 00 00 00 00 00 0b" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 ff ee dd cc bb aa 99 88 68 65 6c 6c 6f 2c 20 64 69 73 6b" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 0a 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 6b" },
+]
+
+[[stage.test]]
+name = "R11: DISC gets no reply"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 02 00 00 00 00 00 00 00 09 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: replies owed are sent before DISC closes"
+steps = [
+  { do = "write_file", path = "disk.img", content = "hello, disk" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 00 0b 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 05 25 60 95 13 00 00 00 02 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 68 65 6c 6c 6f" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R12: a request split over three writes"
+steps = [
+  { do = "write_file", path = "disk.img", content = "hello, disk" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 00 0b 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", hex = "13 00 00 00 00 00 00 00 00 00 00 00 05" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", hex = "00 00 00 00 00 00 00 07 00 00 00 04" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 05 64 69 73 6b" },
+]
+
+[[stage.test]]
+name = "R12: several requests in one write"
+steps = [
+  { do = "write_file", path = "disk.img", content = "hello, disk" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 00 0b 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 05 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 07 00 00 00 04" },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 68 65 6c 6c 6f" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 64 69 73 6b" }] },
+]
+
+[[stage.test]]
+name = "R11: a large read comes back complete"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "5a", repeat = 262144 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 04 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 00 04 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03" },
+  { do = "expect", conn = "c", hex = "5a", repeat = 262144 },
+]
+
+[[stage]]
+id = "write"
+title = "Store data"
+
+[[stage.test]]
+name = "R13: WRITE changes the image and nothing else"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 02 00 00 00 00 03 61 62 63" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03" },
+  { do = "expect_file", path = "disk.img", hex = "00*512 61 62 63 00*3581" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 01 ff 00 00 00 05" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00 61 62 63 00" },
+]
+
+[[stage.test]]
+name = "R12: write data that arrives in pieces, followed by another request"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 06" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", hex = "61 62 63" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "c", hex = "64 65 66 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 0f ff 00 00 00 01" },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 00" }] },
+  { do = "expect_file", path = "disk.img", hex = "61 62 63 64 65 66 00*4090" },
+]
+
+[[stage.test]]
+name = "R13: a large write"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 1048576 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 10 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 10 00 00" },
+  { do = "send", conn = "c", hex = "ab", repeat = 1048576 },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect_file", path = "disk.img", hex = "ab", repeat = 1048576 },
+]
+
+[[stage.test]]
+name = "R13: a write cut short changes nothing"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 64 22*10" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "b", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 10" },
+  { do = "expect", conn = "b", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 11*16" },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]
+
+[[stage]]
+id = "bounds"
+title = "Refuse bad requests without losing the stream"
+
+[[stage.test]]
+name = "R14: reading past the end is EINVAL with no data"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 0f ff 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 10 01 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 ff ff ff ff ff ff ff ff 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 03" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 0f ff 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+]
+
+[[stage.test]]
+name = "R14: writing past the end is ENOSPC and writes nothing"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 0f fe 00 00 00 04 22*4" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 1c 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 02 ff ff ff ff ff ff ff fe 00 00 00 04 22*4" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 1c 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 0f fc 00 00 00 04" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 11*4" },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R14: unknown commands and flags that do not belong are EINVAL"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 09 00 00 00 00 00 00 00 0a 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 0a" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 02 00 00 00 00 00 00 00 00 00 0b 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 0b" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 04 00 01 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 00 00 00 00 00 02 22 22" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 0c" },
+  { do = "send", conn = "c", hex = "25 60 95 13 80 00 00 00 00 00 00 00 00 00 00 0d 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 0d" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 11 11" },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R14: a length of zero succeeds inside the export"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 10 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 10 01 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 03" },
+  { do = "expect_file", path = "disk.img", hex = "00", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R14: a READ over 32 MiB is EINVAL"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 33554433 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 02 00 00 01 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 02 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 02 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+]
+
+[[stage.test]]
+name = "R14: a WRITE over 32 MiB closes the connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 02 00 00 01" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: a bad request magic closes the connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 14 00*24" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "flush"
+title = "Make writes durable"
+
+[[stage.test]]
+name = "R15: FLUSH succeeds"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 03 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 01 7a" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 05" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 03 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 06" },
+  { do = "expect_file", path = "disk.img", hex = "7a 00*4095" },
+]
+
+[[stage.test]]
+name = "R15: FUA is accepted on every command"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 01 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 01 7a" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 01 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 7a" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 01 00 03 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03" },
+]
+
+[[stage]]
+id = "zeroes"
+title = "Zero and trim ranges"
+
+[[stage.test]]
+name = "R16: WRITE_ZEROES zeros exactly the range"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "ff", repeat = 8192 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 64 00 00 13 88" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect_file", path = "disk.img", hex = "ff*100 00*5000 ff*3092" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 03 00 06 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 0a" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect_file", path = "disk.img", hex = "00*10 ff*90 00*5000 ff*3092" },
+]
+
+[[stage.test]]
+name = "R16: a long WRITE_ZEROES, with no data on the wire"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "ff", repeat = 4194304 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 40 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 40 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect_file", path = "disk.img", hex = "00", repeat = 4194304 },
+]
+
+[[stage.test]]
+name = "R14: WRITE_ZEROES and TRIM check their range and flags"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "ff", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 0f a0 00 00 00 64" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 1c 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 04 00 00 00 00 00 00 00 02 00 00 00 00 00 00 0f a0 00 00 00 64" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 02 00 04 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 10 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 16 00 00 00 00 00 00 00 03" },
+  { do = "expect_file", path = "disk.img", hex = "ff", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R16: TRIM succeeds"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "ff", repeat = 8192 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 04 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00 00 00 00 10 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 07" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 01 00 04 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 00 00 20 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 08" },
+]
+
+[[stage]]
+id = "read-only"
+title = "Protect an export from writes"
+
+[[stage.test]]
+name = "R17: a read-only export says so and refuses every write"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--read-only"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 0f 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 11 11" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 02 22 22" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 01 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 0f ff 00 00 00 02 22 22" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 01 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 06 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 01 00 00 00 00 00 00 00 03" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 04 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 01 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 05" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 11 11" },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R17: a read-only export needs only read permission on the file"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "set_mode", path = "disk.img", mode = "444" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--read-only"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 0f 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+]
+
+[[stage.test]]
+name = "R17: SLAB_READ_ONLY does the same"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"], env = { SLAB_READ_ONLY = "true" } },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 0f 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage]]
+id = "connections"
+title = "Serve several clients"
+
+[[stage.test]]
+name = "R18: a write on one connection is read on another"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 64 00 00 00 03 78 79 7a" },
+  { do = "expect", conn = "a", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "send", conn = "b", hex = "25 60 95 13 00 00 00 03 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect", conn = "b", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02" },
+  { do = "send", conn = "b", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 64 00 00 00 03" },
+  { do = "expect", conn = "b", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 78 79 7a" },
+]
+
+[[stage.test]]
+name = "R18: a client that stalls does not hold up the others"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "idle" },
+  { do = "expect", conn = "idle", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 64 22*10" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "b", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 c8 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+]
+
+[[stage.test]]
+name = "R18: connections beyond the limit are closed at once"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "d" },
+  { do = "expect", conn = "d", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "d", hex = "00 00 00 03" },
+  { do = "send", conn = "d", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "d", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage]]
+id = "pipeline"
+title = "Work on many requests at once"
+
+[[stage.test]]
+name = "R19: requests are received while a large reply waits"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 33554432 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 02 00 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 01 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 01 00 00 00 01 00 00 00" },
+  { do = "send", conn = "c", hex = "22", repeat = 16777216 },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01", body = "11", repeat = 16777216 }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02" }] },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 01 00 00 00 00 00 00 04" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 22*4" },
+]
+
+[[stage.test]]
+name = "R20: many requests at once, more than may be held, each answered once"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00*100 01*100 02*100 03*100 04*100 05*100 06*100 07*100 08*100 09*100 0a*100 0b*100 0c*100 0d*100 0e*100 0f*100 10*100 11*100 12*100 13*100 14*100 15*100 16*100 17*100 18*100 19*100 1a*100 1b*100 1c*100 1d*100 1e*100 1f*100 20*100 21*100 22*100 23*100 24*100 25*100 26*100 27*100" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--max-inflight", "4"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 0f a0 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 64 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 c8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 01 2c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 01 90 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 01 f4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 06 00 00 00 00 00 00 02 58 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 07 00 00 00 00 00 00 02 bc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 03 20 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 09 00 00 00 00 00 00 03 84 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0a 00 00 00 00 00 00 03 e8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0b 00 00 00 00 00 00 04 4c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 04 b0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0d 00 00 00 00 00 00 05 14 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0e 00 00 00 00 00 00 05 78 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0f 00 00 00 00 00 00 05 dc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 06 40 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 11 00 00 00 00 00 00 06 a4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 12 00 00 00 00 00 00 07 08 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00 00 00 00 07 6c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00 00 00 00 07 d0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 15 00 00 00 00 00 00 08 34 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 16 00 00 00 00 00 00 08 98 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 17 00 00 00 00 00 00 08 fc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 18 00 00 00 00 00 00 09 60 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 19 00 00 00 00 00 00 09 c4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1a 00 00 00 00 00 00 0a 28 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1b 00 00 00 00 00 00 0a 8c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1c 00 00 00 00 00 00 0a f0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1d 00 00 00 00 00 00 0b 54 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1e 00 00 00 00 00 00 0b b8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1f 00 00 00 00 00 00 0c 1c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00 0c 80 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 21 00 00 00 00 00 00 0c e4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 22 00 00 00 00 00 00 0d 48 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 23 00 00 00 00 00 00 0d ac 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 24 00 00 00 00 00 00 0e 10 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 25 00 00 00 00 00 00 0e 74 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 26 00 00 00 00 00 00 0e d8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 27 00 00 00 00 00 00 0f 3c 00 00 00 04" },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 00 00*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 01*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 02*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03 03*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 04 04*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 05 05*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 06 06*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 07 07*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 08 08*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 09 09*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0a 0a*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0b 0b*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0c 0c*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0d 0d*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0e 0e*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0f 0f*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 10 10*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 11 11*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 12 12*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 13 13*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 14 14*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 15 15*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 16 16*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 17 17*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 18 18*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 19 19*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1a 1a*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1b 1b*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1c 1c*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1d 1d*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1e 1e*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1f 1f*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 20 20*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 21 21*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 22 22*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 23 23*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 24 24*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 25 25*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 26 26*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 27 27*4" }] },
+]
+
+[[stage.test]]
+name = "R20: large and small replies are never mixed"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "aa", repeat = 4194304 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 40 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 10 00 00 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 01 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 10 00 00 00 10 00 00 25 60 95 13 00 00 00 03 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01", body = "aa", repeat = 1048576 }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 aa" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03", body = "aa", repeat = 1048576 }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 04" }] },
+]
+
+[[stage.test]]
+name = "R20: a reply does not wait for the next request"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 01 25 60 95 13 00 00" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 00" },
+  { do = "send", conn = "c", hex = "00 00" },
+  { do = "send", conn = "c", hex = "00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 00" },
+]
+
+[[stage.test]]
+name = "R11: DISC waits for everything received before it"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00*100 01*100 02*100 03*100 04*100 05*100 06*100 07*100 08*100 09*100 0a*100 0b*100 0c*100 0d*100 0e*100 0f*100 10*100 11*100 12*100 13*100 14*100 15*100 16*100 17*100 18*100 19*100 1a*100 1b*100 1c*100 1d*100 1e*100 1f*100 20*100 21*100 22*100 23*100 24*100 25*100 26*100 27*100" },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 0f a0 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 64 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 c8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 01 2c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 01 90 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 00 01 f4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 06 00 00 00 00 00 00 02 58 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 07 00 00 00 00 00 00 02 bc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 03 20 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 09 00 00 00 00 00 00 03 84 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0a 00 00 00 00 00 00 03 e8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0b 00 00 00 00 00 00 04 4c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 04 b0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0d 00 00 00 00 00 00 05 14 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0e 00 00 00 00 00 00 05 78 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 0f 00 00 00 00 00 00 05 dc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 06 40 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 11 00 00 00 00 00 00 06 a4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 12 00 00 00 00 00 00 07 08 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00 00 00 00 07 6c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00 00 00 00 07 d0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 15 00 00 00 00 00 00 08 34 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 16 00 00 00 00 00 00 08 98 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 17 00 00 00 00 00 00 08 fc 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 18 00 00 00 00 00 00 09 60 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 19 00 00 00 00 00 00 09 c4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1a 00 00 00 00 00 00 0a 28 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1b 00 00 00 00 00 00 0a 8c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1c 00 00 00 00 00 00 0a f0 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1d 00 00 00 00 00 00 0b 54 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1e 00 00 00 00 00 00 0b b8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 1f 00 00 00 00 00 00 0c 1c 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00 0c 80 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 21 00 00 00 00 00 00 0c e4 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 22 00 00 00 00 00 00 0d 48 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 23 00 00 00 00 00 00 0d ac 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 24 00 00 00 00 00 00 0e 10 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 25 00 00 00 00 00 00 0e 74 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 26 00 00 00 00 00 00 0e d8 00 00 00 04 25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 27 00 00 00 00 00 00 0f 3c 00 00 00 04 25 60 95 13 00 00 00 02 00 00 00 00 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect_unordered", conn = "c", messages = [{ hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 00 00*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01 01*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 02 02*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 03 03*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 04 04*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 05 05*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 06 06*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 07 07*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 08 08*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 09 09*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0a 0a*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0b 0b*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0c 0c*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0d 0d*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0e 0e*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 0f 0f*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 10 10*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 11 11*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 12 12*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 13 13*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 14 14*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 15 15*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 16 16*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 17 17*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 18 18*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 19 19*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1a 1a*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1b 1b*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1c 1c*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1d 1d*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1e 1e*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 1f 1f*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 20 20*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 21 21*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 22 22*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 23 23*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 24 24*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 25 25*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 26 26*4" }, { hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 27 27*4" }] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "timeouts"
+title = "Give up on stalled clients"
+
+[[stage.test]]
+name = "R21: the handshake has a deadline"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "expect_eof", conn = "a", within_ms = 5000 },
+  { do = "expect_eof", conn = "b", within_ms = 5000 },
+]
+
+[[stage.test]]
+name = "R21: a handshake cannot be stretched by trickling options"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 08 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 08 80 00 00 01 00 00 00 00" },
+  { do = "pause", ms = 600 },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 08 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 08 80 00 00 01 00 00 00 00" },
+  { do = "pause", ms = 900 },
+  { do = "expect_eof", conn = "c", within_ms = 2000 },
+]
+
+[[stage.test]]
+name = "R21: an unfinished request is abandoned"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00" },
+  { do = "expect_eof", conn = "a", within_ms = 5000 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "b", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 64 22*10" },
+  { do = "expect_eof", conn = "b", within_ms = 5000 },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]
+
+[[stage.test]]
+name = "R21: between requests an idle client is left alone by default"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "pause", ms = 2000 },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 63 00" },
+]
+
+[[stage.test]]
+name = "R21: --idle-timeout closes an idle connection"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--idle-timeout", "1"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "expect_eof", conn = "c", within_ms = 5000 },
+]
+
+[[stage.test]]
+name = "R21: a client that does not read its reply frees its place"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 33554432 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "1", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 02 00 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 02 00 00 00" },
+  { do = "pause", ms = 4000 },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 02 00 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage]]
+id = "locking"
+title = "Never serve one image twice"
+
+[[stage.test]]
+name = "R22: a second server cannot take a writable image"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "run", args = ["serve", "--port", "{port2}", "--export", "disk=disk.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["disk.img"] } },
+  { do = "run", args = ["serve", "--port", "{port2}", "--export", "disk=disk.img", "--read-only"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["disk.img"] } },
+]
+
+[[stage.test]]
+name = "R22: read-only servers can share an image, but no writer may join"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--read-only"] },
+  { do = "await_stderr", id = "srv", text = "listening on" },
+  { do = "spawn", id = "two", args = ["serve", "--port", "{port2}", "--export", "disk=disk.img", "--read-only"] },
+  { do = "await_stderr", id = "two", text = "listening on" },
+  { do = "run", args = ["serve", "--port", "{port3}", "--export", "disk=disk.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["disk.img"] } },
+]
+
+[[stage.test]]
+name = "R22: one server cannot export the same file twice for writing"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "a=disk.img", "--export", "b=disk.img"], check = { exit = 1, stderr_lacks = ["panicked"], stderr_contains = ["disk.img"] } },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and precedence"
+
+[[stage.test]]
+name = "R23: exports, port and limits come from the file"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 1024 },
+  { do = "write_file", path = "slab.toml", content = "[server]\nport = {port}\nmax_connections = 1\n\n[[export]]\nname = \"disk\"\npath = \"disk.img\"\n\n[[export]]\nname = \"golden\"\npath = \"golden.img\"\nread_only = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "slab.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0c 00 00 00 06 67 6f 6c 64 65 6e 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 04 00 01 0f 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R23: a flag beats the environment, which beats the file"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 1024 },
+  { do = "write_file", path = "slab.toml", content = "[server]\nport = {port}\nmax_connections = 1\n\n[[export]]\nname = \"disk\"\npath = \"disk.img\"\n\n[[export]]\nname = \"golden\"\npath = \"golden.img\"\nread_only = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "slab.toml"], env = { SLAB_PORT = "{port2}", SLAB_CONFIG = "slab.toml" } },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "write_file", path = "other.img", hex = "00", repeat = 1024 },
+  { do = "spawn", id = "two", args = ["serve", "--config", "slab.toml", "--port", "{port3}", "--export", "x=other.img"], env = { SLAB_PORT = "{port4}" } },
+  { do = "connect", conn = "b", port = "{port3}" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "b", hex = "00 00 00 03" },
+  { do = "send", conn = "b", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 07 00 00 00 01 78 00 00" },
+  { do = "expect", conn = "b", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 04 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R23: an export from a flag or the environment replaces the file's"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 1024 },
+  { do = "write_file", path = "slab.toml", content = "[server]\nport = {port}\nmax_connections = 1\n\n[[export]]\nname = \"disk\"\npath = \"disk.img\"\n\n[[export]]\nname = \"golden\"\npath = \"golden.img\"\nread_only = true\n" },
+  { do = "write_file", path = "other.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "slab.toml"], env = { SLAB_EXPORT = "env=other.img" } },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 03 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 02 00 00 00 07 00 00 00 03 65 6e 76 00 03 e8 89 04 55 65 a9 00 00 00 03 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R23: --read-only covers the file's exports too"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 8192 },
+  { do = "write_file", path = "golden.img", hex = "00", repeat = 1024 },
+  { do = "write_file", path = "slab.toml", content = "[server]\nport = {port}\nmax_connections = 1\n\n[[export]]\nname = \"disk\"\npath = \"disk.img\"\n\n[[export]]\nname = \"golden\"\npath = \"golden.img\"\nread_only = true\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "slab.toml", "--read-only"], env = { SLAB_READ_ONLY = "false" } },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 20 00 01 0f 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R23: a bad file is a usage error"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "run", args = ["serve", "--config", "none.toml"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["none.toml"] } },
+  { do = "write_file", path = "slab.toml", content = "[server]\nprot = 1\n" },
+  { do = "run", args = ["serve", "--config", "slab.toml", "--export", "d=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["prot"] } },
+  { do = "write_file", path = "slab.toml", content = "[server]\nport = \"x\"\n" },
+  { do = "run", args = ["serve", "--config", "slab.toml", "--export", "d=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "write_file", path = "slab.toml", content = "[server]\nmax_inflight = 0\n" },
+  { do = "run", args = ["serve", "--config", "slab.toml", "--export", "d=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "write_file", path = "slab.toml", content = "[[export]]\nname = \"d\"\n" },
+  { do = "run", args = ["serve", "--config", "slab.toml"], check = { exit = 2, stderr_lacks = ["panicked"], stderr_contains = ["path"] } },
+  { do = "write_file", path = "slab.toml", content = "[[export]]\nname = \"a=b\"\npath = \"disk.img\"\n" },
+  { do = "run", args = ["serve", "--config", "slab.toml"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R23: values out of range are usage errors"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--max-inflight", "129"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--max-connections", "0"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--port", "{port}", "--export", "disk=disk.img", "--timeout", "0"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--export", "disk=disk.img", "--port", "70000"], check = { exit = 2, stderr_lacks = ["panicked"] } },
+  { do = "run", args = ["serve", "--export", "disk=disk.img"], check = { exit = 2, stderr_lacks = ["panicked"] }, env = { SLAB_PORT = "abc" } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly"
+
+[[stage.test]]
+name = "R24: Ctrl-C closes idle connections and keeps the data"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "00", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "a" },
+  { do = "expect", conn = "a", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "00 00 00 03" },
+  { do = "send", conn = "a", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "a", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "expect", conn = "b", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "a", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 04 6b 65 70 74" },
+  { do = "expect", conn = "a", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "a", within_ms = 3000 },
+  { do = "expect_eof", conn = "b", within_ms = 3000 },
+  { do = "wait", id = "srv", check = { exit = 0, stderr_lacks = ["panicked"] } },
+  { do = "expect_file", path = "disk.img", hex = "6b 65 70 74 00*4092" },
+]
+
+[[stage.test]]
+name = "R24: a reply already owed is delivered in full"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "33", repeat = 33554432 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 02 00 00 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 01 00 00 00" },
+  { do = "pause", ms = 500 },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 200 },
+  { do = "expect", conn = "c", hex = "67 44 66 98 00 00 00 00 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "c", hex = "33", repeat = 16777216 },
+  { do = "expect_eof", conn = "c", within_ms = 3000 },
+  { do = "wait", id = "srv", check = { exit = 0, stderr_lacks = ["panicked"] } },
+]
+
+[[stage.test]]
+name = "R24: a half-received write is dropped"
+steps = [
+  { do = "write_file", path = "disk.img", hex = "11", repeat = 4096 },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--export", "disk=disk.img"] },
+  { do = "connect", conn = "c" },
+  { do = "expect", conn = "c", hex = "4e 42 44 4d 41 47 49 43 49 48 41 56 45 4f 50 54 00 03" },
+  { do = "send", conn = "c", hex = "00 00 00 03" },
+  { do = "send", conn = "c", hex = "49 48 41 56 45 4f 50 54 00 00 00 07 00 00 00 0a 00 00 00 04 64 69 73 6b 00 00" },
+  { do = "expect", conn = "c", hex = "00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0c 00 00 00 00 00 00 00 00 10 00 01 6d 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 03 00 00 00 0e 00 03 00 00 00 01 00 00 10 00 02 00 00 00 00 03 e8 89 04 55 65 a9 00 00 00 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "c", hex = "25 60 95 13 00 00 00 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 64 22*10" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { exit = 0, stderr_lacks = ["panicked"] } },
+  { do = "expect_file", path = "disk.img", hex = "11", repeat = 4096 },
+]

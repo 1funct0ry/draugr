@@ -1,0 +1,29 @@
+[package]
+name = "draugr-harness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "draugr-test"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+crc32fast = "1.5.6"
+flate2 = "1.1.11"
+hmac = "0.13.0"
+md-5 = "0.11.0"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+socket2 = { version = "0.6.7", features = ["all"] }
+tempfile = "3.27.0"
+thiserror = "2.0.24"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+toml = "1.2.3"

@@ -1,0 +1,1566 @@
+name = "File transfer"
+
+[[stage]]
+id = "checksum"
+title = "Checksum a file"
+
+[[stage.test]]
+name = "R34: --help lists the sum command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["sum"] } },
+]
+
+[[stage.test]]
+name = "R34: --version names the program"
+steps = [
+  { do = "run", args = ["--version"], check = { stdout_contains = ["ferry"] } },
+]
+
+[[stage.test]]
+name = "R32: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: the check value of CRC-32"
+steps = [
+  { do = "write_file", path = "nine.txt", content = "123456789" },
+  { do = "run", args = ["sum", "nine.txt"], check = { stdout = "cbf43926 9 nine.txt\n" } },
+]
+
+[[stage.test]]
+name = "R1: an empty file"
+steps = [
+  { do = "write_file", path = "empty", content = "" },
+  { do = "run", args = ["sum", "empty"], check = { stdout = "00000000 0 empty\n" } },
+]
+
+[[stage.test]]
+name = "R1: binary data, and only the last component of the path is printed"
+steps = [
+  { do = "write_file", path = "some/folder/b.bin", hex = "00 ff" },
+  { do = "run", args = ["sum", "some/folder/b.bin"], check = { stdout = "6cdbfd72 2 b.bin\n" } },
+]
+
+[[stage.test]]
+name = "R1, R2: a file much larger than one read"
+steps = [
+  { do = "write_file", path = "big.bin", hex = "00 01 02 03 04 05 06 07", repeat = 100000 },
+  { do = "run", args = ["sum", "big.bin"], check = { stdout = "c8ce117f 800000 big.bin\n" } },
+]
+
+[[stage.test]]
+name = "R3: a missing file is named in the error"
+steps = [
+  { do = "run", args = ["sum", "nope.bin"], check = { exit = 1, stdout = "", stderr_contains = ["nope.bin"] } },
+]
+
+[[stage.test]]
+name = "R3: a folder is not a file"
+steps = [
+  { do = "make_dir", path = "folder" },
+  { do = "run", args = ["sum", "folder"], check = { exit = 1, stdout = "", stderr_contains = ["folder"] } },
+]
+
+[[stage]]
+id = "list"
+title = "Speak in frames"
+
+[[stage.test]]
+name = "R34: --help lists the list command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["list"] } },
+]
+
+[[stage.test]]
+name = "R4, R10: the request is exact and each entry is a line"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74 23 00 00 00 0c 00 00 00 00 00 00 00 00 7a 65 72 6f 22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "6 hello.txt\n0 zero\n" } },
+]
+
+[[stage.test]]
+name = "R5: frames arriving in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "00 00 11 00 00 00 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "00 00 00 06 68 65 6c 6c 6f 2e 74 78 74 23 00 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "00 0c 00 00 00 00 00 00 00 00 7a 65 72 6f 22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "6 hello.txt\n0 zero\n" } },
+]
+
+[[stage.test]]
+name = "R10: an empty folder prints nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R10: control characters and bad UTF-8 become question marks"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00 00 00 10 00 00 00 00 00 00 00 01 61 1b 5b 32 4a 0a ff 7a 22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "1 a?[2J??z\n" } },
+]
+
+[[stage.test]]
+name = "R6: an ERROR frame shows the server's message"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "7f 00 00 00 0d 08 73 65 72 76 65 72 20 65 72 72 6f 72" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["server error"] } },
+]
+
+[[stage.test]]
+name = "R6: an unfamiliar code and message are shown too"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "7f 00 00 00 0d c8 64 69 73 6b 20 6f 6e 20 66 69 72 65" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["disk on fire"] } },
+]
+
+[[stage.test]]
+name = "R7: a stream that ends before DONE"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R7: a stream that ends inside a frame"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00 00 00 11 00 00 00" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R9: an unknown frame type"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "55 00 00 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R9: a frame that is not allowed here"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R9: a wrong length"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "22 00 00 00 01 78" },
+  { do = "wait", id = "cli", check = { exit = 1 } },
+]
+
+[[stage.test]]
+name = "R9: an oversized length is refused from the header"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "23 00 01 00 01" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["too large"] } },
+]
+
+[[stage.test]]
+name = "R8: a silent server times out"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R8: nothing listening is reported with the address"
+steps = [
+  { do = "run", args = ["list", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R32: a port of 0 is a usage error"
+steps = [
+  { do = "run", args = ["list", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R32: a timeout of 0 is a usage error"
+steps = [
+  { do = "run", args = ["list", "--timeout", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "get"
+title = "Download a file"
+
+[[stage.test]]
+name = "R11: a name that leaves the folder is a usage error"
+steps = [
+  { do = "run", args = ["get", "../hello.txt"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R11: a hidden name is a usage error"
+steps = [
+  { do = "run", args = ["get", ".hidden"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R11: a name of 256 bytes is a usage error"
+steps = [
+  { do = "run", args = ["get", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R4, R12: the file is saved under its name"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+  { do = "expect_file", path = "hello.txt", content = "hello\n" },
+  { do = "expect_dir", path = ".", entries = ["hello.txt"] },
+]
+
+[[stage.test]]
+name = "R5, R12: several DATA frames, arriving in pieces"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "00 03 68 65 6c 10 00 00 00 03 6c" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "s", hex = "6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+  { do = "expect_file", path = "hello.txt", content = "hello\n" },
+]
+
+[[stage.test]]
+name = "R12: --output chooses the path, and the name printed stays"
+steps = [
+  { do = "make_dir", path = "out" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "-o", "out/copy", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+  { do = "expect_file", path = "out/copy", content = "hello\n" },
+  { do = "expect_dir", path = "out", entries = ["copy"] },
+  { do = "expect_dir", path = ".", entries = ["out"] },
+]
+
+[[stage.test]]
+name = "R12: an empty file"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "zero", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 04 7a 65 72 6f" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 00 11 00 00 00 04 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "00000000 0 zero\n" } },
+  { do = "expect_file", path = "zero", content = "" },
+]
+
+[[stage.test]]
+name = "R6, R14: a refusal leaves nothing behind"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "nope", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 04 6e 6f 70 65" },
+  { do = "send", conn = "s", hex = "7f 00 00 00 0a 03 6e 6f 74 20 66 6f 75 6e 64" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["not found"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R8: the timeout is for each wait, not the whole transfer"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 02 68 65" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", hex = "10 00 00 00 02 6c 6c" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "s", hex = "10 00 00 00 02 6f 0a" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "s", hex = "11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+]
+
+[[stage.test]]
+name = "R8, R14: a stalled download times out and leaves nothing"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 02 68 65" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage]]
+id = "verify"
+title = "Never leave a broken file"
+
+[[stage.test]]
+name = "R13, R14: a wrong checksum"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 7b f2 91 2b" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["checksum mismatch"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R13, R14: fewer bytes than announced"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 07 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["size mismatch"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R13, R14: more bytes than announced"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 05 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["size mismatch"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R7, R14: a truncated download"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 02 68 65" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["connection closed"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R6, R14: an ERROR part way through"
+steps = [
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 02 68 65 7f 00 00 00 0d 08 73 65 72 76 65 72 20 65 72 72 6f 72" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["server error"] } },
+  { do = "expect_dir", path = ".", entries = [] },
+]
+
+[[stage.test]]
+name = "R15: an existing file is not replaced, and nothing is asked for"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "old" },
+  { do = "run", args = ["get", "hello.txt", "--port", "{port}"], check = { exit = 1, stderr_contains = ["already exists"] } },
+  { do = "expect_file", path = "hello.txt", content = "old" },
+]
+
+[[stage.test]]
+name = "R14, R15: --force replaces the file only when the new one is complete"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "old" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--force", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 02 68 65" },
+  { do = "pause", ms = 300 },
+  { do = "expect_file", path = "hello.txt", content = "old" },
+  { do = "send", conn = "s", hex = "10 00 00 00 04 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+  { do = "expect_file", path = "hello.txt", content = "hello\n" },
+  { do = "expect_dir", path = ".", entries = ["hello.txt"] },
+]
+
+[[stage.test]]
+name = "R14: a failed --force download keeps the old file"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "old" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["get", "hello.txt", "--force", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 00 00 00 00" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["checksum mismatch"] } },
+  { do = "expect_file", path = "hello.txt", content = "old" },
+  { do = "expect_dir", path = ".", entries = ["hello.txt"] },
+]
+
+[[stage]]
+id = "put"
+title = "Upload a file"
+
+[[stage.test]]
+name = "R34: --help lists the put command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["put"] } },
+]
+
+[[stage.test]]
+name = "R11: an invalid --name is a usage error"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "run", args = ["put", "hello.txt", "--name", "a/b"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R11: a hidden file needs another name"
+steps = [
+  { do = "write_file", path = ".env", content = "x" },
+  { do = "run", args = ["put", ".env"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R17: a missing file fails before connecting"
+steps = [
+  { do = "run", args = ["put", "nope.bin", "--port", "{port}"], check = { exit = 1, stderr_contains = ["nope.bin"] } },
+]
+
+[[stage.test]]
+name = "R17: a folder cannot be uploaded"
+steps = [
+  { do = "make_dir", path = "folder" },
+  { do = "run", args = ["put", "folder", "--port", "{port}"], check = { exit = 1, stderr_contains = ["folder"] } },
+]
+
+[[stage.test]]
+name = "R4, R16: the whole conversation"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 hello.txt\n" } },
+]
+
+[[stage.test]]
+name = "R16: --name sets the name on the server"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--name", "greeting", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 10 00 00 00 00 00 00 00 06 67 72 65 65 74 69 6e 67" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "363a3020 6 greeting\n" } },
+]
+
+[[stage.test]]
+name = "R16: an empty file has no DATA frame"
+steps = [
+  { do = "write_file", path = "zero", content = "" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "zero", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 0c 00 00 00 00 00 00 00 00 7a 65 72 6f" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "11 00 00 00 04 00 00 00 00" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "00000000 0 zero\n" } },
+]
+
+[[stage.test]]
+name = "R16: a large file goes in frames of 65536 bytes"
+steps = [
+  { do = "write_file", path = "large", content = "0123456789abcdef", repeat = 4375 },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "large", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 0d 00 00 00 00 00 01 11 70 6c 61 72 67 65" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "10 00 01 00 00" },
+  { do = "expect", conn = "s", data = "0123456789abcdef", repeat = 4096 },
+  { do = "expect", conn = "s", hex = "10 00 00 11 70" },
+  { do = "expect", conn = "s", data = "0123456789abcdef", repeat = 279 },
+  { do = "expect", conn = "s", hex = "11 00 00 00 04 89 aa 57 ba" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "89aa57ba 70000 large\n" } },
+]
+
+[[stage.test]]
+name = "R6, R16: a refusal arrives before any data is sent"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "7f 00 00 00 0f 04 61 6c 72 65 61 64 79 20 65 78 69 73 74 73" },
+  { do = "expect_eof", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["already exists"] } },
+]
+
+[[stage.test]]
+name = "R6: an error instead of DONE"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "send", conn = "s", hex = "7f 00 00 00 12 06 63 68 65 63 6b 73 75 6d 20 6d 69 73 6d 61 74 63 68" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["checksum mismatch"] } },
+]
+
+[[stage.test]]
+name = "R7: a server that closes instead of saying DONE"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "send", conn = "s", hex = "20 00 00 00 00" },
+  { do = "expect", conn = "s", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "cli", check = { exit = 1, stdout = "", stderr_contains = ["connection closed"] } },
+]
+
+[[stage.test]]
+name = "R8: no READY in time"
+steps = [
+  { do = "write_file", path = "hello.txt", content = "hello\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["put", "hello.txt", "--timeout", "1", "--port", "{port}"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage]]
+id = "serve-list"
+title = "Serve a listing"
+
+[[stage.test]]
+name = "R34: --help lists the serve command"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve"] } },
+]
+
+[[stage.test]]
+name = "R18: a missing folder is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--dir", "nope", "--port", "0"], check = { exit = 2, stderr_contains = ["nope"] } },
+]
+
+[[stage.test]]
+name = "R18: a file is not a folder"
+steps = [
+  { do = "write_file", path = "f", content = "" },
+  { do = "run", args = ["serve", "--dir", "f", "--port", "0"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R18: a port already in use is reported"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "listen", id = "l" },
+  { do = "run", args = ["serve", "--dir", "srv", "--port", "{port}"], check = { exit = 1, stderr_contains = ["127.0.0.1:{port}"] } },
+]
+
+[[stage.test]]
+name = "R21: an empty folder"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R21: files only, sorted by name"
+steps = [
+  { do = "write_file", path = "srv/zero", content = "" },
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "write_file", path = "srv/B", content = "bb" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "symlink", path = "srv/link", target = "{dir}/srv/hello.txt" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "23 00 00 00 09 00 00 00 00 00 00 00 02 42 23 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74 23 00 00 00 0c 00 00 00 00 00 00 00 00 7a 65 72 6f 22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R5: a request arriving in pieces"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "a", hex = "59 01 01 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "a", hex = "00 00 00" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: a web browser is turned away"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "47 45 54 20 2f 20 48 54 54 50 2f 31 2e 31 0d 0a 0d 0a" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: version 2 is not spoken"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 02 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: an unknown frame type"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 55 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: DATA before any request"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 10 00 00 00 01 78" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: LIST with a payload"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 01 78" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: a GET with no name"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: a name of 256 bytes is a wrong length"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 01 00 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R19: a PUT too short to hold a name"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 08 00 00 00 00 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R9, R19: an oversized length is refused from the header"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 01 00 01" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R20: unread input does not destroy the reply"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 55 00 00 00 00" },
+  { do = "send", conn = "a", data = "0123456789abcdef", repeat = 4096 },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R31: the server carries on after a bad client"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 55 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "close", conn = "b" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "c", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R32: --max-connections 0 is a usage error"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "run", args = ["serve", "--dir", "srv", "--port", "0", "--max-connections", "0"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "serve-get"
+title = "Serve downloads"
+
+[[stage.test]]
+name = "R22: a file is sent with its size and checksum"
+steps = [
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: an empty file"
+steps = [
+  { do = "write_file", path = "srv/zero", content = "" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 04 7a 65 72 6f" },
+  { do = "expect", conn = "a", hex = "21 00 00 00 08 00 00 00 00 00 00 00 00 11 00 00 00 04 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: spaces and non-ASCII letters are fine"
+steps = [
+  { do = "write_file", path = "srv/na\u00efve file", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 0b 6e 61 c3 af 76 65 20 66 69 6c 65" },
+  { do = "expect", conn = "a", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: a large file goes in frames of 65536 bytes"
+steps = [
+  { do = "write_file", path = "srv/large", content = "0123456789abcdef", repeat = 4375 },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 05 6c 61 72 67 65" },
+  { do = "expect", conn = "a", hex = "21 00 00 00 08 00 00 00 00 00 01 11 70 10 00 01 00 00" },
+  { do = "expect", conn = "a", data = "0123456789abcdef", repeat = 4096 },
+  { do = "expect", conn = "a", hex = "10 00 00 11 70" },
+  { do = "expect", conn = "a", data = "0123456789abcdef", repeat = 279 },
+  { do = "expect", conn = "a", hex = "11 00 00 00 04 89 aa 57 ba" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: a missing file"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 04 6e 6f 70 65" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 03 6e 6f 74 20 66 6f 75 6e 64" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22: a folder is not found"
+steps = [
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 03 73 75 62" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 03 6e 6f 74 20 66 6f 75 6e 64" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R22, R23: a symbolic link out of the folder is not followed"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "make_dir", path = "srv" },
+  { do = "symlink", path = "srv/link", target = "{dir}/secret" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 04 6c 69 6e 6b" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 03 6e 6f 74 20 66 6f 75 6e 64" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a path above the folder is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 09 2e 2e 2f 73 65 63 72 65 74" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a path with a slash is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 09 73 75 62 2f 69 6e 6e 65 72" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a backslash is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 03 61 5c 62" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a hidden file is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 07 2e 68 69 64 64 65 6e" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: two dots is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 02 2e 2e" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: a control character is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 03 61 0a 62" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R23: bytes that are not UTF-8 is a bad name"
+steps = [
+  { do = "write_file", path = "secret", content = "s3cret" },
+  { do = "write_file", path = "srv/.hidden", content = "x" },
+  { do = "write_file", path = "srv/sub/inner", content = "x" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 02 00 00 00 02 61 ff" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R12, R22: your client downloads from your server"
+steps = [
+  { do = "write_file", path = "srv/large", content = "0123456789abcdef", repeat = 20000 },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "probe" },
+  { do = "close", conn = "probe" },
+  { do = "run", args = ["get", "large", "-o", "copy", "--port", "{port}"], check = { stdout = "41a33f0a 320000 large\n" } },
+  { do = "expect_file", path = "copy", content = "0123456789abcdef", repeat = 20000 },
+]
+
+[[stage]]
+id = "serve-put"
+title = "Accept uploads"
+
+[[stage.test]]
+name = "R24, R25: an upload is stored"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0d 00 00 00 00 00 00 00 02 62 2e 62 69 6e" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 00 ff 11 00 00 00 04 6c db fd 72" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_file", path = "srv/b.bin", hex = "00 ff" },
+  { do = "expect_dir", path = "srv", entries = ["b.bin"] },
+]
+
+[[stage.test]]
+name = "R25: an empty upload"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0c 00 00 00 00 00 00 00 00 7a 65 72 6f" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "11 00 00 00 04 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_file", path = "srv/zero", content = "" },
+]
+
+[[stage.test]]
+name = "R5, R25: frames split across reads"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "a", hex = "00 00 03 68 65 6c 10 00" },
+  { do = "pause", ms = 150 },
+  { do = "send", conn = "a", hex = "00 00 03 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_file", path = "srv/hello.txt", content = "hello\n" },
+]
+
+[[stage.test]]
+name = "R25: the file is not visible until it is complete"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 03 68 65 6c" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "b", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "a", hex = "10 00 00 00 03 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = ["hello.txt"] },
+]
+
+[[stage.test]]
+name = "R26: a wrong checksum"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 7b f2 91 2b" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 12 06 63 68 65 63 6b 73 75 6d 20 6d 69 73 6d 61 74 63 68" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R26: fewer bytes than announced"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 07 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0e 07 73 69 7a 65 20 6d 69 73 6d 61 74 63 68" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R26: more bytes than announced"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 05 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0e 07 73 69 7a 65 20 6d 69 73 6d 61 74 63 68" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R19, R26: a request in the middle of an upload"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 68 65 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 01 70 72 6f 74 6f 63 6f 6c 20 65 72 72 6f 72" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R26: a lost connection leaves nothing"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 03 68 65 6c" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R23, R24: nothing is written outside the folder"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 01 2e 2e 2f 65 73 63 61 70 65" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = ".", entries = ["srv"] },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R24: the size limit is checked before any data"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--max-size", "10"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0b 00 00 00 00 00 00 00 0b 62 69 67" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 05 74 6f 6f 20 6c 61 72 67 65" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01 03 00 00 00 0c 00 00 00 00 00 00 00 0a 66 69 74 73" },
+  { do = "expect", conn = "b", hex = "20 00 00 00 00" },
+  { do = "expect_dir", path = ".", entries = ["srv"] },
+]
+
+[[stage.test]]
+name = "R24: a name is checked before a size"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--max-size", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0a 00 00 00 00 00 00 00 02 2e 78" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 09 02 62 61 64 20 6e 61 6d 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24: a size is checked before existence"
+steps = [
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--max-size", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 02 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 05 74 6f 6f 20 6c 61 72 67 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R24, R27: an existing file is kept"
+steps = [
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 02 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 04 61 6c 72 65 61 64 79 20 65 78 69 73 74 73" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_file", path = "srv/hello.txt", content = "hello\n" },
+]
+
+[[stage.test]]
+name = "R24: a folder of that name also counts"
+steps = [
+  { do = "make_dir", path = "srv/sub" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0b 00 00 00 00 00 00 00 02 73 75 62" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0f 04 61 6c 72 65 61 64 79 20 65 78 69 73 74 73" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R27: the second of two uploads to finish is refused"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "b", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "send", conn = "b", hex = "10 00 00 00 06 6a 65 6c 6c 6f 0a 11 00 00 00 04 7b f2 91 2b" },
+  { do = "expect", conn = "b", hex = "7f 00 00 00 0f 04 61 6c 72 65 61 64 79 20 65 78 69 73 74 73" },
+  { do = "expect_eof", conn = "b" },
+  { do = "expect_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "expect_dir", path = "srv", entries = ["hello.txt"] },
+]
+
+[[stage.test]]
+name = "R16, R25: your client uploads to your server"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "write_file", path = "large", content = "0123456789abcdef", repeat = 20000 },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "probe" },
+  { do = "close", conn = "probe" },
+  { do = "run", args = ["put", "large", "--name", "copy", "--port", "{port}"], check = { stdout = "41a33f0a 320000 copy\n" } },
+  { do = "expect_file", path = "srv/copy", content = "0123456789abcdef", repeat = 20000 },
+  { do = "expect_dir", path = "srv", entries = ["copy"] },
+]
+
+[[stage]]
+id = "limits"
+title = "Survive bad clients"
+
+[[stage.test]]
+name = "R28: idle clients do not delay others"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "i1" },
+  { do = "send", conn = "i1", hex = "46 52 59 01" },
+  { do = "connect", conn = "i2" },
+  { do = "send", conn = "i2", hex = "46 52 59 01" },
+  { do = "connect", conn = "i3" },
+  { do = "send", conn = "i3", hex = "46 52 59 01" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R28: a stalled upload does not delay a download"
+steps = [
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 0d 00 00 00 00 00 00 00 06 6f 74 68 65 72" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01 02 00 00 00 09 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "b", hex = "21 00 00 00 08 00 00 00 00 00 00 00 06 10 00 00 00 06 68 65 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R29: connections over the limit are closed, and places are freed"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--max-connections", "2"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01" },
+  { do = "pause", ms = 300 },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 500 },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "d", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "d" },
+]
+
+[[stage.test]]
+name = "R30: a silent client is dropped"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 1500 },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R30: the preamble and request share one deadline"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--timeout", "1", "--max-connections", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "a", hex = "52" },
+  { do = "pause", ms = 700 },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "b", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "b" },
+]
+
+[[stage.test]]
+name = "R26, R30: a stalled upload is dropped and removed"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 68 65" },
+  { do = "pause", ms = 1500 },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_dir", path = "srv", entries = [] },
+]
+
+[[stage.test]]
+name = "R30: a slow upload that keeps moving is not dropped"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}", "--timeout", "1"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 68 65" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 6c 6c" },
+  { do = "pause", ms = 700 },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 6f 0a" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "a", hex = "11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_file", path = "srv/hello.txt", content = "hello\n" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and environment"
+
+[[stage.test]]
+name = "R32: serve takes its settings from the file"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "write_file", path = "ferry.toml", content = "[server]\nport = {port}\ndir = \"srv\"\nmax_size = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "ferry.toml"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 09 00 00 00 00 00 00 00 02 78" },
+  { do = "expect", conn = "a", hex = "7f 00 00 00 0a 05 74 6f 6f 20 6c 61 72 67 65" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R32: FERRY_CONFIG names the file"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "write_file", path = "ferry.toml", content = "[server]\nport = {port}\ndir = \"srv\"\nmax_size = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { FERRY_CONFIG = "ferry.toml" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R32: the environment beats the file"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "write_file", path = "ferry.toml", content = "[server]\nport = {port}\ndir = \"srv\"\nmax_size = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "ferry.toml"], env = { FERRY_MAX_SIZE = "100" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 09 00 00 00 00 00 00 00 02 78" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R32: a flag beats the environment"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "write_file", path = "ferry.toml", content = "[server]\nport = {port}\ndir = \"srv\"\nmax_size = 1\n" },
+  { do = "spawn", id = "srv", args = ["serve", "--config", "ferry.toml", "--max-size", "100"], env = { FERRY_MAX_SIZE = "1" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 09 00 00 00 00 00 00 00 02 78" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R32: serve reads FERRY_DIR and FERRY_PORT"
+steps = [
+  { do = "write_file", path = "srv/hello.txt", content = "hello\n" },
+  { do = "spawn", id = "srv", args = ["serve"], env = { FERRY_DIR = "srv", FERRY_PORT = "{port}" } },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "23 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74 22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R32: the client takes its port from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ntimeout = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "expect", conn = "s", hex = "46 52 59 01 01 00 00 00 00" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R32: the client takes its timeout from the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ntimeout = 1\n" },
+  { do = "listen", id = "l" },
+  { do = "spawn", id = "cli", args = ["list", "--config", "c.toml"] },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "wait", id = "cli", check = { exit = 1, stderr_contains = ["timed out"] } },
+]
+
+[[stage.test]]
+name = "R32: FERRY_PORT overrides the file"
+steps = [
+  { do = "write_file", path = "c.toml", content = "[client]\nport = {port}\ntimeout = 1\n" },
+  { do = "listen", id = "l", port = "{port2}" },
+  { do = "spawn", id = "cli", args = ["list", "--config", "c.toml"], env = { FERRY_PORT = "{port2}" } },
+  { do = "accept", conn = "s", on = "l" },
+  { do = "send", conn = "s", hex = "22 00 00 00 00" },
+  { do = "wait", id = "cli", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R32: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ncolour = 1\n" },
+  { do = "run", args = ["list", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["colour"] } },
+]
+
+[[stage.test]]
+name = "R32: an unknown table is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[sevrer]\nport = 1\n" },
+  { do = "run", args = ["list", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["sevrer"] } },
+]
+
+[[stage.test]]
+name = "R32: a value out of range is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\ntimeout = 0\n" },
+  { do = "run", args = ["list", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["timeout"] } },
+]
+
+[[stage.test]]
+name = "R32: a value of the wrong type is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[client]\nport = \"high\"\n" },
+  { do = "run", args = ["list", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["port"] } },
+]
+
+[[stage.test]]
+name = "R32: a server limit out of range is refused"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[server]\nmax_connections = 0\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["max_connections"] } },
+]
+
+[[stage.test]]
+name = "R18, R32: a folder in the file must exist"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "[server]\nport = 0\ndir = \"missing\"\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml"], check = { exit = 2, stderr_contains = ["missing"] } },
+]
+
+[[stage.test]]
+name = "R32: a named file that is missing is an error"
+steps = [
+  { do = "run", args = ["list", "--config", "nope.toml"], check = { exit = 2, stderr_contains = ["nope.toml"] } },
+]
+
+[[stage.test]]
+name = "R32: an invalid environment value is a usage error"
+steps = [
+  { do = "run", args = ["list"], env = { FERRY_PORT = "seventy" }, check = { exit = 2, stderr_contains = ["seventy"] } },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop cleanly on Ctrl-C"
+
+[[stage.test]]
+name = "R18, R33: Ctrl-C exits 0 with nothing on stdout"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port}" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { stdout = "" } },
+]
+
+[[stage.test]]
+name = "R33: an upload in progress is allowed to finish"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "{port}"] },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "46 52 59 01 03 00 00 00 11 00 00 00 00 00 00 00 06 68 65 6c 6c 6f 2e 74 78 74" },
+  { do = "expect", conn = "a", hex = "20 00 00 00 00" },
+  { do = "send", conn = "a", hex = "10 00 00 00 02 68 65" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "a", hex = "10 00 00 00 04 6c 6c 6f 0a 11 00 00 00 04 36 3a 30 20" },
+  { do = "expect", conn = "a", hex = "22 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "srv", check = { } },
+  { do = "expect_file", path = "srv/hello.txt", content = "hello\n" },
+]
+
+[[stage.test]]
+name = "R18, R33: port 0 is accepted and an idle server stops"
+steps = [
+  { do = "make_dir", path = "srv" },
+  { do = "spawn", id = "srv", args = ["serve", "--dir", "srv", "--port", "0"] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:" },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv", check = { } },
+]

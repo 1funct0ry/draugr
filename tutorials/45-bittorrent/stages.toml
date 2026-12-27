@@ -1,0 +1,1950 @@
+name = "BitTorrent client"
+
+[[stage]]
+id = "bencode"
+title = "Decode bencoding"
+
+[[stage.test]]
+name = "R1: integers and strings"
+steps = [
+  { do = "write_file", path = "x", hex = "69 34 32 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "42\n" } },
+  { do = "write_file", path = "x", hex = "69 30 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "0\n" } },
+  { do = "write_file", path = "x", hex = "69 2d 37 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "-7\n" } },
+  { do = "write_file", path = "x", hex = "69 39 32 32 33 33 37 32 30 33 36 38 35 34 37 37 35 38 30 37 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "9223372036854775807\n" } },
+  { do = "write_file", path = "x", hex = "69 2d 39 32 32 33 33 37 32 30 33 36 38 35 34 37 37 35 38 30 38 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "-9223372036854775808\n" } },
+  { do = "write_file", path = "x", hex = "34 3a 73 70 61 6d" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "\"spam\"\n" } },
+  { do = "write_file", path = "x", hex = "30 3a" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "\"\"\n" } },
+  { do = "write_file", path = "x", hex = "35 3a 61 22 62 5c 63" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "\"a\\\"b\\\\c\"\n" } },
+  { do = "write_file", path = "x", hex = "33 3a 00 0a ff" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "0x000aff\n" } },
+  { do = "write_file", path = "x", hex = "32 3a c3 a9" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "0xc3a9\n" } },
+]
+
+[[stage.test]]
+name = "R1: lists and dictionaries"
+steps = [
+  { do = "write_file", path = "x", hex = "6c 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "[]\n" } },
+  { do = "write_file", path = "x", hex = "64 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "{}\n" } },
+  { do = "write_file", path = "x", hex = "6c 34 3a 73 70 61 6d 69 33 65 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "[\"spam\", 3]\n" } },
+  { do = "write_file", path = "x", hex = "64 33 3a 63 6f 77 33 3a 6d 6f 6f 34 3a 65 67 67 73 69 35 65 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "{\"cow\": \"moo\", \"eggs\": 5}\n" } },
+  { do = "write_file", path = "x", hex = "64 31 3a 61 6c 64 31 3a 62 6c 65 65 65 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "{\"a\": [{\"b\": []}]}\n" } },
+]
+
+[[stage.test]]
+name = "R2: broken input"
+steps = [
+  { do = "write_file", path = "x", content = "" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 34 32" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 2d 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "35 3a 73 70 61 6d" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "6c" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "64 33 3a 63 6f 77 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "64 69 31 65 69 32 65 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "78" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "34 73 70 61 6d" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 39 3a 61" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "31 30 30 30 30 30 30 30 30 30 30 30 3a 61" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R2: only the canonical form"
+steps = [
+  { do = "write_file", path = "x", hex = "69 30 33 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 2d 30 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 2d 30 33 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 2b 31 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "30 34 3a 73 70 61 6d" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "64 34 3a 65 67 67 73 69 35 65 33 3a 63 6f 77 33 3a 6d 6f 6f 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "64 31 3a 61 69 31 65 31 3a 61 69 32 65 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R3: limits"
+steps = [
+  { do = "write_file", path = "x", hex = "6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65" },
+  { do = "run", args = ["decode", "x"], check = { stdout = "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]\n" } },
+  { do = "write_file", path = "x", hex = "6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 6c 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 39 32 32 33 33 37 32 30 33 36 38 35 34 37 37 35 38 30 38 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "69 31 65 69 32 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "x", hex = "6c 65 65" },
+  { do = "run", args = ["decode", "x"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "deep", content = "l", repeat = 1000000 },
+  { do = "run", args = ["decode", "deep"], check = { exit = 1, stdout = "" } },
+  { do = "run", args = ["decode", "missing"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "torrent"
+title = "Read a torrent file"
+
+[[stage.test]]
+name = "R4 R6: a single file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["info", "t"], check = { stdout = "name: note.txt\ninfo hash: d3e840bb16b7ddc7f4163f4463ea527c024610ef\npiece length: 8\npieces: 3\nsize: 20\nfiles:\n  20  note.txt\n" } },
+  { do = "write_file", path = "u", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["info", "u"], check = { stdout = "name: note.txt\ninfo hash: d3e840bb16b7ddc7f4163f4463ea527c024610ef\npiece length: 8\npieces: 3\nsize: 20\ntracker: http://127.0.0.1:{port}/announce\nfiles:\n  20  note.txt\n" } },
+]
+
+[[stage.test]]
+name = "R5 R6: several files, and keys you do not know"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 35 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 70 61 74 68 6c 33 3a 73 75 62 35 3a 62 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 70 61 74 68 6c 35 3a 65 6d 70 74 79 65 65 64 36 3a 6c 65 6e 67 74 68 69 36 65 34 3a 70 61 74 68 6c 35 3a 63 2e 74 78 74 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a 67 b4 04 23 0a f8 d0 ec 4e 9c cb 2a fe 83 94 f6 1d a0 24 8d 37 e9 bf ce 01 8f f5 d9 71 5e f3 ae 51 1c 5b 4f 1b 65 a9 b7 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["info", "t"], check = { stdout = "name: album\ninfo hash: ea411178d1e0f24a1367cd21605f325c1c39acb5\npiece length: 8\npieces: 3\nsize: 20\nfiles:\n  5  album/a.txt\n  9  album/sub/b.txt\n  0  album/empty\n  6  album/c.txt\n" } },
+  { do = "write_file", path = "u", hex = "64 37 3a 63 6f 6d 6d 65 6e 74 35 3a 68 65 6c 6c 6f 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 37 3a 70 72 69 76 61 74 65 69 31 65 32 3a 7a 7a 6c 32 3a 00 ff 65 65 65" },
+  { do = "run", args = ["info", "u"], check = { stdout = "name: note.txt\ninfo hash: afca80583f40694505f5e828c013bf11cfc5711e\npiece length: 8\npieces: 3\nsize: 20\nfiles:\n  20  note.txt\n" } },
+]
+
+[[stage.test]]
+name = "R7: inconsistent torrents"
+steps = [
+  { do = "write_file", path = "t0", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t0"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t1", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t1"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t2", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 30 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t2"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t3", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 31 36 37 37 37 32 31 37 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t3"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t4", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 65 65" },
+  { do = "run", args = ["info", "t4"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t5", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 31 39 3a 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 65 65" },
+  { do = "run", args = ["info", "t5"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t6", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 34 30 3a 86 f7 e4 37 fa a5 a7 fc e1 5d 1d dc b9 ea ea ea 37 76 67 b8 86 f7 e4 37 fa a5 a7 fc e1 5d 1d dc b9 ea ea ea 37 76 67 b8 65 65" },
+  { do = "run", args = ["info", "t6"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t7", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t7"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t8", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 30 3a 65 65" },
+  { do = "run", args = ["info", "t8"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t9", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 2d 31 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t9"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t10", hex = "64 34 3a 69 6e 66 6f 64 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t10"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t11", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 65 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t11"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t12", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 69 35 65 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t12"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "u", hex = "64 34 3a 69 6e 66 6f 69 31 65 65" },
+  { do = "run", args = ["info", "u"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "v", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65 6a 75 6e 6b" },
+  { do = "run", args = ["info", "v"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "w", hex = "64 34 3a 69 6e 66 6f 64 34 3a 6e 61 6d 65 31 3a 6e 36 3a 6c 65 6e 67 74 68 69 34 65 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "w"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R7: paths that leave the directory or collide"
+steps = [
+  { do = "write_file", path = "t0", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 32 3a 2e 2e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t0"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t1", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a 2e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t1"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t2", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 30 3a 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t2"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t3", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 33 3a 61 2f 62 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t3"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t4", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 33 3a 61 5c 62 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t4"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t5", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 33 3a 61 00 62 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t5"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t6", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 6e 61 6d 65 31 3a ff 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t6"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t7", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 32 3a 2e 2e 31 3a 78 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t7"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t8", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 34 3a 2f 65 74 63 31 3a 78 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t8"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t9", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 30 3a 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t9"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t10", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t10"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t11", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t11"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t12", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 31 3a 62 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t12"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "t13", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 31 3a 62 65 65 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 31 3a 61 65 65 65 34 3a 6e 61 6d 65 31 3a 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a e2 51 21 72 ab f8 cc 9f 67 fd d4 9e b6 ca cf 2d f7 1b ba d3 65 65" },
+  { do = "run", args = ["info", "t13"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "create"
+title = "Create a torrent file"
+
+[[stage.test]]
+name = "R8: one file"
+steps = [
+  { do = "write_file", path = "note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "run", args = ["create", "note.txt", "--output", "n.torrent"], check = { stdout = "9a8ffa827523815c9470a3edd4c640ea2c55aa16\n" } },
+  { do = "expect_file", path = "n.torrent", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 32 36 32 31 34 34 65 36 3a 70 69 65 63 65 73 32 30 3a ff 07 af 44 f7 66 a7 1e 63 01 b1 3f 8d b3 7d 35 2b c7 5d ad 65 65" },
+  { do = "run", args = ["create", "note.txt", "--output", "m.torrent", "--piece-length", "16384", "--tracker", "http://127.0.0.1:8000/announce"], check = { stdout = "d5731c9be9a1253148245b00b2ed77d90520806c\n" } },
+  { do = "expect_file", path = "m.torrent", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 30 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a 38 30 30 30 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 31 36 33 38 34 65 36 3a 70 69 65 63 65 73 32 30 3a ff 07 af 44 f7 66 a7 1e 63 01 b1 3f 8d b3 7d 35 2b c7 5d ad 65 65" },
+]
+
+[[stage.test]]
+name = "R8: a file of several pieces"
+steps = [
+  { do = "write_file", path = "z.bin", content = "z", repeat = 70000 },
+  { do = "run", args = ["create", "z.bin", "--output", "z.torrent", "--piece-length", "32768"], check = { stdout = "a346227becf1ba6f17e829a73bd1068759938f33\n" } },
+  { do = "expect_file", path = "z.torrent", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 37 30 30 30 30 65 34 3a 6e 61 6d 65 35 3a 7a 2e 62 69 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 33 32 37 36 38 65 36 3a 70 69 65 63 65 73 36 30 3a 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 04 24 5e 81 00 a5 9d a0 1c 64 3f ff f8 69 5c 1d 60 ce db 5f 65 65" },
+]
+
+[[stage.test]]
+name = "R8: a directory, in a fixed order"
+steps = [
+  { do = "write_file", path = "album/b", content = "zzzz" },
+  { do = "write_file", path = "album/a.txt", content = "Z" },
+  { do = "write_file", path = "album/a/x", content = "YYY" },
+  { do = "write_file", path = "album/.hidden", content = "XX" },
+  { do = "symlink", path = "album/link", target = "b" },
+  { do = "run", args = ["create", "album", "--output", "a.torrent"], check = { stdout = "9cf6a4f363957de58a172a57657d09932a98130e\n" } },
+  { do = "expect_file", path = "a.torrent", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 32 65 34 3a 70 61 74 68 6c 37 3a 2e 68 69 64 64 65 6e 65 65 64 36 3a 6c 65 6e 67 74 68 69 33 65 34 3a 70 61 74 68 6c 31 3a 61 31 3a 78 65 65 64 36 3a 6c 65 6e 67 74 68 69 31 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 34 65 34 3a 70 61 74 68 6c 31 3a 62 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 32 36 32 31 34 34 65 36 3a 70 69 65 63 65 73 32 30 3a 16 97 34 ef 7f 7c ec b3 f4 08 f0 42 08 92 cb 0e 80 ce 8f 53 65 65" },
+]
+
+[[stage.test]]
+name = "R8: nothing to share, and a bad piece length"
+steps = [
+  { do = "make_dir", path = "none" },
+  { do = "run", args = ["create", "none", "--output", "o"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "e", content = "" },
+  { do = "run", args = ["create", "e", "--output", "o"], check = { exit = 1, stdout = "" } },
+  { do = "run", args = ["create", "missing", "--output", "o"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "f", content = "hi" },
+  { do = "run", args = ["create", "f", "--output", "o", "--piece-length", "20000"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["create", "f", "--output", "o", "--piece-length", "8192"], check = { exit = 2, stdout = "" } },
+]
+
+[[stage]]
+id = "verify"
+title = "Check data on disk"
+
+[[stage.test]]
+name = "R9: a good and a damaged file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { stdout = "3/3 pieces ok\n" } },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBxBBBCCCC" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { exit = 1, stdout = "bad piece 1\n2/3 pieces ok\n" } },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBB" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { exit = 1, stdout = "bad piece 1\nbad piece 2\n1/3 pieces ok\n" } },
+]
+
+[[stage.test]]
+name = "R9: a missing file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { exit = 1, stdout = "bad piece 0\nbad piece 1\nbad piece 2\n0/3 pieces ok\n" } },
+]
+
+[[stage.test]]
+name = "R9: pieces that cross files"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 35 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 70 61 74 68 6c 33 3a 73 75 62 35 3a 62 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 70 61 74 68 6c 35 3a 65 6d 70 74 79 65 65 64 36 3a 6c 65 6e 67 74 68 69 36 65 34 3a 70 61 74 68 6c 35 3a 63 2e 74 78 74 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a 67 b4 04 23 0a f8 d0 ec 4e 9c cb 2a fe 83 94 f6 1d a0 24 8d 37 e9 bf ce 01 8f f5 d9 71 5e f3 ae 51 1c 5b 4f 1b 65 a9 b7 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/album/a.txt", content = "AAAAA" },
+  { do = "write_file", path = "d/album/sub/b.txt", content = "BBBBBBBBB" },
+  { do = "write_file", path = "d/album/c.txt", content = "CCCCCC" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { stdout = "3/3 pieces ok\n" } },
+  { do = "write_file", path = "d/album/sub/b.txt", content = "BBBBBBBBx" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { exit = 1, stdout = "bad piece 1\n2/3 pieces ok\n" } },
+]
+
+[[stage.test]]
+name = "R9: a longer file, and a large one"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCCtail" },
+  { do = "run", args = ["verify", "t", "--dir", "d"], check = { stdout = "3/3 pieces ok\n" } },
+  { do = "write_file", path = "b", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 37 30 30 30 30 65 34 3a 6e 61 6d 65 37 3a 62 69 67 2e 62 69 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 33 32 37 36 38 65 36 3a 70 69 65 63 65 73 36 30 3a 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 04 24 5e 81 00 a5 9d a0 1c 64 3f ff f8 69 5c 1d 60 ce db 5f 65 65" },
+  { do = "write_file", path = "d/big.bin", content = "z", repeat = 70000 },
+  { do = "run", args = ["verify", "b", "--dir", "d"], check = { stdout = "3/3 pieces ok\n" } },
+]
+
+[[stage]]
+id = "http"
+title = "Ask an HTTP tracker for peers"
+
+[[stage.test]]
+name = "R10 R11: the request, and a compact reply"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 46\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 31 38 3a 7f 00 00 01 {port2_hex} 7f 00 00 01 {port3_hex} 7f 00 00 01 {port2_hex} 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { stdout = "127.0.0.1:{port2}\n127.0.0.1:{port3}\n" } },
+]
+
+[[stage.test]]
+name = "R11: a list reply, unordered keys and no Content-Length"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 35 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 70 61 74 68 6c 33 3a 73 75 62 35 3a 62 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 70 61 74 68 6c 35 3a 65 6d 70 74 79 65 65 64 36 3a 6c 65 6e 67 74 68 69 36 65 34 3a 70 61 74 68 6c 35 3a 63 2e 74 78 74 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a 67 b4 04 23 0a f8 d0 ec 4e 9c cb 2a fe 83 94 f6 1d a0 24 8d 37 e9 bf ce 01 8f f5 d9 71 5e f3 ae 51 1c 5b 4f 1b 65 a9 b7 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%EAA%11x%D1%E0%F2J%13g%CD%21%60_2%5C%1C9%AC%B5&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 36 30 65 35 3a 70 65 65 72 73 6c 64 32 3a 69 70 38 3a 31 30 2e 30 2e 30 2e 37 37 3a 70 65 65 72 20 69 64 32 30 3a 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 34 3a 70 6f 72 74 69 36 38 38 32 65 65 64 32 3a 69 70 31 32 3a 70 65 65 72 2e 69 6e 76 61 6c 69 64 34 3a 70 6f 72 74 69 31 65 65 64 32 3a 69 70 38 3a 31 30 2e 30 2e 30 2e 38 34 3a 70 6f 72 74 69 30 65 65 64 32 3a 69 70 38 3a 31 30 2e 30 2e 30 2e 39 34 3a 70 6f 72 74 69 36 35 35 33 35 65 65 65 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { stdout = "10.0.0.7:6882\n10.0.0.9:65535\n" } },
+]
+
+[[stage.test]]
+name = "R11 R21: unordered keys, sent in pieces"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Le" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", data = "ngth: 30\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 35 3a 70 65 65 72 73 36" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "c", hex = "3a 0a 00 00 01 00 50 38 3a 69 6e 74 65 72 76 61 6c 69 35 65 65" },
+  { do = "wait", id = "p", check = { stdout = "10.0.0.1:80\n" } },
+]
+
+[[stage.test]]
+name = "R12: a failure reason"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 37\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 31 34 3a 66 61 69 6c 75 72 65 20 72 65 61 73 6f 6e 31 35 3a 75 6e 6b 6e 6f 77 6e 20 74 6f 72 72 65 6e 74 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["unknown torrent"] } },
+]
+
+[[stage.test]]
+name = "R12: a bad status"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 404 Not Found\r\nContent-Length: 24\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: a body that is not bencoding"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\n" },
+  { do = "send", conn = "c", hex = "3c 68 74 6d 6c 3e" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: a compact string of the wrong length"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 29\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 65 35 3a 70 65 65 72 73 35 3a 61 62 63 64 65 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: a short body"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port=6881&uploaded=0&downloaded=0&left=20&compact=1&event=started HTTP/1.0\r\n", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 100\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 65" },
+  { do = "close", conn = "c" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R12: nobody there, and no tracker"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["peers", "t"], check = { exit = 1, stdout = "" } },
+  { do = "write_file", path = "u", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["peers", "u"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "udp"
+title = "Ask a UDP tracker for peers"
+
+[[stage.test]]
+name = "R13: connect and announce"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "t", save = "a", len = 98, at = [{ offset = 0, hex = "11 22 33 44 55 66 77 88" }, { offset = 8, hex = "00 00 00 01" }, { offset = 16, hex = "d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 36, hex = "2d 53 48 30 31 30 30 2d" }, { offset = 56, hex = "00*8 00 00 00 00 00 00 00 14 00*8 00 00 00 02 00 00 00 00" }, { offset = 92, hex = "ff ff ff ff 1a e1" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 00 00 07 08 00 00 00 00 00 00 00 01 7f 00 00 01 {port2_hex}", copy = [{ saved = "a", from = 12, len = 4, to = 4 }] },
+  { do = "wait", id = "p", check = { stdout = "127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R13: the port flag, and extra bytes"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t", "--port", "7000"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 de ad", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "t", save = "a", len = 98, at = [{ offset = 0, hex = "11 22 33 44 55 66 77 88" }, { offset = 8, hex = "00 00 00 01" }, { offset = 16, hex = "d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 36, hex = "2d 53 48 30 31 30 30 2d" }, { offset = 56, hex = "00*8 00 00 00 00 00 00 00 14 00*8 00 00 00 02 00 00 00 00" }, { offset = 92, hex = "ff ff ff ff 1b 58" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 00 00 07 08 00 00 00 00 00 00 00 01 7f 00 00 01 {port2_hex} 7f 00 00", copy = [{ saved = "a", from = 12, len = 4, to = 4 }] },
+  { do = "wait", id = "p", check = { stdout = "127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R14: datagrams that do not answer are ignored"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 00 de ad be ef 99*8" },
+  { do = "udp_send", sock = "t", hex = "00*8", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 99*8", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 09 00 00 00 00 99*8", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "t", save = "a", len = 98, at = [{ offset = 0, hex = "11 22 33 44 55 66 77 88" }, { offset = 8, hex = "00 00 00 01" }, { offset = 16, hex = "d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 36, hex = "2d 53 48 30 31 30 30 2d" }, { offset = 56, hex = "00*8 00 00 00 00 00 00 00 14 00*8 00 00 00 02 00 00 00 00" }, { offset = 92, hex = "ff ff ff ff 1a e1" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 00 00 07 08", copy = [{ saved = "a", from = 12, len = 4, to = 4 }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 00 00 07 08 00 00 00 00 00 00 00 01 7f 00 00 01 {port2_hex}", copy = [{ saved = "a", from = 12, len = 4, to = 4 }] },
+  { do = "wait", id = "p", check = { stdout = "127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R14: an error reply"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 03 00 00 00 00 67 6f 20 61 77 61 79", copy = [{ saved = "c", from = 12, len = 4, to = 4 }] },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["go away"] } },
+]
+
+[[stage.test]]
+name = "R15: retransmission"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t", "--tracker-timeout-ms", "300"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_recv", sock = "t", save = "c2", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }], same = { saved = "c", offset = 0, len = 16 } },
+  { do = "udp_send", sock = "t", hex = "00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88", copy = [{ saved = "c2", from = 12, len = 4, to = 4 }] },
+  { do = "udp_recv", sock = "t", save = "a", len = 98, at = [{ offset = 0, hex = "11 22 33 44 55 66 77 88" }, { offset = 8, hex = "00 00 00 01" }, { offset = 16, hex = "d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 36, hex = "2d 53 48 30 31 30 30 2d" }, { offset = 56, hex = "00*8 00 00 00 00 00 00 00 14 00*8 00 00 00 02 00 00 00 00" }, { offset = 92, hex = "ff ff ff ff 1a e1" }] },
+  { do = "udp_recv", sock = "t", save = "a2", len = 98, at = [{ offset = 0, hex = "11 22 33 44 55 66 77 88" }, { offset = 8, hex = "00 00 00 01" }, { offset = 16, hex = "d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 36, hex = "2d 53 48 30 31 30 30 2d" }, { offset = 56, hex = "00*8 00 00 00 00 00 00 00 14 00*8 00 00 00 02 00 00 00 00" }, { offset = 92, hex = "ff ff ff ff 1a e1" }] },
+  { do = "udp_send", sock = "t", hex = "00 00 00 01 00 00 00 00 00 00 07 08 00 00 00 00 00 00 00 01 7f 00 00 01 {port2_hex}", copy = [{ saved = "a2", from = 12, len = 4, to = 4 }] },
+  { do = "wait", id = "p", check = { stdout = "127.0.0.1:{port2}\n" } },
+]
+
+[[stage.test]]
+name = "R15: giving up"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 32 31 3a 75 64 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "udp_bind", sock = "t" },
+  { do = "spawn", id = "p", args = ["peers", "t", "--tracker-timeout-ms", "300", "--tracker-retries", "1"] },
+  { do = "udp_recv", sock = "t", save = "c", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "udp_recv", sock = "t", save = "c2", len = 16, at = [{ offset = 0, hex = "00 00 04 17 27 10 19 80 00 00 00 00" }] },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "" } },
+  { do = "udp_expect_silence", sock = "t", ms = 200 },
+]
+
+[[stage]]
+id = "handshake"
+title = "Handshake and show interest"
+
+[[stage.test]]
+name = "R16 R17: handshake, bitfield, interested"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+]
+
+[[stage.test]]
+name = "R17: have makes you interested, once"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 05 04 00 00 00 02" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R17: a peer with nothing"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 00" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect_silence", conn = "a", ms = 500 },
+]
+
+[[stage.test]]
+name = "R16 R26: the wrong info hash"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R16: the wrong protocol"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", data = "HTTP/1.1 400 Bad Request\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R16: a connection to yourself"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 00*20", copy = [{ saved = "hs_a", from = 48, len = 20, to = 48 }] },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R21: a handshake in three parts"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61 00 00 00 02 05 80" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+]
+
+[[stage.test]]
+name = "R16 R26: nothing listening, a silent peer"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"], check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+  { do = "listen", id = "L", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port3}", "--connect-timeout-ms", "500"] },
+  { do = "accept", conn = "a", on = "L" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage]]
+id = "download"
+title = "Download from one peer"
+
+[[stage.test]]
+name = "R18 R19: a whole file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R18: the pipeline is refilled"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--pipeline", "2"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R21: split and joined messages"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0 00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 11 07 00 00 00 01 00 00" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 00 42 42 42 42 42 42 42 42 00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R18 R19: blocks of 16384 bytes"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 37 30 30 30 30 65 34 3a 6e 61 6d 65 37 3a 62 69 67 2e 62 69 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 33 32 37 36 38 65 36 3a 70 69 65 63 65 73 36 30 3a 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 04 24 5e 81 00 a5 9d a0 1c 64 3f ff f8 69 5c 1d 60 ce db 5f 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 0d 06 00 00 00 00 00 00 40 00 00 00 40 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 40 00 00 00 00 0d 06 00 00 00 01 00 00 40 00 00 00 40 00 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 11 70" },
+  { do = "send", conn = "a", hex = "00 00 40 09 07 00 00 00 00 00 00 40 00" },
+  { do = "send", conn = "a", data = "z", repeat = 16384 },
+  { do = "send", conn = "a", hex = "00 00 40 09 07 00 00 00 00 00 00 00 00" },
+  { do = "send", conn = "a", data = "z", repeat = 16384 },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 40 09 07 00 00 00 01 00 00 00 00" },
+  { do = "send", conn = "a", data = "z", repeat = 16384 },
+  { do = "send", conn = "a", hex = "00 00 40 09 07 00 00 00 01 00 00 40 00" },
+  { do = "send", conn = "a", data = "z", repeat = 16384 },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "a", hex = "00 00 11 79 07 00 00 00 02 00 00 00 00" },
+  { do = "send", conn = "a", data = "z", repeat = 4464 },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded big.bin: 70000 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/big.bin", content = "z", repeat = 70000 },
+]
+
+[[stage.test]]
+name = "R19: several files"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 35 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 70 61 74 68 6c 33 3a 73 75 62 35 3a 62 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 70 61 74 68 6c 35 3a 65 6d 70 74 79 65 65 64 36 3a 6c 65 6e 67 74 68 69 36 65 34 3a 70 61 74 68 6c 35 3a 63 2e 74 78 74 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a 67 b4 04 23 0a f8 d0 ec 4e 9c cb 2a fe 83 94 f6 1d a0 24 8d 37 e9 bf ce 01 8f f5 d9 71 5e f3 ae 51 1c 5b 4f 1b 65 a9 b7 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 ea 41 11 78 d1 e0 f2 4a 13 67 cd 21 60 5f 32 5c 1c 39 ac b5" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 ea 41 11 78 d1 e0 f2 4a 13 67 cd 21 60 5f 32 5c 1c 39 ac b5 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 42 42 42" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 43 43" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded album: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/album/a.txt", content = "AAAAA" },
+  { do = "expect_file", path = "d/album/sub/b.txt", content = "BBBBBBBBB" },
+  { do = "expect_file", path = "d/album/empty", content = "" },
+  { do = "expect_file", path = "d/album/c.txt", content = "CCCCCC" },
+]
+
+[[stage]]
+id = "robust"
+title = "Survive a bad peer"
+
+[[stage.test]]
+name = "R20: an enormous length"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 01 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: the largest length there is"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "ff ff ff ff" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a have of the wrong length"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 03 04 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a choke with a payload"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a have out of range"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 05 04 00 00 00 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a spare bit set"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e1" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a bitfield too long"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 03 05 e0 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a second bitfield"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 80" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a late bitfield"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 80" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: a block of the wrong size"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 00 00 00 00 00 41 41 41 41" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R20: what to ignore"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 03 14 00 01" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 01 03" },
+  { do = "send", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage]]
+id = "resume"
+title = "Resume a download"
+
+[[stage.test]]
+name = "R22: only the missing pieces are asked for"
+steps = [
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAAxxxxxxxxCCCC" },
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n", stderr_contains = ["resuming: 2 of 3 pieces present"] } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R22: a short file"
+steps = [
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBB" },
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42 00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R17 R22: a peer with only what you have"
+steps = [
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAA" },
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 80 00 00 00 01 01" },
+  { do = "expect_silence", conn = "a", ms = 500 },
+]
+
+[[stage.test]]
+name = "R22: nothing left to do"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCCextra" },
+  { do = "run", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"], check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage]]
+id = "swarm"
+title = "Many peers at once"
+
+[[stage.test]]
+name = "R23: the rarest piece first"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 a0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "b", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R17: nothing more to want from one peer"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 80" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "b", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 02 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 02" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+]
+
+[[stage.test]]
+name = "R24: a choke releases the request"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 01 00" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R24: a disconnect releases the request"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 300 },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "b", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R23: a started piece comes first"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 37 30 30 30 30 65 34 3a 6e 61 6d 65 37 3a 62 69 67 2e 62 69 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 33 32 37 36 38 65 36 3a 70 69 65 63 65 73 36 30 3a 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 04 24 5e 81 00 a5 9d a0 1c 64 3f ff f8 69 5c 1d 60 ce db 5f 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 40 00" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 00 00 00 40 00 00 00 40 00" },
+]
+
+[[stage]]
+id = "recovery"
+title = "Bad data and silent peers"
+
+[[stage.test]]
+name = "R25: a piece that fails its hash"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 58 58 58 58 58 58 58 58" },
+  { do = "expect_eof", conn = "a" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "b", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R25: the only peer sends bad data"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 58 58 58 58 58 58 58 58" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R26: a request that is never answered"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--request-timeout-ms", "500"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R26: keepalives"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--keepalive-ms", "400"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 00" },
+  { do = "expect", conn = "a", hex = "00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R26: the last peer leaves"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "close", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAA\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" },
+]
+
+[[stage]]
+id = "endgame"
+title = "Endgame"
+
+[[stage.test]]
+name = "R27: the last block is asked of two, and cancelled"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 38 65 34 3a 6e 61 6d 65 37 3a 6f 6e 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 32 30 3a c1 5e b4 b5 5b d0 00 f4 a8 76 c1 d7 15 be e4 2e 62 b3 e5 76 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 75 81 b5 80 fd 66 b7 0f 52 2d bd f3 4c 9a 6a ec 92 71 ef dd" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 75 81 b5 80 fd 66 b7 0f 52 2d bd f3 4c 9a 6a ec 92 71 ef dd 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 75 81 b5 80 fd 66 b7 0f 52 2d bd f3 4c 9a 6a ec 92 71 ef dd" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 75 81 b5 80 fd 66 b7 0f 52 2d bd f3 4c 9a 6a ec 92 71 ef dd 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 80" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 80" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 42 43 44 45 46 47 48" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "expect_eof", conn = "b" },
+  { do = "wait", id = "p", check = { stdout = "downloaded one.txt: 8 bytes, 1 pieces\n" } },
+  { do = "expect_file", path = "d/one.txt", content = "ABCDEFGH" },
+]
+
+[[stage.test]]
+name = "R27: not before every block has been asked for"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}", "--peer", "127.0.0.1:{port3}", "--pipeline", "1"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "b", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "b", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 02 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02" },
+  { do = "send", conn = "b", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "expect", conn = "b", hex = "00 00 00 05 04 00 00 00 00 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage]]
+id = "announce"
+title = "Download through a tracker"
+
+[[stage.test]]
+name = "R28: started, completed, stopped"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--port", "{port4}"] },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "uploaded=0&downloaded=0&left=20&compact=1&event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s", data = "HTTP/1.0 200 OK\r\nContent-Length: 33\r\n\r\n" },
+  { do = "send", conn = "s", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 36 3a 7f 00 00 01 {port2_hex} 65" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "expect_eof", conn = "a" },
+  { do = "accept", conn = "c", on = "t" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "uploaded=0&downloaded=20&left=0&compact=1&event=completed ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "c", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "c", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "c" },
+  { do = "accept", conn = "x", on = "t" },
+  { do = "expect_until", conn = "x", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "&left=0&compact=1&event=stopped ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "x", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "x", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "x" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R28: announcing again finds new peers"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--port", "{port4}"] },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s", data = "HTTP/1.0 200 OK\r\nContent-Length: 30\r\n\r\n" },
+  { do = "send", conn = "s", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 65 35 3a 70 65 65 72 73 36 3a 7f 00 00 01 {port2_hex} 65" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 00" },
+  { do = "accept", conn = "r", on = "t" },
+  { do = "expect_until", conn = "r", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "&left=20&compact=1 HTTP/1.0", "Host: 127.0.0.1:{port}\r\n"], lacks = ["event="] },
+  { do = "send", conn = "r", data = "HTTP/1.0 200 OK\r\nContent-Length: 40\r\n\r\n" },
+  { do = "send", conn = "r", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 31 32 3a 7f 00 00 01 {port2_hex} 7f 00 00 01 {port3_hex} 65" },
+  { do = "close", conn = "r" },
+  { do = "accept", conn = "b", on = "Lport3" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "send", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 02" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R12 R28: the tracker refuses, or has nobody"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--port", "{port4}"] },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s", data = "HTTP/1.0 200 OK\r\nContent-Length: 37\r\n\r\n" },
+  { do = "send", conn = "s", hex = "64 31 34 3a 66 61 69 6c 75 72 65 20 72 65 61 73 6f 6e 31 35 3a 75 6e 6b 6e 6f 77 6e 20 74 6f 72 72 65 6e 74 65" },
+  { do = "close", conn = "s" },
+  { do = "wait", id = "p", check = { exit = 1, stdout = "", stderr_contains = ["unknown torrent"] } },
+  { do = "spawn", id = "q", args = ["get", "t", "--dir", "e", "--port", "{port4}"] },
+  { do = "accept", conn = "y", on = "t" },
+  { do = "expect_until", conn = "y", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "y", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "y", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "y" },
+  { do = "wait", id = "q", check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R28: --peer leaves the tracker alone"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"], check = { exit = 1, stdout = "", stderr_contains = ["no peers left"] } },
+]
+
+[[stage.test]]
+name = "R28: no tracker and no peer"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "run", args = ["get", "t", "--dir", "d"], check = { exit = 1, stdout = "" } },
+]
+
+[[stage]]
+id = "seed"
+title = "Seed to other peers"
+
+[[stage.test]]
+name = "R29: handshake and bitfield"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+]
+
+[[stage.test]]
+name = "R29 R21: the reply follows the info hash"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c" },
+  { do = "pause", ms = 100 },
+  { do = "send", conn = "a", hex = "00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61 00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+]
+
+[[stage.test]]
+name = "R29: the wrong info hash"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R29: incomplete data"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAA" },
+  { do = "run", args = ["seed", "t", "--dir", "d", "--port", "{port}"], check = { exit = 1, stdout = "", stderr_contains = ["not complete"] } },
+]
+
+[[stage.test]]
+name = "R30 R31: blocks are served"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 03 00 00 00 04" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 07 00 00 00 00 00 00 00 03 41 41 41 41" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42 00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 01 03" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 00" },
+]
+
+[[stage.test]]
+name = "R31: a choked peer gets nothing"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+]
+
+[[stage.test]]
+name = "R31: an index out of range"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 03 00 00 00 00 00 00 00 04" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R31: past the end of the last piece"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 08" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R31: a length of zero"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R31: a huge begin"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 ff ff ff ff 00 00 00 08" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R20: an oversized message"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 01 00 00" },
+  { do = "expect_eof", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage.test]]
+name = "R31: more than a block at once"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 37 30 30 30 30 65 34 3a 6e 61 6d 65 37 3a 62 69 67 2e 62 69 6e 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 33 32 37 36 38 65 36 3a 70 69 65 63 65 73 36 30 3a 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 71 e3 8a 11 a0 0a 28 9f ca 0d a8 02 28 77 ca be ef 78 09 a1 04 24 5e 81 00 a5 9d a0 1c 64 3f ff f8 69 5c 1d 60 ce db 5f 65 65" },
+  { do = "write_file", path = "d/big.bin", content = "z", repeat = 70000 },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 c0 b8 a4 75 5d 2b d3 28 45 2a 1a 3f 36 8d 6e f8 f7 b6 b7 fe" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 40 00 00 00 40 00" },
+  { do = "expect", conn = "a", hex = "00 00 40 09 07 00 00 00 00 00 00 40 00" },
+  { do = "expect", conn = "a", data = "z", repeat = 16384 },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 40 01" },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R31: a block that crosses files"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 35 3a 66 69 6c 65 73 6c 64 36 3a 6c 65 6e 67 74 68 69 35 65 34 3a 70 61 74 68 6c 35 3a 61 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 39 65 34 3a 70 61 74 68 6c 33 3a 73 75 62 35 3a 62 2e 74 78 74 65 65 64 36 3a 6c 65 6e 67 74 68 69 30 65 34 3a 70 61 74 68 6c 35 3a 65 6d 70 74 79 65 65 64 36 3a 6c 65 6e 67 74 68 69 36 65 34 3a 70 61 74 68 6c 35 3a 63 2e 74 78 74 65 65 65 34 3a 6e 61 6d 65 35 3a 61 6c 62 75 6d 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a 67 b4 04 23 0a f8 d0 ec 4e 9c cb 2a fe 83 94 f6 1d a0 24 8d 37 e9 bf ce 01 8f f5 d9 71 5e f3 ae 51 1c 5b 4f 1b 65 a9 b7 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/album/a.txt", content = "AAAAA" },
+  { do = "write_file", path = "d/album/sub/b.txt", content = "BBBBBBBBB" },
+  { do = "write_file", path = "d/album/c.txt", content = "CCCCCC" },
+  { do = "write_file", path = "d/album/empty", content = "" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 ea 41 11 78 d1 e0 f2 4a 13 67 cd 21 60 5f 32 5c 1c 39 ac b5 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 ea 41 11 78 d1 e0 f2 4a 13 67 cd 21 60 5f 32 5c 1c 39 ac b5" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "expect", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 42 42 42 00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 43 43" },
+]
+
+[[stage.test]]
+name = "R30: upload slots are passed on"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}", "--upload-slots", "1"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "connect", conn = "b" },
+  { do = "send", conn = "b", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 62 62 62 62 62 62 62 62 62 62 62 62" },
+  { do = "recv", conn = "b", save = "hs_b", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "b", hex = "00 00 00 02 05 e0" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 63 63 63 63 63 63 63 63 63 63 63 63" },
+  { do = "recv", conn = "c", save = "hs_c", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "c", hex = "00 00 00 02 05 e0" },
+  { do = "send", conn = "a", hex = "00 00 00 01 02" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 01" },
+  { do = "send", conn = "b", hex = "00 00 00 01 02" },
+  { do = "expect_silence", conn = "b", ms = 300 },
+  { do = "send", conn = "c", hex = "00 00 00 01 02" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 01 03" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 00" },
+  { do = "expect", conn = "b", hex = "00 00 00 01 01" },
+  { do = "expect_silence", conn = "c", ms = 300 },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "c", hex = "00 00 00 01 01" },
+]
+
+[[stage.test]]
+name = "R26: idle peers are dropped and quiet ones get keepalives"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}", "--idle-timeout-ms", "1500", "--keepalive-ms", "400"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 00" },
+  { do = "expect_until", conn = "a", until = "\u0000\u0000\u0000\u0000" },
+  { do = "connect", conn = "b" },
+  { do = "expect_eof", conn = "b", within_ms = 4000 },
+]
+
+[[stage.test]]
+name = "R32: seed tells its tracker"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "listen", id = "t" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port4}"] },
+  { do = "accept", conn = "s1", on = "t" },
+  { do = "expect_until", conn = "s1", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&uploaded=0&downloaded=0&left=0&compact=1&event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s1", data = "HTTP/1.0 200 OK\r\nContent-Length: 24\r\n\r\n" },
+  { do = "send", conn = "s1", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "s1" },
+  { do = "accept", conn = "s2", on = "t" },
+  { do = "expect_until", conn = "s2", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "&left=0&compact=1 HTTP/1.0", "Host: 127.0.0.1:{port}\r\n"], lacks = ["event="] },
+  { do = "send", conn = "s2", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "s2", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "s2" },
+  { do = "interrupt", id = "s" },
+  { do = "accept", conn = "s3", on = "t" },
+  { do = "expect_until", conn = "s3", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "event=stopped ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s3", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "s3", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "s3" },
+  { do = "wait", id = "s", check = {  } },
+]
+
+[[stage.test]]
+name = "R32: a tracker that is down does not stop seeding"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port2}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a", port = "{port2}" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+]
+
+[[stage]]
+id = "finish"
+title = "Configuration, Ctrl-C and help"
+
+[[stage.test]]
+name = "R33: the configuration file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "c.toml", content = "[get]\ndir = \"from-file\"\npipeline = 1\n" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--peer", "127.0.0.1:{port2}", "--config", "c.toml"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "expect_silence", conn = "a", ms = 300 },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "from-file/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R33: the environment beats the file"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "c.toml", content = "[get]\ndir = \"from-file\"\npipeline = 1\n" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--peer", "127.0.0.1:{port2}"], env = { SHOAL_CONFIG = "c.toml", SHOAL_DIR = "from-env" } },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 01 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "from-env/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R33: a flag beats both"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "c.toml", content = "[get]\ndir = \"from-file\"\npipeline = 1\n" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--peer", "127.0.0.1:{port2}", "--config", "c.toml", "--dir", "from-flag", "--pipeline", "3"], env = { SHOAL_DIR = "from-env" } },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41 00 00 00 11 07 00 00 00 01 00 00 00 00 42 42 42 42 42 42 42 42 00 00 00 0d 07 00 00 00 02 00 00 00 00 43 43 43 43" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00 00 00 00 05 04 00 00 00 01 00 00 00 05 04 00 00 00 02 00 00 00 01 03" },
+  { do = "wait", id = "p", check = { stdout = "downloaded note.txt: 20 bytes, 3 pieces\n" } },
+  { do = "expect_file", path = "from-flag/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+]
+
+[[stage.test]]
+name = "R33: bad settings"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "c", content = "[get]\npipelin = 1\n" },
+  { do = "run", args = ["get", "t", "--config", "c"], check = { exit = 2, stdout = "" } },
+  { do = "write_file", path = "c", content = "[get]\npipeline = 0\n" },
+  { do = "run", args = ["get", "t", "--config", "c"], check = { exit = 2, stdout = "" } },
+  { do = "write_file", path = "c", content = "[seed]\nhost = \"nowhere\"\n" },
+  { do = "run", args = ["get", "t", "--config", "c"], check = { exit = 2, stdout = "" } },
+  { do = "write_file", path = "c", content = "[oops]\n" },
+  { do = "run", args = ["get", "t", "--config", "c"], check = { exit = 2, stdout = "" } },
+  { do = "write_file", path = "c", content = "not toml" },
+  { do = "run", args = ["get", "t", "--config", "c"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "t", "--config", "missing"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "t", "--port", "0"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "t", "--max-peers", "201"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["get", "t", "--peer", "nocolon"], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["verify", "t"], env = { SHOAL_CONFIG = "missing" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R34: Ctrl-C keeps the finished pieces"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--peer", "127.0.0.1:{port2}"] },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "send", conn = "a", hex = "00 00 00 01 01" },
+  { do = "expect", conn = "a", hex = "00 00 00 0d 06 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 01 00 00 00 00 00 00 00 08 00 00 00 0d 06 00 00 00 02 00 00 00 00 00 00 00 04" },
+  { do = "send", conn = "a", hex = "00 00 00 11 07 00 00 00 00 00 00 00 00 41 41 41 41 41 41 41 41" },
+  { do = "expect", conn = "a", hex = "00 00 00 05 04 00 00 00 00" },
+  { do = "interrupt", id = "p" },
+  { do = "expect_eof", conn = "a" },
+  { do = "wait", id = "p", check = { exit = 130, stdout = "" } },
+  { do = "expect_file", path = "d/note.txt", content = "AAAAAAAA\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" },
+]
+
+[[stage.test]]
+name = "R34: Ctrl-C tells the tracker"
+steps = [
+  { do = "write_file", path = "t", hex = "64 38 3a 61 6e 6e 6f 75 6e 63 65 33 31 3a 68 74 74 70 3a 2f 2f 31 32 37 2e 30 2e 30 2e 31 3a {port_ascii} 2f 61 6e 6e 6f 75 6e 63 65 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "listen", id = "t" },
+  { do = "listen", id = "Lport2", port = "{port2}" },
+  { do = "listen", id = "Lport3", port = "{port3}" },
+  { do = "spawn", id = "p", args = ["get", "t", "--dir", "d", "--port", "{port4}"] },
+  { do = "accept", conn = "s", on = "t" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "event=started ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "s", data = "HTTP/1.0 200 OK\r\nContent-Length: 33\r\n\r\n" },
+  { do = "send", conn = "s", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 36 3a 7f 00 00 01 {port2_hex} 65" },
+  { do = "close", conn = "s" },
+  { do = "accept", conn = "a", on = "Lport2" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "send", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "expect", conn = "a", hex = "00 00 00 01 02" },
+  { do = "interrupt", id = "p" },
+  { do = "accept", conn = "x", on = "t" },
+  { do = "expect_until", conn = "x", until = "\r\n\r\n", contains = ["GET /announce?info_hash=%D3%E8%40%BB%16%B7%DD%C7%F4%16%3FDc%EAR%7C%02F%10%EF&peer_id=-SH0100-", "&port={port4}&", "event=stopped ", "Host: 127.0.0.1:{port}\r\n"] },
+  { do = "send", conn = "x", data = "HTTP/1.0 200 OK\r\nContent-Length: 27\r\n\r\n" },
+  { do = "send", conn = "x", hex = "64 38 3a 69 6e 74 65 72 76 61 6c 69 31 38 30 30 65 35 3a 70 65 65 72 73 30 3a 65" },
+  { do = "close", conn = "x" },
+  { do = "wait", id = "p", check = { exit = 130, stdout = "" } },
+]
+
+[[stage.test]]
+name = "R34: Ctrl-C ends seed"
+steps = [
+  { do = "write_file", path = "t", hex = "64 34 3a 69 6e 66 6f 64 36 3a 6c 65 6e 67 74 68 69 32 30 65 34 3a 6e 61 6d 65 38 3a 6e 6f 74 65 2e 74 78 74 31 32 3a 70 69 65 63 65 20 6c 65 6e 67 74 68 69 38 65 36 3a 70 69 65 63 65 73 36 30 3a c0 85 98 94 5e 56 6e 4e 53 cf 36 54 c9 22 fa 98 00 3b f2 f9 50 56 0a d0 47 95 9d 8e 3f 41 07 79 22 0c d9 87 f0 28 5a aa 56 90 0f b1 d3 37 cf 72 37 ff 76 62 76 b9 c1 e8 ce 50 74 27 65 65" },
+  { do = "write_file", path = "d/note.txt", content = "AAAAAAAABBBBBBBBCCCC" },
+  { do = "spawn", id = "s", args = ["seed", "t", "--dir", "d", "--port", "{port}"] },
+  { do = "await_stderr", id = "s", text = "listening" },
+  { do = "connect", conn = "a" },
+  { do = "send", conn = "a", hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef 2d 58 58 30 30 30 30 2d 61 61 61 61 61 61 61 61 61 61 61 61" },
+  { do = "recv", conn = "a", save = "hs_a", len = 68, at = [{ offset = 0, hex = "13 42 69 74 54 6f 72 72 65 6e 74 20 70 72 6f 74 6f 63 6f 6c 00 00 00 00 00 00 00 00 d3 e8 40 bb 16 b7 dd c7 f4 16 3f 44 63 ea 52 7c 02 46 10 ef" }, { offset = 48, hex = "2d 53 48 30 31 30 30 2d" }] },
+  { do = "expect", conn = "a", hex = "00 00 00 02 05 e0" },
+  { do = "interrupt", id = "s" },
+  { do = "wait", id = "s", check = { stdout = "" } },
+  { do = "expect_eof", conn = "a" },
+]
+
+[[stage.test]]
+name = "R35: help and version"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["decode", "info", "create", "verify", "peers", "get", "seed"] } },
+  { do = "run", args = ["--version"], check = { stdout_contains = ["shoal"] } },
+  { do = "run", args = ["get", "--help"], check = { stdout_contains = ["--peer", "--pipeline", "--dir"] } },
+  { do = "run", args = [], check = { exit = 2, stdout = "" } },
+  { do = "run", args = ["frobnicate"], check = { exit = 2, stdout = "" } },
+]

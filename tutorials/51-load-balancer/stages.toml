@@ -1,0 +1,2377 @@
+name = "Load balancer and reverse proxy"
+
+[[stage]]
+id = "listen"
+title = "Command line and two listeners"
+
+[[stage.test]]
+name = "R1: --help lists the flags"
+steps = [
+  { do = "run", args = [ "serve", "--help" ], check = { stdout_contains = [ "--backend", "--policy", "--pool-size", "--health-path" ] } },
+]
+
+[[stage.test]]
+name = "R1: --help lists the commands"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "serve", "status" ] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "turnstile" ] } },
+]
+
+[[stage.test]]
+name = "R2: an unknown flag is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--nope" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: serve without a backend is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "0", "--admin-port", "0" ], check = { exit = 2, stderr_contains = [ "backend" ] } },
+]
+
+[[stage.test]]
+name = "R2: both bound addresses are logged"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port} (proxy)" },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port4} (admin)" },
+]
+
+[[stage.test]]
+name = "R2: a taken port is reported with the address"
+steps = [
+  { do = "listen", id = "t", port = "{port3}" },
+  { do = "run", args = [ "serve", "--port", "{port3}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port3}" ] } },
+]
+
+[[stage.test]]
+name = "R2: a taken admin port is reported with the address"
+steps = [
+  { do = "listen", id = "t", port = "{port3}" },
+  { do = "run", args = [ "serve", "--port", "0", "--admin-port", "{port3}", "--backend", "127.0.0.1:{port2}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port3}" ] } },
+]
+
+[[stage]]
+id = "parse"
+title = "Read request heads and refuse bad ones"
+
+[[stage.test]]
+name = "R3: an HTTP/1.1 request without Host is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: two Host lines are 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a Host with a comma is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: a,b\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: two spaces in the request line are 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET  /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a target without a slash is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an asterisk is only for OPTIONS"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET * HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a user name in a URL is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://u@h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: HTTP/2.0 is 505"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET / HTTP/2.0\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 505 HTTP Version Not Supported" },
+  { do = "expect_until", conn = "c", until = "505 HTTP Version Not Supported\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 31\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an https URL is 501"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET https://h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: CONNECT is 501"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "CONNECT h:443 HTTP/1.1\r\nHost: h:443\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: TRACE is 501"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "TRACE / HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a space before the colon is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost : h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a folded field line is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nX: a\r\n b\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a CR inside a value is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nX: a\rb\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: two different lengths are 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a length that is not digits is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: +1\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: Content-Length with Transfer-Encoding is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: Transfer-Encoding in HTTP/1.0 is 400"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /a HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an unknown transfer coding is 501"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: an error in answer to HEAD has no body"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "HEAD https://h/ HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a request line over 8192 bytes is 414"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /" },
+  { do = "send", conn = "c", data = "a", repeat = 8200 },
+  { do = "send", conn = "c", data = " HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 414 URI Too Long" },
+  { do = "expect_until", conn = "c", until = "414 URI Too Long\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 17\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a head over 16384 bytes is 431"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET / HTTP/1.1\r\nHost: h\r\nX: " },
+  { do = "send", conn = "c", data = "a", repeat = 16400 },
+  { do = "send", conn = "c", data = "\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 431 Request Header Fields Too Large" },
+  { do = "expect_until", conn = "c", until = "431 Request Header Fields Too Large\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 36\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a request split across reads is read whole"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "TRACE / HT" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "TP/1.1\r\nHost: h\r\n\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: empty lines before the request line are skipped"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "\r\n\r\nTRACE / HTTP/1.1\nHost: h\n\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R3: a head that does not finish in time is 408"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET / HTTP/1.1\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 408 Request Timeout" },
+  { do = "expect_until", conn = "c", until = "408 Request Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "forward"
+title = "Forward to one backend"
+
+[[stage.test]]
+name = "R4: the request reaches the backend as specified, R5: and the response comes back"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a?x=1 HTTP/1.1\r\nHost: shop.example\r\nUser-Agent: t\r\nAccept: */*\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /a?x=1 HTTP/1.1\r\nHost: shop.example\r\nUser-Agent: t\r\nAccept: */*\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: shop.example\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nServer: test\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nServer: test\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R5: the backend's status and reason are passed on"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 418 Short and stout\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 3\r\n\r\nno\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 418 Short and stout\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 3\r\n\r\nno\n" },
+]
+
+[[stage.test]]
+name = "R4: an absolute URL gives the target and Host"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://real.example:81/p?q HTTP/1.1\r\nHost: wrong.example\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /p?q HTTP/1.1\r\nHost: real.example:81\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: real.example:81\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R4: an absolute URL with no path asks for /"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET http://real.example HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET / HTTP/1.1\r\nHost: real.example\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: real.example\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R4: OPTIONS * is forwarded as written"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "OPTIONS * HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R4: an HTTP/1.0 request without Host gets the backend's address"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.0\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /a HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Proto: http\r\nVia: 1.0 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R5: a missing Date is added"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\nok", contains = [ "\r\nDate: ", "Via: 1.1 turnstile\r\n" ] },
+]
+
+[[stage.test]]
+name = "R5: a response split across reads arrives whole"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Le" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "ngth: 6\r\n\r" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "\nhel" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "lo\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R5: a body is passed on before it is complete"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "send", conn = "b", data = "defghij" },
+  { do = "expect", conn = "c", data = "defghij" },
+]
+
+[[stage]]
+id = "headers"
+title = "Connection fields, forwarding fields and Via"
+
+[[stage.test]]
+name = "R6: connection fields are removed from the request"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nConnection: X-Hop, keep-alive\r\nX-Hop: 1\r\nKeep-Alive: timeout=5\r\nProxy-Connection: keep-alive\r\nTE: trailers\r\nUpgrade: websocket\r\nTrailer: X\r\nProxy-Authorization: Basic eDp5\r\nX-Stays: 2\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /a HTTP/1.1\r\nHost: h\r\nX-Stays: 2\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R6: the client's forwarding fields are replaced"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 10.0.0.1\r\nx-forwarded-proto: https\r\nX-Forwarded-Server: evil\r\nForwarded: for=10.0.0.1\r\nX-Real-IP: 10.0.0.1\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /a HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R6: the client's Via is kept and ours follows it"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nVia: 1.0 first\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /a HTTP/1.1\r\nHost: h\r\nVia: 1.0 first\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R6: connection fields are removed from the response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: X-Secret, close\r\nX-Secret: 1\r\nKeep-Alive: timeout=5\r\nProxy-Authenticate: Basic\r\nUpgrade: h2c\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nVia: 1.1 turnstile\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R6: a request that has already passed here is 508"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nVia: 1.0 other, 1.1 TurnStile\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 508 Loop Detected" },
+  { do = "expect_until", conn = "c", until = "508 Loop Detected\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 18\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R6: --name changes the Via name"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--name", "edge1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nVia: 1.1 turnstile\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "Via: 1.1 turnstile\r\nX-Forwarded-For", "Via: 1.1 edge1\r\n" ] },
+]
+
+[[stage.test]]
+name = "R6: OPTIONS with Max-Forwards 0 is answered here"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS / HTTP/1.1\r\nHost: h\r\nMax-Forwards: 0\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Date: ", "Content-Length: 0\r\n" ], lacks = [ "Connection: close" ] },
+  { do = "send", conn = "c", data = "TRACE / HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501" },
+]
+
+[[stage.test]]
+name = "R6: OPTIONS with a larger Max-Forwards is counted down"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "OPTIONS / HTTP/1.1\r\nHost: h\r\nMax-Forwards: 5\r\nX: 1\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "OPTIONS / HTTP/1.1\r\nHost: h\r\nMax-Forwards: 4\r\nX: 1\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage]]
+id = "responses"
+title = "Every way a response can end"
+
+[[stage.test]]
+name = "R7: a chunked response is chunked again for an HTTP/1.1 client"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n3;n=v\r\nhel\r\n3\r\nlo\n\r\n0\r\nX-Trailer: 1\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "0\r\n\r\n", contains = [ "Transfer-Encoding: chunked\r\n", "hel", "lo\n" ], lacks = [ "X-Trailer", "n=v", "Content-Length" ] },
+]
+
+[[stage.test]]
+name = "R7: a chunked response is decoded for an HTTP/1.0 client"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.0\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n3;n=v\r\nhel\r\n3\r\nlo\n\r\n0\r\nX-Trailer: 1\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n", contains = [ "Connection: close\r\n" ], lacks = [ "Transfer-Encoding", "Content-Length" ] },
+  { do = "expect", conn = "c", data = "hello\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: a body that ends by closing is sent chunked"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+  { do = "expect_until", conn = "c", until = "0\r\n\r\n", contains = [ "Transfer-Encoding: chunked\r\n", "hello\n" ], lacks = [ "Connection: close" ] },
+]
+
+[[stage.test]]
+name = "R7: the response to HEAD keeps its length and has no body"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "HEAD /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 100\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 100\r\n\r\n" },
+  { do = "close", conn = "b" },
+  { do = "send", conn = "c", data = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /next " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R7: 204 has no body and no length"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 204 No Content\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 204 No Content\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\n\r\n" },
+  { do = "close", conn = "b" },
+  { do = "send", conn = "c", data = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /next " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R7: 304 keeps the backend's length and has no body"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 304 Not Modified\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 9\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 304 Not Modified\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 9\r\n\r\n" },
+  { do = "close", conn = "b" },
+  { do = "send", conn = "c", data = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /next " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 2\r\n\r\nok" },
+]
+
+[[stage.test]]
+name = "R7: an interim response is passed to an HTTP/1.1 client"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\nConnection: X\r\nX: 1\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R7: an HTTP/1.0 client gets no interim response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.0\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: a body shorter than its length closes the client"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "close", conn = "b" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 10\r\n\r\nabc" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R7: a bad chunk closes the client without a last chunk"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nzz\r\n" },
+  { do = "expect_until", conn = "c", until = "abc\r\n", contains = [ "Transfer-Encoding: chunked\r\n" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R5: a large body passes through unchanged"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 4194304\r\n\r\n" },
+  { do = "expect_until", conn = "c", until = "\r\n\r\n" },
+  { do = "transfer", from = "b", to = "c", data = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", repeat = 4096 },
+]
+
+[[stage]]
+id = "keepalive"
+title = "Persistent client connections"
+
+[[stage.test]]
+name = "R8: one client connection carries two requests"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /one HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "o" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /one HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /two HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /two HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+]
+
+[[stage.test]]
+name = "R8: pipelined requests are answered in order"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /one HTTP/1.1\r\nHost: h\r\n\r\nGET /two HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "o" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /one " ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "close", conn = "b1" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /two " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R8: Connection: close is obeyed and announced"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: an HTTP/1.0 connection closes"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello\n" },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R8: an idle connection is closed without a word"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--idle-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "expect_eof", conn = "c", within_ms = 3000 },
+]
+
+[[stage.test]]
+name = "R8: the idle time also applies after a response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--idle-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "o" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "expect_eof", conn = "c", within_ms = 3000 },
+]
+
+[[stage]]
+id = "bodies"
+title = "Request bodies and 100-continue"
+
+[[stage.test]]
+name = "R9: a body with a length is forwarded"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nab\ncd" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "POST /f HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nContent-Length: 5\r\nVia: 1.1 turnstile\r\n\r\nab\ncd" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R9: a length of 0 is kept"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "POST /f HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nContent-Length: 0\r\nVia: 1.1 turnstile\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R9: a chunked body is forwarded chunked"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3;x=1\r\nabc\r\n2\r\nde\r\n0\r\nT: 1\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "0\r\n\r\n", contains = [ "Transfer-Encoding: chunked\r\n", "abc", "de" ], lacks = [ "x=1", "T: 1", "Content-Length" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "send", conn = "c", data = "TRACE / HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501" },
+]
+
+[[stage.test]]
+name = "R9: a body is forwarded as it arrives"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\nabcde" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "abcde" },
+  { do = "send", conn = "c", data = "fghij" },
+  { do = "expect", conn = "b", data = "fghij" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R9: 100 Continue is sent before the body is read"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 100 Continue\r\n\r\n" },
+  { do = "send", conn = "c", data = "hi" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "POST /f HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nContent-Length: 2\r\nVia: 1.1 turnstile\r\n\r\nhi" },
+]
+
+[[stage.test]]
+name = "R9: a bad chunk from the client is 400"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 400 Bad Request" },
+  { do = "expect_until", conn = "c", until = "400 Bad Request\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R9: a large body passes through unchanged"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "PUT /f HTTP/1.1\r\nHost: h\r\nContent-Length: 4194304\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "transfer", from = "c", to = "b", data = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", repeat = 4096 },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R9: an answer before the end of the body is relayed"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\nabcde" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "abcde" },
+  { do = "send", conn = "b", data = "HTTP/1.1 413 Content Too Large\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 4\r\n\r\nbig\n" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "fghij" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 413 Content Too Large" },
+  { do = "expect_until", conn = "c", until = "big\n" },
+]
+
+[[stage]]
+id = "balance"
+title = "Several backends and two policies"
+
+[[stage.test]]
+name = "R10: round-robin takes backends in turn"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "x" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "y" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+  { do = "send", conn = "c", data = "GET /3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b3", on = "x" },
+  { do = "expect_until", conn = "b3", until = "\r\n\r\n", contains = [ "GET /3 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b3", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b3" },
+  { do = "send", conn = "c", data = "GET /4 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b4", on = "y" },
+  { do = "expect_until", conn = "b4", until = "\r\n\r\n", contains = [ "GET /4 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b4", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b4" },
+]
+
+[[stage.test]]
+name = "R10: a weight gives a backend a larger share"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}=2", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "x" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "x" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+  { do = "send", conn = "c", data = "GET /3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b3", on = "y" },
+  { do = "expect_until", conn = "b3", until = "\r\n\r\n", contains = [ "GET /3 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b3", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b3" },
+  { do = "send", conn = "c", data = "GET /4 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b4", on = "x" },
+  { do = "expect_until", conn = "b4", until = "\r\n\r\n", contains = [ "GET /4 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b4", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b4" },
+]
+
+[[stage.test]]
+name = "R10: the turn is shared by all client connections"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "x" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "d", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "y" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "d", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+]
+
+[[stage.test]]
+name = "R10: least-connections avoids the busy backend"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}", "--policy", "least-connections" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /slow HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s", on = "x" },
+  { do = "expect_until", conn = "s", until = "\r\n\r\n", contains = [ "GET /slow " ] },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "y" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "d", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "d", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "y" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "d", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+  { do = "send", conn = "s", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndone" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 4\r\n\r\ndone" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "d", data = "GET /3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b3", on = "x" },
+  { do = "expect_until", conn = "b3", until = "\r\n\r\n", contains = [ "GET /3 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b3", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "d", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b3" },
+]
+
+[[stage.test]]
+name = "R10: least-connections divides by the weight"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}=3", "--backend", "127.0.0.1:{port3}", "--policy", "least-connections" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /s1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s1", on = "x" },
+  { do = "expect_until", conn = "s1", until = "\r\n\r\n" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET /s2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s2", on = "y" },
+  { do = "expect_until", conn = "s2", until = "\r\n\r\n", contains = [ "GET /s2 " ] },
+  { do = "connect", conn = "e" },
+  { do = "send", conn = "e", data = "GET /s3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "s3", on = "x" },
+  { do = "expect_until", conn = "s3", until = "\r\n\r\n", contains = [ "GET /s3 " ] },
+]
+
+[[stage.test]]
+name = "R10: the same backend twice is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port2}=2" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R10: a weight of 0 is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}=0" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R10: a backend without a port is a usage error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "errors"
+title = "When a backend fails"
+
+[[stage.test]]
+name = "R11: a backend that refuses the connection gives 502"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: closing without an answer is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "" },
+  { do = "close", conn = "b" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: closing inside the head is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nContent-Le" },
+  { do = "close", conn = "b" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: both framings are 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: two different lengths are 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: an unsupported coding is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a status below 100 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 099 Odd\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: HTTP/2.0 from a backend is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: 101 is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a response head over 65536 bytes is 502"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nX: " },
+  { do = "send", conn = "b", data = "a", repeat = 66000 },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a backend that does not answer gives 504"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a connection that does not open in time gives 504"
+steps = [
+  { do = "stall", id = "s", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--connect-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 504 Gateway Timeout" },
+  { do = "expect_until", conn = "c", until = "504 Gateway Timeout\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R11: a refused connection goes to the next backend"
+steps = [
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "y" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R11: a POST may also go to the next backend"
+steps = [
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nab\ncd" },
+  { do = "accept", conn = "b", on = "y" },
+  { do = "expect", conn = "b", data = "POST /f HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nContent-Length: 5\r\nVia: 1.1 turnstile\r\n\r\nab\ncd" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+]
+
+[[stage.test]]
+name = "R11: a connect timeout goes to the next backend"
+steps = [
+  { do = "stall", id = "s", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}", "--connect-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "y" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R11: when no backend can be reached the answer is 502"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "pool"
+title = "Reuse backend connections"
+
+[[stage.test]]
+name = "R12: the backend connection is used again"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "send", conn = "c", data = "GET /3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /3 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n3" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n3" },
+]
+
+[[stage.test]]
+name = "R12: another client uses the same backend connection"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "d", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: Connection: close from the backend is obeyed"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: an HTTP/1.0 connection is not kept"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.0 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.0 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: --pool-size 0 asks the backend to close"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--pool-size", "0" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect", conn = "b", data = "GET /1 HTTP/1.1\r\nHost: h\r\nX-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: h\r\nX-Forwarded-Proto: http\r\nVia: 1.1 turnstile\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect_eof", conn = "b" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: an idle backend connection is dropped after pool_idle_timeout"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--pool-idle-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect_eof", conn = "b", within_ms = 3000 },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: bytes after a response make the connection unusable"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1junk" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R12: bytes sent to an idle connection are not taken as a response"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 5\r\n\r\nevil!" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R13: a GET on a stale connection is sent again"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "close", conn = "b" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+]
+
+[[stage.test]]
+name = "R13: a POST on a stale connection is never sent again"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "POST /pay HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "b" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /next " ], lacks = [ "POST" ] },
+]
+
+[[stage.test]]
+name = "R13: a PUT with a body is not sent again"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "PUT /pay HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nhi" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "b" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "GET /next HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "o" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /next " ], lacks = [ "PUT" ] },
+]
+
+[[stage.test]]
+name = "R13: a connection that had answered part of a response is not retried"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /1 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 2" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "b" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 502 Bad Gateway" },
+  { do = "expect_until", conn = "c", until = "502 Bad Gateway\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 16\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "health"
+title = "Active health checks"
+
+[[stage.test]]
+name = "R14: a probe is sent at start as specified, then the connection is closed"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "accept", conn = "p", on = "o" },
+  { do = "expect", conn = "p", data = "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: turnstile-health\r\nConnection: close\r\n\r\n" },
+  { do = "send", conn = "p", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p" },
+]
+
+[[stage.test]]
+name = "R14: a backend goes down after health_fall failures"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "100", "--health-fall", "2", "--health-rise", "1" ] },
+  { do = "accept", conn = "p1", on = "o" },
+  { do = "expect_until", conn = "p1", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p1", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p1" },
+  { do = "close", conn = "p1" },
+  { do = "accept", conn = "p2", on = "o" },
+  { do = "expect_until", conn = "p2", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p2", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p2" },
+  { do = "close", conn = "p2" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 503 Service Unavailable" },
+  { do = "expect_until", conn = "c", until = "503 Service Unavailable\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 24\r\n", "Connection: close\r\n", "Retry-After: 1\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: a backend comes back after health_rise good probes"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "100", "--health-fall", "1", "--health-rise", "2" ] },
+  { do = "accept", conn = "p1", on = "o" },
+  { do = "expect_until", conn = "p1", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p1", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p1" },
+  { do = "close", conn = "p1" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "accept", conn = "p2", on = "o" },
+  { do = "expect_until", conn = "p2", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p2", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p2" },
+  { do = "close", conn = "p2" },
+  { do = "accept", conn = "p3", on = "o" },
+  { do = "expect_until", conn = "p3", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p3", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p3" },
+  { do = "close", conn = "p3" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} up" },
+]
+
+[[stage.test]]
+name = "R14: failures that are not in a row do not take a backend down"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "800", "--health-fall", "2", "--health-rise", "1" ] },
+  { do = "accept", conn = "p1", on = "o" },
+  { do = "expect_until", conn = "p1", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p1", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p1" },
+  { do = "close", conn = "p1" },
+  { do = "accept", conn = "p2", on = "o" },
+  { do = "expect_until", conn = "p2", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p2", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p2" },
+  { do = "close", conn = "p2" },
+  { do = "accept", conn = "p3", on = "o" },
+  { do = "expect_until", conn = "p3", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p3", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p3" },
+  { do = "close", conn = "p3" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a " ] },
+]
+
+[[stage.test]]
+name = "R14: one good probe is not enough to come back when health_rise is 2"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "800", "--health-fall", "1", "--health-rise", "2" ] },
+  { do = "accept", conn = "p1", on = "o" },
+  { do = "expect_until", conn = "p1", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p1", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p1" },
+  { do = "close", conn = "p1" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "accept", conn = "p2", on = "o" },
+  { do = "expect_until", conn = "p2", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p2", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p2" },
+  { do = "close", conn = "p2" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 503 Service Unavailable" },
+  { do = "expect_until", conn = "c", until = "503 Service Unavailable\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 24\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R14: a redirect counts as healthy"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "accept", conn = "p", on = "o" },
+  { do = "expect_until", conn = "p", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p", data = "HTTP/1.1 302 Found\r\nLocation: /x\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p" },
+  { do = "close", conn = "p" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a " ] },
+]
+
+[[stage.test]]
+name = "R14: a probe that gets no answer fails"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1", "--health-timeout", "100" ] },
+  { do = "accept", conn = "p", on = "o" },
+  { do = "expect_until", conn = "p", until = "\r\n\r\n" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+]
+
+[[stage.test]]
+name = "R14: a slow backend does not delay the probes of another"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1", "--health-timeout", "5000" ] },
+  { do = "accept", conn = "p", on = "x" },
+  { do = "expect_until", conn = "p", until = "\r\n\r\n" },
+  { do = "accept", conn = "q", on = "y" },
+  { do = "expect_until", conn = "q", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "q", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "q" },
+  { do = "close", conn = "q" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port3} down" },
+]
+
+[[stage.test]]
+name = "R15: a backend that is down gets no requests"
+steps = [
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "accept", conn = "p", on = "x" },
+  { do = "expect_until", conn = "p", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p", data = "HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p" },
+  { do = "close", conn = "p" },
+  { do = "accept", conn = "q", on = "y" },
+  { do = "expect_until", conn = "q", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "q", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "q" },
+  { do = "close", conn = "q" },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "y" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "y" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+]
+
+[[stage.test]]
+name = "R15: with every backend down the answer is 503 with Retry-After"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 503 Service Unavailable" },
+  { do = "expect_until", conn = "c", until = "503 Service Unavailable\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 24\r\n", "Connection: close\r\n", "Retry-After: 60\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage]]
+id = "admin"
+title = "Status page, metrics and the status command"
+
+[[stage.test]]
+name = "R16: /healthz is 200 while a backend is up"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n", "Content-Length: 3\r\n" ] },
+  { do = "expect", conn = "m", data = "ok\n" },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: /healthz is 503 when none is"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 503 Service Unavailable" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect", conn = "m", data = "no backend is up\n" },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: an unknown path is 404"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "GET /nope HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 404 Not Found" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect", conn = "m", data = "404 Not Found\n" },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: another method is 405"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "POST /status HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 405 Method Not Allowed" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n", "Allow: GET, HEAD\r\n" ] },
+  { do = "expect", conn = "m", data = "405 Method Not Allowed\n" },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: HEAD has no body"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "HEAD /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n", "Content-Length: 3\r\n" ] },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: /status lists the backends in order"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}=5" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "GET /status?x=1 HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect", conn = "m", data = "127.0.0.1:{port2} up in_flight=0 requests=1\n127.0.0.1:{port3} up in_flight=0 requests=0\n" },
+  { do = "expect_eof", conn = "m" },
+]
+
+[[stage.test]]
+name = "R16: /status counts requests in progress"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "connect", conn = "m", port = "{port4}" },
+  { do = "send", conn = "m", data = "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect", conn = "m", data = "127.0.0.1:{port2} up in_flight=1 requests=0\n" },
+]
+
+[[stage.test]]
+name = "R16: metrics start at zero, with types"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "m0", port = "{port4}" },
+  { do = "send", conn = "m0", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m0", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m0", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m0", until = "# TYPE turnstile_responses_total counter\n" },
+  { do = "connect", conn = "m1", port = "{port4}" },
+  { do = "send", conn = "m1", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m1", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m1", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m1", until = "turnstile_responses_total{class=\"5xx\"} 0\n" },
+  { do = "connect", conn = "m2", port = "{port4}" },
+  { do = "send", conn = "m2", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m2", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m2", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m2", until = "# TYPE turnstile_backend_up gauge\n" },
+  { do = "connect", conn = "m3", port = "{port4}" },
+  { do = "send", conn = "m3", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m3", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m3", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m3", until = "turnstile_backend_up{backend=\"127.0.0.1:{port2}\"} 1\n" },
+  { do = "connect", conn = "m4", port = "{port4}" },
+  { do = "send", conn = "m4", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m4", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m4", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m4", until = "turnstile_backend_requests_total{backend=\"127.0.0.1:{port2}\"} 0\n" },
+  { do = "connect", conn = "m5", port = "{port4}" },
+  { do = "send", conn = "m5", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m5", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m5", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m5", until = "# TYPE turnstile_request_duration_seconds histogram\n" },
+  { do = "connect", conn = "m6", port = "{port4}" },
+  { do = "send", conn = "m6", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m6", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m6", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m6", until = "turnstile_request_duration_seconds_count 0\n" },
+]
+
+[[stage.test]]
+name = "R16: metrics count requests and reused connections"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /2 " ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 1\r\n\r\n2" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "m0", port = "{port4}" },
+  { do = "send", conn = "m0", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m0", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m0", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m0", until = "turnstile_responses_total{class=\"2xx\"} 2\n" },
+  { do = "connect", conn = "m1", port = "{port4}" },
+  { do = "send", conn = "m1", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m1", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m1", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m1", until = "turnstile_backend_requests_total{backend=\"127.0.0.1:{port2}\"} 2\n" },
+  { do = "connect", conn = "m2", port = "{port4}" },
+  { do = "send", conn = "m2", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m2", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m2", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m2", until = "turnstile_backend_connections_total{backend=\"127.0.0.1:{port2}\"} 1\n" },
+  { do = "connect", conn = "m3", port = "{port4}" },
+  { do = "send", conn = "m3", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m3", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m3", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m3", until = "turnstile_backend_in_flight{backend=\"127.0.0.1:{port2}\"} 0\n" },
+  { do = "connect", conn = "m4", port = "{port4}" },
+  { do = "send", conn = "m4", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m4", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m4", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m4", until = "turnstile_client_connections 1\n" },
+  { do = "connect", conn = "m5", port = "{port4}" },
+  { do = "send", conn = "m5", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m5", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m5", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m5", until = "turnstile_request_duration_seconds_bucket{le=\"+Inf\"} 2\n" },
+  { do = "connect", conn = "m6", port = "{port4}" },
+  { do = "send", conn = "m6", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m6", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m6", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m6", until = "turnstile_request_duration_seconds_bucket{le=\"5\"} 2\n" },
+  { do = "connect", conn = "m7", port = "{port4}" },
+  { do = "send", conn = "m7", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m7", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m7", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m7", until = "turnstile_request_duration_seconds_sum " },
+  { do = "connect", conn = "m8", port = "{port4}" },
+  { do = "send", conn = "m8", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m8", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m8", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m8", until = "turnstile_request_duration_seconds_count 2\n" },
+  { do = "connect", conn = "m9", port = "{port4}" },
+  { do = "send", conn = "m9", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m9", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m9", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m9", until = "turnstile_retries_total 0\n" },
+]
+
+[[stage.test]]
+name = "R16: metrics count failovers and the gateway's own errors"
+steps = [
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "y" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+  { do = "connect", conn = "d" },
+  { do = "send", conn = "d", data = "TRACE / HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "d", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "d", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "d" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "m0", port = "{port4}" },
+  { do = "send", conn = "m0", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m0", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m0", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m0", until = "turnstile_retries_total 1\n" },
+  { do = "connect", conn = "m1", port = "{port4}" },
+  { do = "send", conn = "m1", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m1", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m1", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m1", until = "turnstile_responses_total{class=\"5xx\"} 1\n" },
+  { do = "connect", conn = "m2", port = "{port4}" },
+  { do = "send", conn = "m2", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m2", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m2", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m2", until = "turnstile_responses_total{class=\"2xx\"} 1\n" },
+]
+
+[[stage.test]]
+name = "R16: a down backend shows 0"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "await_stderr", id = "srv", text = "backend 127.0.0.1:{port2} down" },
+  { do = "connect", conn = "m0", port = "{port4}" },
+  { do = "send", conn = "m0", data = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n" },
+  { do = "expect_line", conn = "m0", prefix = "HTTP/1.1 200 OK" },
+  { do = "expect_until", conn = "m0", until = "\r\n\r\n", contains = [ "Date: ", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", "Connection: close\r\n" ] },
+  { do = "expect_until", conn = "m0", until = "turnstile_backend_up{backend=\"127.0.0.1:{port2}\"} 0\n" },
+]
+
+[[stage.test]]
+name = "R17: status prints the table"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "{port4}", "--backend", "127.0.0.1:{port2}", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "w", port = "{port4}" },
+  { do = "run", args = [ "status", "--admin-port", "{port4}" ], check = { stdout = "127.0.0.1:{port2} up in_flight=0 requests=0\n127.0.0.1:{port3} up in_flight=0 requests=0\n" } },
+]
+
+[[stage.test]]
+name = "R17: status reports a gateway that is not there"
+steps = [
+  { do = "run", args = [ "status", "--admin-port", "{port4}" ], check = { exit = 1, stderr_contains = [ "127.0.0.1:{port4}" ] } },
+]
+
+[[stage]]
+id = "limits"
+title = "Limits and many clients"
+
+[[stage.test]]
+name = "R18: a half-sent request does not delay others"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "slow" },
+  { do = "send", conn = "slow", data = "GET / HT" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R18: a slow backend answer does not delay others"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "s" },
+  { do = "send", conn = "s", data = "GET /slow HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "sb", on = "o" },
+  { do = "expect_until", conn = "sb", until = "\r\n\r\n" },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /fast HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /fast HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R18: over max_connections a client gets 503"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--max-connections", "2" ] },
+  { do = "connect", conn = "a" },
+  { do = "connect", conn = "b" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 503 Service Unavailable" },
+  { do = "expect_until", conn = "c", until = "503 Service Unavailable\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 24\r\n", "Connection: close\r\n", "Retry-After: 1\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+]
+
+[[stage.test]]
+name = "R18: a closed connection frees its place"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--max-connections", "1" ] },
+  { do = "connect", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "close", conn = "a" },
+  { do = "pause", ms = 200 },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage]]
+id = "shutdown"
+title = "Stop without dropping requests"
+
+[[stage.test]]
+name = "R19: Ctrl-C closes idle connections and exits 0"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R19: a request in progress is finished first"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "pause", ms = 500 },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello\n" },
+  { do = "expect_eof", conn = "c" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R19: shutdown_timeout cuts off what does not finish"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--shutdown-timeout", "1" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n" },
+  { do = "interrupt", id = "srv" },
+  { do = "expect_eof", conn = "c", within_ms = 4000 },
+  { do = "wait", id = "srv" },
+]
+
+[[stage.test]]
+name = "R19: health checks do not keep the program alive"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-path", "/healthz", "--health-interval", "60000", "--health-fall", "1", "--health-rise", "1" ] },
+  { do = "accept", conn = "p", on = "o" },
+  { do = "expect_until", conn = "p", until = "\r\n\r\n", contains = [ "GET /healthz " ] },
+  { do = "send", conn = "p", data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" },
+  { do = "expect_eof", conn = "p" },
+  { do = "close", conn = "p" },
+  { do = "pause", ms = 200 },
+  { do = "interrupt", id = "srv" },
+  { do = "wait", id = "srv" },
+]
+
+[[stage]]
+id = "config"
+title = "Configuration file and access log"
+
+[[stage.test]]
+name = "R20: the file gives ports and backends"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R20: the file is also named by TURNSTILE_CONFIG"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve" ], env = { TURNSTILE_CONFIG = "{dir}/turnstile.toml" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R20: a flag's backends replace the file's"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml", "--backend", "127.0.0.1:{port3}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "y" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+]
+
+[[stage.test]]
+name = "R20: TURNSTILE_BACKENDS replaces the file's"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml" ], env = { TURNSTILE_BACKENDS = "127.0.0.1:{port3},127.0.0.1:{port2}" } },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "y" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "x" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+]
+
+[[stage.test]]
+name = "R20: an environment variable beats the file"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml" ], env = { TURNSTILE_PORT = "{port3}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port3} (proxy)" },
+]
+
+[[stage.test]]
+name = "R20: a flag beats an environment variable"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ], env = { TURNSTILE_PORT = "{port3}" } },
+  { do = "await_stderr", id = "srv", text = "listening on 127.0.0.1:{port} (proxy)" },
+]
+
+[[stage.test]]
+name = "R20: the health table turns probes on"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n\n[health]\npath = \"/healthz\"\ninterval = 60000\n" },
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml" ] },
+  { do = "accept", conn = "p", on = "o" },
+  { do = "expect", conn = "p", data = "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port2}\r\nUser-Agent: turnstile-health\r\nConnection: close\r\n\r\n" },
+]
+
+[[stage.test]]
+name = "R20: a weight in the file is obeyed"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\nweight = 2\n\n[[backend]]\naddress = \"127.0.0.1:{port3}\"\n" },
+  { do = "listen", id = "x", port = "{port2}" },
+  { do = "listen", id = "y", port = "{port3}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--config", "{dir}/turnstile.toml" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /1 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b1", on = "x" },
+  { do = "expect_until", conn = "b1", until = "\r\n\r\n", contains = [ "GET /1 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b1", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b1" },
+  { do = "send", conn = "c", data = "GET /2 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b2", on = "x" },
+  { do = "expect_until", conn = "b2", until = "\r\n\r\n", contains = [ "GET /2 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b2", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b2" },
+  { do = "send", conn = "c", data = "GET /3 HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b3", on = "y" },
+  { do = "expect_until", conn = "b3", until = "\r\n\r\n", contains = [ "GET /3 HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b3", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b3" },
+]
+
+[[stage.test]]
+name = "R20: an unknown key is an error"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nspeed = 9\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/turnstile.toml" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R20: a value out of range is an error"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = 0\nmax_connections = 0\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/turnstile.toml" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R20: a value of the wrong type is an error"
+steps = [
+  { do = "write_file", path = "turnstile.toml", content = "[server]\nport = {port}\nadmin_port = \"no\"\n\n[[backend]]\naddress = \"127.0.0.1:{port2}\"\n" },
+  { do = "run", args = [ "serve", "--config", "{dir}/turnstile.toml" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R20: a file that is not there is an error"
+steps = [
+  { do = "run", args = [ "serve", "--config", "{dir}/none.toml" ], check = { exit = 2, stderr_contains = [ "none.toml" ] } },
+]
+
+[[stage.test]]
+name = "R20: a value out of range in a flag is an error"
+steps = [
+  { do = "run", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}", "--health-interval", "1" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R21: each response is logged"
+steps = [
+  { do = "listen", id = "o", port = "{port2}" },
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "accept", conn = "b", on = "o" },
+  { do = "expect_until", conn = "b", until = "\r\n\r\n", contains = [ "GET /a HTTP/1.1\r\n" ] },
+  { do = "send", conn = "b", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nConnection: close\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "expect", conn = "c", data = "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 09:00:00 GMT\r\nVia: 1.1 turnstile\r\nContent-Length: 6\r\n\r\nhello\n" },
+  { do = "close", conn = "b" },
+  { do = "await_stderr", id = "srv", text = "\"GET /a HTTP/1.1\" 200 6 127.0.0.1:{port2}" },
+]
+
+[[stage.test]]
+name = "R21: the gateway's own answers are logged without a backend"
+steps = [
+  { do = "spawn", id = "srv", args = [ "serve", "--port", "{port}", "--admin-port", "0", "--backend", "127.0.0.1:{port2}" ] },
+  { do = "connect", conn = "c" },
+  { do = "send", conn = "c", data = "TRACE /a\"b HTTP/1.1\r\nHost: h\r\n\r\n" },
+  { do = "expect_line", conn = "c", prefix = "HTTP/1.1 501 Not Implemented" },
+  { do = "expect_until", conn = "c", until = "501 Not Implemented\n", contains = [ "Date: ", "Content-Type: text/plain; charset=utf-8\r\n", "Content-Length: 20\r\n", "Connection: close\r\n" ], lacks = [ "Via:" ] },
+  { do = "expect_eof", conn = "c" },
+  { do = "await_stderr", id = "srv", text = "\"TRACE /a\\x22b HTTP/1.1\" 501 20 -" },
+]

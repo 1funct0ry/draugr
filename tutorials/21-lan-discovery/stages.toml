@@ -1,0 +1,843 @@
+name = "LAN peer discovery"
+
+[[stage]]
+id = "ask"
+title = "Ask who is there"
+
+[[stage.test]]
+name = "R1: --help lists both commands"
+steps = [
+  { do = "run", args = [ "--help" ], check = { stdout_contains = [ "who", "join" ] } },
+]
+
+[[stage.test]]
+name = "R1: --version names the program"
+steps = [
+  { do = "run", args = [ "--version" ], check = { stdout_contains = [ "muster" ] } },
+]
+
+[[stage.test]]
+name = "R2: a missing command is a usage error"
+steps = [
+  { do = "run", args = [], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a group that is not multicast is refused"
+steps = [
+  { do = "run", args = [ "who", "--group", "192.168.1.1" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: port 0 is refused"
+steps = [
+  { do = "run", args = [ "who", "--port", "0" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a wait out of range is refused"
+steps = [
+  { do = "run", args = [ "who", "--wait", "5" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: who sends one WHO of 30 bytes to the group"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "600" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" }, { offset = 29, hex = "0a" } ] },
+  { do = "udp_expect_silence", sock = "g", ms = 300 },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R3: the group comes from --group"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.78" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--group", "239.255.77.78", "--wait", "100" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R20: an interface that is not this machine's is reported"
+steps = [
+  { do = "run", args = [ "who", "--port", "{port}", "--interface", "192.0.2.1", "--wait", "100" ], check = { exit = 1 } },
+]
+
+[[stage]]
+id = "answers"
+title = "Print the answers"
+
+[[stage.test]]
+name = "R4: an answer is printed with the sender's address"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "800" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R4: answers are sorted by name, one line per id, the latest one"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "800" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000c3 600 0 alice\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 9000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "alice 00000000000000c3 127.0.0.1 0\nbob 00000000000000b2 127.0.0.1 9000\n" } },
+]
+
+[[stage.test]]
+name = "R4: two peers with one name are sorted by id"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "800" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000c3 600 8000 bob\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\nbob 00000000000000c3 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R4: nobody answering is not an error"
+steps = [
+  { do = "run", args = [ "who", "--port", "{port}", "--wait", "100" ], check = { stdout = "", stderr_contains = [ "no " ] } },
+]
+
+[[stage.test]]
+name = "R15: who keeps no more than max_peers answers"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "800", "--max-peers", "1" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000c3 600 8000 carol\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage]]
+id = "strict"
+title = "Believe nothing"
+
+[[stage.test]]
+name = "R5: no final LF is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eve" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a CR is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eve\r\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: two LFs is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eve\n\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: another version is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/2 HERE 00000000000000e5 15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: an unknown type is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 PING 00000000000000e5\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a short id is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE e5 15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: an upper-case id is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000E5 15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: two spaces is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1  HERE 00000000000000e5 15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a trailing space is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eve \n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a lifetime of 0 is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 0 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a lifetime too long is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 3601 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a signed number is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 +15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a port too big is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 65536 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a name with a space is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eve adams\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a name with an escape is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 \u001b[2Jeve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a name of 33 characters is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 15 8000 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: bytes that are not ASCII are ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", hex = "ff fe 00 0a" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: an empty datagram is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: a datagram of 200 bytes is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "x", repeat = 200 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: one message in two datagrams is ignored"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "900" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000e5 " },
+  { do = "pause", ms = 50 },
+  { do = "udp_send", sock = "g", data = "15 8000 eve\n" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R5: the longest name and lifetime are accepted"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "800" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 3600 65535 Ab.9_-zzzzzzzzzzzzzzzzzzzzzzzzzz\n" },
+  { do = "wait", id = "c", check = { stdout = "Ab.9_-zzzzzzzzzzzzzzzzzzzzzzzzzz 00000000000000b2 127.0.0.1 65535\n" } },
+]
+
+[[stage]]
+id = "announce"
+title = "Announce yourself"
+
+[[stage.test]]
+name = "R6: join sends HERE and then WHO, with one id"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h", len = 44, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" }, { offset = 30, hex = "20 31 38 30 30 20 30 20 61 6c 69 63 65 0a" } ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+]
+
+[[stage.test]]
+name = "R6: the service port and lifetime are announced"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "bob", "--service-port", "8000", "--lifetime", "900", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h", len = 44, at = [ { offset = 30, hex = "20 39 30 30 20 38 30 30 30 20 62 6f 62 0a" } ] },
+]
+
+[[stage.test]]
+name = "R7: join says where it is, under what name"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "await_stderr", id = "p", text = "on 127.0.0.1 as alice (" },
+]
+
+[[stage.test]]
+name = "R7: without --name the name starts with peer-"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "await_stderr", id = "p", text = " as peer-" },
+]
+
+[[stage.test]]
+name = "R2: a name with a space is refused"
+steps = [
+  { do = "run", args = [ "join", "--port", "{port}", "--name", "a b" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a lifetime not more than the interval is refused"
+steps = [
+  { do = "run", args = [ "join", "--port", "{port}", "--interval", "5", "--lifetime", "5" ], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "heartbeat"
+title = "Keep announcing"
+
+[[stage.test]]
+name = "R8: HERE is repeated at every interval"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "1" ] },
+  { do = "udp_recv", sock = "g", save = "h", len = 41, at = [ { offset = 30, hex = "20 33 20 30 20 61 6c 69 63 65 0a" } ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30 },
+  { do = "udp_expect_silence", sock = "g", ms = 600 },
+  { do = "udp_recv", sock = "g", save = "h2", len = 41, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" } ], same = { saved = "h", offset = 14, len = 16 }, within_ms = 2000 },
+  { do = "udp_recv", sock = "g", save = "h3", len = 41, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" } ], same = { saved = "h", offset = 14, len = 16 }, within_ms = 2000 },
+]
+
+[[stage]]
+id = "answer"
+title = "Answer a question"
+
+[[stage.test]]
+name = "R9: a WHO is answered with HERE, to the asker"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 WHO 00000000000000c3\n" },
+  { do = "udp_recv", sock = "q", save = "r", len = 44, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" }, { offset = 30, hex = "20 31 38 30 30 20 30 20 61 6c 69 63 65 0a" } ] },
+]
+
+[[stage.test]]
+name = "R9: the answer carries the same id as the announcements"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 WHO 00000000000000c3\n" },
+  { do = "udp_recv", sock = "q", save = "r", same = { saved = "h", offset = 0, len = 44 } },
+]
+
+[[stage.test]]
+name = "R5, R9: a bad WHO gets no answer and does no harm"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 WHO 00000000000000c3" },
+  { do = "udp_expect_silence", sock = "q", ms = 300 },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 WHO 00000000000000c3\n" },
+  { do = "udp_recv", sock = "q", save = "r", len = 44, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" }, { offset = 30, hex = "20 31 38 30 30 20 30 20 61 6c 69 63 65 0a" } ] },
+]
+
+[[stage.test]]
+name = "R9: a HERE or BYE gets no answer"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 BYE 00000000000000b2\n" },
+  { do = "udp_expect_silence", sock = "q", ms = 400 },
+]
+
+[[stage.test]]
+name = "R12: a peer does not answer its own WHO"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h" },
+  { do = "udp_recv", sock = "g", save = "w" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_replay", sock = "q", saved = "w" },
+  { do = "udp_expect_silence", sock = "q", ms = 400 },
+]
+
+[[stage.test]]
+name = "R4, R9: who finds a running peer"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "run", args = [ "who", "--port", "{port}", "--wait", "600" ], check = { stdout_contains = [ "alice ", " 127.0.0.1 0\n" ] } },
+]
+
+[[stage.test]]
+name = "R10: two peers share the port, and both answer"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "spawn", id = "b", args = [ "join", "--port", "{port}", "--name", "bob", "--service-port", "8000", "--interval", "600" ] },
+  { do = "await_stderr", id = "b", text = "joined 239.255.77.77:{port}" },
+  { do = "run", args = [ "who", "--port", "{port}", "--wait", "600" ], check = { stdout_contains = [ "alice ", "bob ", " 127.0.0.1 8000\n" ] } },
+]
+
+[[stage]]
+id = "table"
+title = "Keep a table"
+
+[[stage.test]]
+name = "R11: a new peer is reported once"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000c3 600 0 carol\n" },
+  { do = "expect_stdout", id = "p", data = "joined carol 00000000000000c3 127.0.0.1 0\n" },
+]
+
+[[stage.test]]
+name = "R11: a new name or port is reported"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 9000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "changed bob 00000000000000b2 127.0.0.1 9000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 9000 robert\n" },
+  { do = "expect_stdout", id = "p", data = "changed robert 00000000000000b2 127.0.0.1 9000\n" },
+]
+
+[[stage.test]]
+name = "R11: an answer sent to the peer alone counts too"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h" },
+  { do = "udp_recv", sock = "g", save = "w" },
+  { do = "udp_send", sock = "g", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+]
+
+[[stage.test]]
+name = "R12: a peer does not list itself"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h" },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_replay", sock = "q", saved = "h" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+]
+
+[[stage.test]]
+name = "R5: a datagram that is not a message changes nothing"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "x", repeat = 200 },
+  { do = "udp_send", sock = "q", data = "hello\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+]
+
+[[stage.test]]
+name = "R15: a full table takes no new peer, and still renews"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600", "--max-peers", "1" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000c3 600 8000 carol\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 9000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "changed bob 00000000000000b2 127.0.0.1 9000\n" },
+]
+
+[[stage.test]]
+name = "R10, R11: two peers find each other"
+steps = [
+  { do = "spawn", id = "a", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "a", text = "joined 239.255.77.77:{port}" },
+  { do = "spawn", id = "b", args = [ "join", "--port", "{port}", "--name", "bob", "--interval", "600" ] },
+  { do = "expect_stdout", id = "b", data = "joined alice " },
+]
+
+[[stage]]
+id = "leave"
+title = "Forget who has gone"
+
+[[stage.test]]
+name = "R13: a BYE removes the peer"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 BYE 00000000000000b2\n" },
+  { do = "expect_stdout", id = "p", data = "left bob 00000000000000b2\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+]
+
+[[stage.test]]
+name = "R13: a BYE from a stranger does nothing"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 BYE 00000000000000d4\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+]
+
+[[stage.test]]
+name = "R14: a silent peer expires"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 1 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "expect_stdout", id = "p", data = "expired bob 00000000000000b2\n" },
+]
+
+[[stage.test]]
+name = "R14: every HERE restarts the lifetime"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 2 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "pause", ms = 1200 },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 2 8000 bob\n" },
+  { do = "pause", ms = 1200 },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 BYE 00000000000000b2\n" },
+  { do = "expect_stdout", id = "p", data = "left bob 00000000000000b2\n" },
+]
+
+[[stage.test]]
+name = "R14: the sender's latest lifetime counts"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 1 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "expired bob 00000000000000b2\n" },
+]
+
+[[stage.test]]
+name = "R14: peers expire in the order their times come"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "udp_open", sock = "q", to = "239.255.77.77" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 3 8000 bob\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000c3 1 8000 carol\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\njoined carol 00000000000000c3 127.0.0.1 8000\nexpired carol 00000000000000c3\nexpired bob 00000000000000b2\n" },
+]
+
+[[stage]]
+id = "goodbye"
+title = "Say goodbye"
+
+[[stage.test]]
+name = "R16: Ctrl-C sends BYE and exits with status 0"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "udp_recv", sock = "g", save = "h" },
+  { do = "udp_recv", sock = "g", save = "w" },
+  { do = "await_stderr", id = "p", text = "joined 239.255.77.77:{port}" },
+  { do = "interrupt", id = "p" },
+  { do = "udp_recv", sock = "g", save = "b", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 42 59 45 20" }, { offset = 29, hex = "0a" } ], same = { saved = "w", offset = 13, len = 0 } },
+  { do = "wait", id = "p" },
+]
+
+[[stage.test]]
+name = "R13, R16: the other peer hears it"
+steps = [
+  { do = "spawn", id = "a", args = [ "join", "--port", "{port}", "--name", "alice", "--interval", "600" ] },
+  { do = "await_stderr", id = "a", text = "joined 239.255.77.77:{port}" },
+  { do = "spawn", id = "b", args = [ "join", "--port", "{port}", "--name", "bob", "--interval", "600" ] },
+  { do = "expect_stdout", id = "a", data = "joined bob " },
+  { do = "expect_stdout", id = "b", data = "joined alice " },
+  { do = "interrupt", id = "b" },
+  { do = "wait", id = "b" },
+  { do = "interrupt", id = "a" },
+  { do = "wait", id = "a", check = { stdout_contains = [ "left bob " ] } },
+]
+
+[[stage]]
+id = "broadcast"
+title = "Broadcast instead"
+
+[[stage.test]]
+name = "R2: --group and --broadcast together are refused"
+steps = [
+  { do = "run", args = [ "who", "--port", "{port}", "--group", "239.255.77.77", "--broadcast", "127.0.0.1" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2: a multicast address is not a broadcast address"
+steps = [
+  { do = "run", args = [ "who", "--port", "{port}", "--broadcast", "239.255.77.77" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R17: who sends to the broadcast address and hears the answer"
+steps = [
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--broadcast", "127.0.0.1", "--wait", "800" ] },
+  { do = "udp_recv", sock = "s", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "udp_send", sock = "s", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "wait", id = "c", check = { stdout = "bob 00000000000000b2 127.0.0.1 8000\n" } },
+]
+
+[[stage.test]]
+name = "R17: join receives on the port without a group"
+steps = [
+  { do = "spawn", id = "p", args = [ "join", "--port", "{port}", "--name", "alice", "--broadcast", "127.0.0.1", "--interval", "600" ] },
+  { do = "await_stderr", id = "p", text = "joined 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "q" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 HERE 00000000000000b2 600 8000 bob\n" },
+  { do = "expect_stdout", id = "p", data = "joined bob 00000000000000b2 127.0.0.1 8000\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 BYE 00000000000000b2\n" },
+  { do = "expect_stdout", id = "p", data = "left bob 00000000000000b2\n" },
+  { do = "udp_send", sock = "q", data = "MUSTER/1 WHO 00000000000000c3\n" },
+  { do = "udp_recv", sock = "q", save = "r", len = 44, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 48 45 52 45 20" }, { offset = 30, hex = "20 31 38 30 30 20 30 20 61 6c 69 63 65 0a" } ] },
+]
+
+[[stage]]
+id = "config"
+title = "Read a configuration file"
+
+[[stage.test]]
+name = "R18: settings come from the file"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "port = {port}\nwait = 100\ngroup = \"239.255.77.77\"\n" },
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--config", "muster.toml" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: join reads the file too"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "port = {port}\nname = \"kitchen\"\nservice_port = 8000\ninterval = 600\nlifetime = 900\n" },
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "p", args = [ "join", "--config", "muster.toml" ] },
+  { do = "udp_recv", sock = "g", save = "h", at = [ { offset = 30, hex = "20 39 30 30 20 38 30 30 30 20 6b 69 74 63 68 65 6e 0a" } ] },
+]
+
+[[stage.test]]
+name = "R18: the environment beats the file"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "port = {port2}\nwait = 100\n" },
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--config", "muster.toml" ], env = { MUSTER_PORT = "{port}" } },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: a flag beats the environment"
+steps = [
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--port", "{port}", "--wait", "100" ], env = { MUSTER_PORT = "{port2}" } },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: --group replaces a broadcast in the file"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "broadcast = \"127.0.0.1\"\nport = {port}\nwait = 100\n" },
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who", "--config", "muster.toml", "--group", "239.255.77.77" ] },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: a broadcast in the file is used"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "broadcast = \"127.0.0.1\"\nport = {port}\nwait = 100\n" },
+  { do = "udp_bind", sock = "s" },
+  { do = "spawn", id = "c", args = [ "who", "--config", "muster.toml" ] },
+  { do = "udp_recv", sock = "s", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: MUSTER_CONFIG names the file"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "port = {port}\nwait = 100\n" },
+  { do = "udp_join", sock = "g", group = "239.255.77.77" },
+  { do = "spawn", id = "c", args = [ "who" ], env = { MUSTER_CONFIG = "muster.toml" } },
+  { do = "udp_recv", sock = "g", save = "w", len = 30, at = [ { offset = 0, hex = "4d 55 53 54 45 52 2f 31 20 57 48 4f 20" } ] },
+  { do = "wait", id = "c" },
+]
+
+[[stage.test]]
+name = "R18: both destinations in the file are refused"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "group = \"239.255.77.77\"\nbroadcast = \"127.0.0.1\"\n" },
+  { do = "run", args = [ "who", "--config", "muster.toml" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R18: an unknown key is refused"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "prot = 7021\n" },
+  { do = "run", args = [ "who", "--config", "muster.toml" ], check = { exit = 2, stderr_contains = [ "prot" ] } },
+]
+
+[[stage.test]]
+name = "R18: a bad value is refused even when a flag overrides it"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "port = 0\n" },
+  { do = "run", args = [ "who", "--config", "muster.toml", "--port", "{port}" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R2, R18: lifetime and interval are checked after merging"
+steps = [
+  { do = "write_file", path = "muster.toml", content = "interval = 10\n" },
+  { do = "run", args = [ "join", "--config", "muster.toml", "--lifetime", "5" ], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R18: a missing file is an error"
+steps = [
+  { do = "run", args = [ "who", "--config", "none.toml" ], check = { exit = 2, stderr_contains = [ "none.toml" ] } },
+]

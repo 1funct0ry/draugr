@@ -1,0 +1,1092 @@
+name = "Encrypted DNS forwarder"
+
+[[stage]]
+id = "probe-dot"
+title = "Ask one question over TLS"
+
+[[stage.test]]
+name = "R1: --help names both subcommands, --version succeeds"
+steps = [
+  { do = "run", args = ["--help"], check = { stdout_contains = ["serve", "probe"] } },
+  { do = "run", args = ["--version"], check = { stdout_contains = ["."] } },
+]
+
+[[stage.test]]
+name = "R1: no upstream and bad upstreams are usage errors"
+steps = [
+  { do = "run", args = ["probe", "example.com"], check = { exit = 2 } },
+  { do = "run", args = ["probe", "example.com", "--upstream", "udp://127.0.0.1"], check = { exit = 2 } },
+  { do = "run", args = ["probe", "example.com", "--upstream", "tls://dns.test"], check = { exit = 2 } },
+  { do = "run", args = ["probe", "example.com", "--upstream", "tls://127.0.0.1,127.0.0.1"], check = { exit = 2 } },
+  { do = "run", args = ["probe", "example.com", "--upstream", "tls://dns.test,not-an-ip"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3, R6: probe sends one query with a length prefix and reports the answer"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "p", check = { stdout_contains = ["tls://dns.test:{port2} NOERROR answers=1 time="] } },
+]
+
+[[stage.test]]
+name = "R3: any response code is an answer"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 1d 00 00 81 83 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "p", check = { stdout_contains = ["tls://dns.test:{port2} NXDOMAIN answers=0 time="] } },
+]
+
+[[stage.test]]
+name = "R6: a response that arrives in pieces is put together"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "u", hex = "2d" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "u", hex = "00 00", copy = [{ saved = "q", from = 2, len = 2, to = 0 }] },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "u", hex = "81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "u", hex = "6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { stdout_contains = ["NOERROR answers=1"] } },
+]
+
+[[stage.test]]
+name = "R1: --type chooses the record type"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--type", "aaaa"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 1c 00 01" }] },
+  { do = "send", conn = "u", hex = "00 1d 00 00 81 80 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 1c 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "p", check = { stdout_contains = ["NOERROR answers=0"] } },
+]
+
+[[stage.test]]
+name = "R4: an IP upstream is verified against the IP address"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["127.0.0.1"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://127.0.0.1:{port2}", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "p", check = { stdout_contains = ["tls://127.0.0.1:{port2} NOERROR answers=1"] } },
+]
+
+[[stage.test]]
+name = "R4: a certificate for another name is refused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["other.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", fails = "" } },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["tls://dns.test:{port2} error:"] } },
+]
+
+[[stage.test]]
+name = "R4, R5: a certificate from an unknown authority is refused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "make_ca", id = "rogue", path = "rogue.pem" },
+  { do = "make_cert", ca = "rogue", names = ["dns.test"], cert = "bad.pem", key = "bad.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "bad.pem", key = "bad.key", fails = "" } },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["tls://dns.test:{port2} error:"] } },
+]
+
+[[stage.test]]
+name = "R4: the first bytes on the wire are a TLS handshake, never DNS"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up" },
+  { do = "recv", conn = "u", save = "hello", len = 3, at = [{ offset = 0, hex = "16 03" }] },
+  { do = "close", conn = "u" },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["tls://dns.test:{port2} error:"] } },
+]
+
+[[stage.test]]
+name = "R1: an unreadable CA file is a configuration error"
+steps = [
+  { do = "run", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/none.pem"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R3: every upstream gets a line, and one success is enough"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "wait", id = "p", check = { stdout_ordered = ["tls://dns.test:{port3} error:", "tls://dns.test:{port2} NOERROR"] } },
+]
+
+[[stage]]
+id = "probe-doh"
+title = "Ask the same question over HTTPS"
+
+[[stage.test]]
+name = "R7: a POST with ID 0 and the DNS media type"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { stdout_contains = ["https://dns.test:{port2}/dns-query NOERROR answers=1 time="] } },
+]
+
+[[stage.test]]
+name = "R7: an https URL without a path asks for /dns-query"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { stdout_contains = ["https://dns.test:{port2} NOERROR"] } },
+]
+
+[[stage.test]]
+name = "R7: GET carries the message in base64url without padding"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem", "--doh-method", "get"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["GET /dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n"] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { stdout_contains = ["NOERROR answers=1"] } },
+]
+
+[[stage.test]]
+name = "R8: a status outside 2xx is a failure"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["https://dns.test:{port2}/dns-query error:"] } },
+]
+
+[[stage.test]]
+name = "R8: a redirect is not followed"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 302 Found\r\ncontent-type: application/dns-message\r\ncontent-length: 0\r\nlocation: https://dns.test:{port2}/elsewhere\r\n\r\n" },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["https://dns.test:{port2}/dns-query error:"] } },
+]
+
+[[stage.test]]
+name = "R8: another content type is a failure"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["https://dns.test:{port2}/dns-query error:"] } },
+]
+
+[[stage.test]]
+name = "R8: an answer to another question is a failure"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 29\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01" },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["https://dns.test:{port2}/dns-query error:"] } },
+]
+
+[[stage.test]]
+name = "R4: DoH verifies the certificate too"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["other.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "p", args = ["probe", "example.com", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"], fails = "" } },
+  { do = "wait", id = "p", check = { exit = 1, stdout_contains = ["https://dns.test:{port2}/dns-query error:"] } },
+]
+
+[[stage]]
+id = "serve-udp"
+title = "Forward plain DNS"
+
+[[stage.test]]
+name = "R10, R20: a UDP query is forwarded and answered with its own ID"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R10: the same through a DoH upstream"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R9: the age header is taken off the TTLs"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\nage: 600\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0b b8 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R9: a TTL does not go below zero"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 45\r\nage: 9999\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 00 00 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R11: malformed queries get FORMERR"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 02 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 81 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 c0 0c 00 01 00 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 81 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 81 00 00 00 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 81 00 00 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R11: another opcode gets NOTIMP"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "ab cd 11 00 00 00 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "ab cd 91 84 00 00 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R11: short messages and responses are dropped"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00" },
+  { do = "udp_send", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "udp_expect_silence", sock = "c", ms = 400 },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R4, R17: a bad certificate gives SERVFAIL, and no query is sent"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["other.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", fails = "" } },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+]
+
+[[stage.test]]
+name = "R2: settings come from a file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "write_file", path = "hush.toml", content = "listen = \"127.0.0.1:{port}\"\ntimeout_ms = 2000\nca_file = \"ca.pem\"\n\n[[upstream]]\nurl = \"tls://dns.test:{port2}\"\naddress = \"127.0.0.1\"\n" },
+  { do = "spawn", id = "s", args = ["serve", "--config", "hush.toml"] },
+  { do = "await_stderr", id = "s", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R2: the environment beats the file"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "write_file", path = "hush.toml", content = "listen = \"127.0.0.1:{port3}\"\ntimeout_ms = 2000\nca_file = \"ca.pem\"\n\n[[upstream]]\nurl = \"tls://dns.test:{port2}\"\naddress = \"127.0.0.1\"\n" },
+  { do = "spawn", id = "s", args = ["serve"], env = { HUSH_CONFIG = "hush.toml", HUSH_LISTEN = "127.0.0.1:{port}" } },
+  { do = "await_stderr", id = "s", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R2: a flag beats the environment, and its upstreams replace the file's"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port4}" },
+  { do = "write_file", path = "hush.toml", content = "listen = \"127.0.0.1:{port3}\"\ntimeout_ms = 2000\nca_file = \"ca.pem\"\n\n[[upstream]]\nurl = \"tls://dns.test:{port2}\"\naddress = \"127.0.0.1\"\n" },
+  { do = "spawn", id = "s", args = ["serve", "--config", "hush.toml", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port4},127.0.0.1"], env = { HUSH_LISTEN = "127.0.0.1:{port3}" } },
+  { do = "await_stderr", id = "s", text = "listening on 127.0.0.1:{port}" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R1: an unknown key or a value out of range is a configuration error"
+steps = [
+  { do = "write_file", path = "bad.toml", content = "colour = \"red\"\n[[upstream]]\nurl = \"tls://127.0.0.1\"\n" },
+  { do = "run", args = ["serve", "--config", "bad.toml"], check = { exit = 2 } },
+  { do = "run", args = ["serve", "--upstream", "tls://127.0.0.1", "--timeout-ms", "5"], check = { exit = 2 } },
+]
+
+[[stage]]
+id = "pipeline"
+title = "Keep one connection and share it"
+
+[[stage.test]]
+name = "R12: the connection is reused"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02" },
+]
+
+[[stage.test]]
+name = "R12, R13: a second query does not wait, and answers may come in any order"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_open", sock = "d", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q1", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "udp_send", sock = "d", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "recv", conn = "u", save = "q2", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02", copy = [{ saved = "q2", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "d", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02" },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q1", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R6, R13: two responses in one write"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_open", sock = "d", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q1", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "udp_send", sock = "d", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "recv", conn = "u", save = "q2", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02 00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q2", from = 2, len = 2, to = 2 }, { saved = "q1", from = 2, len = 2, to = 49 }] },
+  { do = "udp_expect", sock = "d", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R13: a response to another question is ignored"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 09", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect_silence", sock = "c", ms = 300 },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 45 58 41 4d 50 4c 45 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 45 58 41 4d 50 4c 45 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R14: a connection closed with a query in flight is replaced"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "close", conn = "u" },
+  { do = "accept", conn = "v", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "v", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "v", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R14: an idle connection is closed with close_notify"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--idle-ms", "300"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "expect_eof", conn = "u", within_ms = 3000 },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "v", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "v", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "v", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R14: a silent connection is dropped after a timeout"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--timeout-ms", "600"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "v", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "v", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "v", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage]]
+id = "serve-tcp"
+title = "Serve TCP, and truncate for UDP"
+
+[[stage.test]]
+name = "R15: a TCP query is answered with a length prefix"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R15: pipelined queries are answered as they complete"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 1d 56 78 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "x", len = 31 },
+  { do = "recv", conn = "u", save = "y", len = 31, at = [{ offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02", copy = [{ saved = "y", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 56 78 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 6f 72 67 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 02" },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "x", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R6, R15: a query sent in pieces"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "t", hex = "1d 12 34 01" },
+  { do = "pause", ms = 50 },
+  { do = "send", conn = "t", hex = "00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R15: answers still arrive after the client stops sending"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "shutdown_write", conn = "t" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "expect_eof", conn = "t" },
+]
+
+[[stage.test]]
+name = "R11: an unusable TCP message closes the connection"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 0b 12 34 01 00 00 01 00 00 00 00 00" },
+  { do = "expect_eof", conn = "t" },
+]
+
+[[stage.test]]
+name = "R16: an answer over 512 bytes is truncated for a plain UDP client"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "02 9d 00 00 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "send", conn = "u", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+  { do = "udp_expect", sock = "c", hex = "12 34 83 80 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+]
+
+[[stage.test]]
+name = "R16: a truncated answer keeps an OPT record if the query had one"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 02 58 00 00 00 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 4 },
+  { do = "send", conn = "u", hex = "02 9d 00 00 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "send", conn = "u", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+  { do = "udp_expect", sock = "c", hex = "12 34 83 80 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R16: a UDP client that advertises room gets everything"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 10 00 00 00 00 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 4 },
+  { do = "send", conn = "u", hex = "02 9d 00 00 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "send", conn = "u", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+  { do = "udp_expect", sock = "c", head = "12 34 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+]
+
+[[stage.test]]
+name = "R16: TCP clients are never truncated"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "02 9d 00 00 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "send", conn = "u", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+  { do = "expect", conn = "t", hex = "02 9d 12 34 81 80 00 01 00 28 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "expect", conn = "t", hex = "c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", repeat = 40 },
+]
+
+[[stage]]
+id = "failover"
+title = "Try the next upstream"
+
+[[stage.test]]
+name = "R17: an unreachable upstream is passed over"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R17: a silent upstream is passed over after the time limit"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "listen", id = "first", port = "{port3}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--timeout-ms", "500"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "f", on = "first", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "f", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R17: a bad certificate moves on to the next upstream"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "make_cert", ca = "ca", names = ["other.test"], cert = "o.pem", key = "o.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "listen", id = "first", port = "{port3}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "f", on = "first", tls = { cert = "o.pem", key = "o.key", fails = "" } },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R17: a DoH error moves on to DoT"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "listen", id = "first", port = "{port3}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "https://dns.test:{port3}/dns-query,127.0.0.1", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "first", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 29\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 29, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/dns-message\r\ncontent-length: 0\r\n\r\n" },
+  { do = "accept", conn = "v", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "v", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "v", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R17: SERVFAIL from an upstream is an answer"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "listen", id = "second", port = "{port3}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 1d 00 00 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+]
+
+[[stage.test]]
+name = "R17: SERVFAIL when every upstream fails"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port4},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+]
+
+[[stage.test]]
+name = "R17: our SERVFAIL has an OPT record if the query had one"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port3},127.0.0.1", "--upstream", "tls://dns.test:{port4},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 82 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage]]
+id = "padding"
+title = "Hide the size of a query"
+
+[[stage.test]]
+name = "R18: a query with an OPT record is padded to 128 bytes"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 130, at = [{ offset = 0, hex = "00 80" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 58 00 0c 00 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }] },
+  { do = "send", conn = "u", hex = "00 38 00 00 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: other options are kept, and padding comes last"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 0c 00 0a 00 08 01 02 03 04 05 06 07 08" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 130, at = [{ offset = 0, hex = "00 80" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 58 00 0a 00 08 01 02 03 04 05 06 07 08 00 0c 00 48 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }] },
+  { do = "send", conn = "u", hex = "00 28 00 00 81 80 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: padding the client sent is replaced"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 07 00 0c 00 03 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 130, at = [{ offset = 0, hex = "00 80" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 58 00 0c 00 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }] },
+  { do = "send", conn = "u", hex = "00 28 00 00 81 80 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage.test]]
+name = "R18: padding in a response does not reach the client"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 130, at = [{ offset = 0, hex = "00 80" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 58 00 0c 00 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }] },
+  { do = "send", conn = "u", hex = "00 70 00 00 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 38 00 0a 00 08 01 02 03 04 05 06 07 08 00 0c 00 28 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 0c 00 0a 00 08 01 02 03 04 05 06 07 08" },
+]
+
+[[stage.test]]
+name = "R9, R18: DoH queries are padded, and age leaves the OPT record alone"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "https://dns.test:{port2}/dns-query,127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 00" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key", alpn = ["http/1.1"] } },
+  { do = "expect_until", conn = "u", until = "\r\n\r\n", contains = ["POST /dns-query HTTP/1.1\r\n", "\r\naccept: application/dns-message\r\n", "\r\ncontent-type: application/dns-message\r\n", "\r\ncontent-length: 128\r\n"] },
+  { do = "recv", conn = "u", save = "b", len = 128, at = [{ offset = 0, hex = "00 00 01 00 00 01 00 00 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 00 00 29 04 d0 00 00 00 00 00 58 00 0c 00 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }] },
+  { do = "send", conn = "u", data = "HTTP/1.1 200 OK\r\ncontent-type: application/dns-message\r\ncontent-length: 56\r\nage: 100\r\n\r\n" },
+  { do = "send", conn = "u", hex = "00 00 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 00" },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 01 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0d ac 00 04 c0 00 02 01 00 00 29 04 d0 00 00 00 00 00 00" },
+]
+
+[[stage]]
+id = "limits"
+title = "Bounds and a clean exit"
+
+[[stage.test]]
+name = "R19: a query over max-inflight gets SERVFAIL at once"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--max-inflight", "1"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_open", sock = "d", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "udp_send", sock = "d", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "udp_expect", sock = "d", hex = "12 34 81 82 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R19: a TCP connection over max-clients is closed"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--max-clients", "1"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "pause", ms = 100 },
+  { do = "connect", conn = "x", port = "{port}" },
+  { do = "expect_eof", conn = "x", within_ms = 3000 },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R19: an idle TCP client is closed"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--idle-ms", "300"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "expect_eof", conn = "t", within_ms = 3000 },
+]
+
+[[stage.test]]
+name = "R19: a client waiting for an answer is not idle"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem", "--idle-ms", "300"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "connect", conn = "t", port = "{port}" },
+  { do = "send", conn = "t", hex = "00 1d 12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "pause", ms = 800 },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "expect", conn = "t", hex = "00 2d 12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+]
+
+[[stage.test]]
+name = "R20: Ctrl-C lets the query in flight finish and closes TLS cleanly"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "interrupt", id = "s" },
+  { do = "pause", ms = 200 },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "expect_eof", conn = "u", within_ms = 3000 },
+  { do = "wait", id = "s" },
+]
+
+[[stage.test]]
+name = "R20: a port in use is a runtime error"
+steps = [
+  { do = "listen", id = "busy", port = "{port}" },
+  { do = "run", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://127.0.0.1"], check = { exit = 1, stderr_contains = ["{port}"] } },
+]
+
+[[stage.test]]
+name = "R21: query names are not logged"
+steps = [
+  { do = "make_ca", id = "ca", path = "ca.pem" },
+  { do = "make_cert", ca = "ca", names = ["dns.test"], cert = "srv.pem", key = "srv.key" },
+  { do = "listen", id = "up", port = "{port2}" },
+  { do = "spawn", id = "s", args = ["serve", "--listen", "127.0.0.1:{port}", "--upstream", "tls://dns.test:{port2},127.0.0.1", "--ca", "{dir}/ca.pem"] },
+  { do = "await_stderr", id = "s", text = "listening on" },
+  { do = "udp_open", sock = "c", port = "{port}" },
+  { do = "udp_send", sock = "c", hex = "12 34 01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" },
+  { do = "accept", conn = "u", on = "up", tls = { cert = "srv.pem", key = "srv.key" } },
+  { do = "recv", conn = "u", save = "q", len = 31, at = [{ offset = 0, hex = "00 1d" }, { offset = 4, hex = "01 00 00 01 00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01" }] },
+  { do = "send", conn = "u", hex = "00 2d 00 00 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01", copy = [{ saved = "q", from = 2, len = 2, to = 2 }] },
+  { do = "udp_expect", sock = "c", hex = "12 34 81 80 00 01 00 01 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63 6f 6d 00 00 01 00 01 c0 0c 00 01 00 01 00 00 0e 10 00 04 c0 00 02 01" },
+  { do = "interrupt", id = "s" },
+  { do = "wait", id = "s", check = { stderr_contains = ["listening on"], stderr_lacks = ["example"] } },
+]
