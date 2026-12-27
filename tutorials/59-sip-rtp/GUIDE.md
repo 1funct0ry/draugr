@@ -700,7 +700,7 @@ Your registrar, your answerer and your caller work together, and a file arrives 
 
 ### Steps
 
-Nothing new to build. Run the three commands from the [README](README.md) and compare the files:
+Nothing new to build. Run the three commands from the [README](./) and compare the files:
 
 ```bash
 head -c 16000 /dev/urandom > hello.ul

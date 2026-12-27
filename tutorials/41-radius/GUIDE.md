@@ -604,7 +604,7 @@ With a user that has a `code`:
 cargo run -q -- auth flopsy --secret testing123 --password arctangent --answer 246810
 ```
 
-The output is as in the [README](README.md). Then:
+The output is as in the [README](./). Then:
 
 ```bash
 cargo run -p draugr-harness -- 41 --bin /path/to/warden/target/debug/warden --stage challenge

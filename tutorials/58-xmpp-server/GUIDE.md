@@ -565,7 +565,7 @@ python3 -m venv ~/xmpp-venv
 ~/xmpp-venv/bin/pip install slixmpp
 ```
 
-Save the script from the [README](README.md) as `echo.py`, next to `cert.pem`, and run it:
+Save the script from the [README](./) as `echo.py`, next to `cert.pem`, and run it:
 
 ```bash
 ~/xmpp-venv/bin/python echo.py

@@ -864,7 +864,7 @@ After a separate response, stay half a second to acknowledge a retransmission in
 
 ### Check
 
-Run the session from the [README](README.md). Run the harness with `--stage client-methods`.
+Run the session from the [README](./). Run the harness with `--stage client-methods`.
 
 ### Hints
 
