@@ -15,19 +15,86 @@ You will build one program, `recho`, with two subcommands: a server that sends b
 ## Command line
 
 ```text
-recho serve [--host HOST] [--port PORT] [--timeout SECS]
-recho send  [--host HOST] [--port PORT] [--timeout SECS] [MESSAGE]
+recho serve [--host HOST] [--port PORT] [--timeout DURATION]
+recho send  [--host HOST] [--port PORT] [--timeout DURATION] [MESSAGE]
 ```
 
 | Flag        | `serve` default | `send` default | Meaning |
 |-------------|-----------------|----------------|---------|
 | `--host`    | `127.0.0.1`     | `127.0.0.1`    | IP address or host name to listen on, or to connect to |
 | `--port`    | `7007`          | `7007`         | TCP port. `serve` accepts 0 to 65535, where 0 lets the system choose. `send` accepts 1 to 65535 |
-| `--timeout` | `60`            | `10`           | Seconds, at least 1. See [Limits and timeouts](#limits-and-timeouts) |
+| `--timeout` | `60s`           | `10s`          | A [duration](#durations), at least 1 second. See [Limits and timeouts](#limits-and-timeouts) |
 
 `MESSAGE` is optional. If you give it, the client sends it followed by one line feed (`\n`). If you leave it out, the client sends its standard input.
 
 `--help` and `--version` are available, and `--help` lists both subcommands.
+
+### Durations
+
+`--timeout` and `RECHO_TIMEOUT` accept either of these:
+
+- A whole number, which means seconds: `90`.
+- A number with a unit, in the format of the [`humantime`](https://docs.rs/humantime/latest/humantime/fn.parse_duration.html) crate: `90s`, `2m`, `1h 30m`, `1500ms`. In a shell, quote a value that contains a space.
+
+`m` means minutes and `M` means months. The result must be at least 1 second, so `0`, `0s` and `500ms` are usage errors, as are `abc` and `-1`.
+
+`humantime` on its own rejects a number without a unit. `recho` accepts it, so the short form keeps working.
+
+### Help output
+
+This is what the finished program prints. The subcommands, flags, value names, defaults and environment variables are part of the interface. The descriptions are a model: you may word them differently.
+
+The `[env: ...]` notes appear once you add the [environment variables](#configuration). If a variable is set, its value is shown after the `=`.
+
+`recho --help`:
+
+```text
+TCP echo server and client (RFC 862)
+
+Usage: recho <COMMAND>
+
+Commands:
+  serve  Listen for connections and send back every byte received
+  send   Send data to an echo server and check that it comes back unchanged
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+`recho serve --help`:
+
+```text
+Listen for connections and send back every byte received
+
+Usage: recho serve [OPTIONS]
+
+Options:
+      --host <HOST>         IP address or host name to listen on [env: RECHO_HOST=] [default: 127.0.0.1]
+      --port <PORT>         TCP port to listen on; 0 lets the system choose [env: RECHO_PORT=] [default: 7007]
+      --timeout <DURATION>  Close a connection that is idle for this long, such as 90s or 2m [env: RECHO_TIMEOUT=] [default: 60s]
+  -h, --help                Print help
+```
+
+`recho send --help`:
+
+```text
+Send data to an echo server and check that it comes back unchanged
+
+Usage: recho send [OPTIONS] [MESSAGE]
+
+Arguments:
+  [MESSAGE]  Text to send, followed by a line feed [default: read standard input]
+
+Options:
+      --host <HOST>         IP address or host name to connect to [env: RECHO_HOST=] [default: 127.0.0.1]
+      --port <PORT>         TCP port to connect to [env: RECHO_PORT=] [default: 7007]
+      --timeout <DURATION>  Give up on connecting, reading or writing after this long [env: RECHO_TIMEOUT=] [default: 10s]
+  -h, --help                Print help
+```
+
+`recho --version` prints the name and version, for example `recho 0.1.0`. `recho help`, `recho help serve` and `recho help send` print the same text as the matching `--help`. `recho` with no subcommand prints the root help to standard error and exits 2.
 
 ## Configuration
 
@@ -93,8 +160,8 @@ The server side of one connection:
 |-----------|-----------------------------------|-------------------------------|------------|
 | Open      | Bytes arrive                      | Send them back                | Open       |
 | Open      | EOF (client finished sending)     | Close                         | Closed     |
-| Open      | No data for `--timeout` seconds   | Close                         | Closed     |
-| Open      | A write makes no progress for `--timeout` seconds | Close         | Closed     |
+| Open      | No data for `--timeout`           | Close                         | Closed     |
+| Open      | A write makes no progress for `--timeout`         | Close         | Closed     |
 | Open      | Read or write error, such as a reset | Log it, close              | Closed     |
 
 No input is invalid, so there is no "bad message" case.
@@ -173,7 +240,7 @@ An idle client is disconnected:
 
 ```text
    (client connects and sends nothing)
-   (--timeout seconds pass)
+   (the --timeout duration passes)
 S: (FIN)
 ```
 
@@ -192,7 +259,7 @@ A client that disappears, or resets the connection, affects only its own connect
 - **R4.** When the client closes its sending half, the server sends all remaining data and then closes.
 - **R5.** After a connection ends, the server accepts the next one. It keeps running until interrupted. Further clients wait their turn.
 - **R6.** An error on one connection is logged and does not stop the server.
-- **R7.** A connection with no incoming data for `--timeout` seconds is closed. So is one that accepts no outgoing data for that long. The timer restarts whenever data moves.
+- **R7.** A connection with no incoming data for the `--timeout` duration is closed. So is one that accepts no outgoing data for that long. The timer restarts whenever data moves.
 - **R8.** If the server cannot listen on the address, it exits 1 and the error names the address, as in `127.0.0.1:7007`.
 - **R9.** Once listening, the server logs a line containing `listening on <address>:<port>` to standard error, with the actual port. It writes nothing to standard output.
 - **R10.** Flags override environment variables, which override defaults.
@@ -203,7 +270,7 @@ A client that disappears, or resets the connection, affects only its own connect
 - **R12.** Without `MESSAGE`, the client relays standard input until EOF. It works for any binary data of any size, with bounded memory, and writes each echoed part to standard output without waiting for the input to end.
 - **R13.** When its input ends, the client closes its sending half and reads until EOF. Any extra byte from the server is an error.
 - **R14.** The client compares what comes back with what it sent. Different bytes, or a connection closed too early, are errors (exit 1).
-- **R15.** Connecting, and each read and write on the connection, give up after `--timeout` seconds (exit 1).
+- **R15.** Connecting, and each read and write on the connection, give up after the `--timeout` duration (exit 1).
 - **R16.** If the client cannot connect, it exits 1 and the error names the address, as in `127.0.0.1:7007`. A host name can resolve to several addresses: the client tries each in turn.
 
 ### Shutdown
@@ -217,8 +284,8 @@ A client that disappears, or resets the connection, affects only its own connect
 | Connections served at once | 1 (others wait in the operating system's queue) |
 | Buffer per connection | Fixed size of your choice, for example 4 KiB |
 | Total data per connection | No limit |
-| Server idle and write timeout | `--timeout`, default 60 s |
-| Client connect, read and write timeout | `--timeout`, default 10 s |
+| Server idle and write timeout | `--timeout`, default 60s |
+| Client connect, read and write timeout | `--timeout`, default 10s |
 
 The client's timeout applies only to the network. Waiting for you to type on standard input never times out, but the server can close the connection while you think.
 
@@ -228,7 +295,7 @@ The client's timeout applies only to the network. Waiting for you to type on sta
 |------|---------|----------|
 | 0 | Success | Echo verified; `--help`; server stopped with Ctrl-C |
 | 1 | Failure while running | Address in use, connection refused, timeout, wrong echo |
-| 2 | Usage error | Unknown flag, `--port 70000`, `--timeout 0` |
+| 2 | Usage error | Unknown flag, `--port 70000`, `--timeout 500ms` |
 
 Errors go to standard error, with enough context to act on: what was being done, to which address, and why it failed. The program never panics on bad input or a network failure, including when its standard output is a pipe that has closed.
 

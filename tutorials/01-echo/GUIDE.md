@@ -19,6 +19,7 @@ anyhow = "1.0"
 clap = { version = "4.6", features = ["derive", "env"] }
 ctrlc = "3.5"
 env_logger = "0.11"
+humantime = "2.4"
 log = "0.4"
 thiserror = "2.0"
 ```
@@ -26,6 +27,7 @@ thiserror = "2.0"
 | Crate | Why |
 |-------|-----|
 | [`clap`](https://docs.rs/clap) | Parses the command line. `derive` builds the parser from your types; `env` lets a flag fall back to an environment variable |
+| [`humantime`](https://docs.rs/humantime) | Reads durations that people write, such as `90s` or `2m` |
 | [`thiserror`](https://docs.rs/thiserror) | Defines your library's error type |
 | [`anyhow`](https://docs.rs/anyhow) | Carries errors with added context in the binary |
 | [`log`](https://docs.rs/log), [`env_logger`](https://docs.rs/env_logger) | Diagnostics on standard error |
@@ -52,15 +54,25 @@ cargo run -p draugr-harness -- 1 --bin /path/to/recho/target/debug/recho --stage
 - A **subcommand** selects what the program does, as in `git commit`. With clap's derive API, the set of subcommands is an `enum` and each variant's fields are its flags. Read the [derive tutorial](https://docs.rs/clap/latest/clap/_derive/_tutorial/index.html).
 - **Exit status** is how a program reports to its caller: 0 for success, 1 for a failure, 2 for wrong usage. clap already exits with 2 on a usage error.
 - Validate at the edge. If a port has the right integer type and range on the command line, the rest of the program never has to check it.
+- A [`Duration`](https://doc.rust-lang.org/std/time/struct.Duration.html) carries its own unit, which a bare `u64` does not. A **value parser** is a function from the text the user typed to the type you want, or to an error message. [`humantime::parse_duration`](https://docs.rs/humantime/latest/humantime/fn.parse_duration.html) does most of that work for a duration.
 
 ### Steps
 
 1. Describe the command line from the specification as types: a top-level parser, and an enum with `Serve` and `Send`.
-2. Both subcommands share `--host`, `--port` and `--timeout`, but their defaults and ranges differ. Decide how to express that. Leave the environment variables for stage 6.
-3. Restrict the ranges with a [value parser](https://docs.rs/clap/latest/clap/builder/struct.RangedI64ValueParser.html), so that `--timeout 0` and `send --port 0` are rejected.
-4. Ask for `--version` support.
-5. In `main`, parse and then `match` on the subcommand. A placeholder that returns an error saying "not implemented" is enough. Do not use `todo!()`, which panics.
-6. Give `main` a shape that lets every later failure exit with 1 and print its whole chain of causes. Look at [`ExitCode`](https://doc.rust-lang.org/std/process/struct.ExitCode.html) and at what `{:#}` does with an [`anyhow::Error`](https://docs.rs/anyhow/latest/anyhow/struct.Error.html#display-representations).
+2. Both subcommands share `--host`, `--port` and `--timeout`, but their defaults and ranges differ. Decide how to express that. Leave the environment variables for stage 7.
+3. Reject `send --port 0` with a [ranged value parser](https://docs.rs/clap/latest/clap/builder/struct.RangedI64ValueParser.html).
+4. Give `--timeout` the type `Duration`, with your own value parser that follows [Durations](SPEC.md#durations) in the specification. Name the function in the flag's [`value_parser`](https://docs.rs/clap/latest/clap/struct.Arg.html#method.value_parser) attribute. It has this shape:
+
+   ```rust,ignore
+   fn parse_timeout(text: &str) -> Result<Duration, String> {
+       todo!() // a bare number is seconds; anything else goes to humantime
+   }
+   ```
+
+5. Write unit tests for it: each accepted form, and each rejected one.
+6. Ask for `--version` support.
+7. In `main`, parse and then `match` on the subcommand. A placeholder that returns an error saying "not implemented" is enough. Do not use `todo!()`, which panics.
+8. Give `main` a shape that lets every later failure exit with 1 and print its whole chain of causes. Look at [`ExitCode`](https://doc.rust-lang.org/std/process/struct.ExitCode.html) and at what `{:#}` does with an [`anyhow::Error`](https://docs.rs/anyhow/latest/anyhow/struct.Error.html#display-representations).
 
 ### Check
 
@@ -88,7 +100,14 @@ The simplest way is to declare the flags separately in each variant. A few repea
 <details>
 <summary>Hint 2: range checking</summary>
 
-`clap::value_parser!(u16).range(1..)` rejects 0. It works for other integer types too.
+`clap::value_parser!(u16).range(1..)` rejects 0 for the client's port.
+
+</details>
+
+<details>
+<summary>Hint 3: the default timeout does not compile</summary>
+
+`default_value_t` needs a type that implements `Display`, and `Duration` does not. Give the default as text with `default_value`. It goes through your parser like anything the user types.
 
 </details>
 
@@ -96,6 +115,8 @@ The simplest way is to declare the flags separately in each variant. A few repea
 
 - A doc comment (`///`) on a variant or field becomes its help text. Write them for the user.
 - Without a range, `--port 0` parses happily and fails much later, with a confusing error.
+- `humantime` rejects `60` because it has no unit. Your parser has to handle that case itself.
+- `humantime` accepts `0` and `500ms`. The minimum of 1 second is your check.
 
 ### Go further
 
@@ -399,7 +420,7 @@ An idle or stuck client is dropped, so the next one gets served. The client give
 
 ### Steps
 
-1. Pass the `--timeout` value into the library as a [`Duration`](https://doc.rust-lang.org/std/time/struct.Duration.html).
+1. Pass the `--timeout` value, already a [`Duration`](https://doc.rust-lang.org/std/time/struct.Duration.html), into the library.
 2. On the server, set both timeouts on each accepted stream, before the first read. Log an idle close as a normal event, not as an error.
 3. On the client, use `connect_timeout` for each address, then set both timeouts.
 4. Turn the timeout error kinds into a message that says what timed out.
@@ -407,7 +428,7 @@ An idle or stuck client is dropped, so the next one gets served. The client give
 ### Check
 
 ```bash
-cargo run -q -- serve --timeout 2
+cargo run -q -- serve --timeout 2s
 ```
 
 ```bash
@@ -437,7 +458,7 @@ Run the harness with `--stage timeouts`.
 
 ### Pitfalls
 
-- A timeout of zero is an error for these methods. Your command line already forbids it.
+- A timeout of zero is an error for these methods. Your value parser already forbids it.
 - A timeout on standard input is not part of this: only the network has one.
 
 ### Go further
@@ -562,6 +583,7 @@ It can stay generic. It needs a way to learn, when a read times out, whether to 
 
 ### Pitfalls
 
+- A user can ask for an enormous timeout, and `Instant::now() + timeout` panics if the result is out of range. Compare the [elapsed](https://doc.rust-lang.org/std/time/struct.Instant.html#method.elapsed) time with the timeout.
 - A client that keeps sending never causes a read timeout. Check the flag on every turn of the loop, not only on timeouts.
 - `write_all` that fails part way does not tell you how much was written. Do not retry it; close the connection.
 

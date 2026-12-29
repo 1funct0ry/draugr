@@ -46,6 +46,18 @@ steps = [
   { do = "run", args = ["serve", "--timeout", "0"], check = { exit = 2 } },
 ]
 
+[[stage.test]]
+name = "R1: a timeout under 1 second is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--timeout", "500ms"], check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R1: a timeout that is not a duration is a usage error"
+steps = [
+  { do = "run", args = ["serve", "--timeout", "soon"], check = { exit = 2 } },
+]
+
 [[stage]]
 id = "echo"
 title = "Echo one connection"
@@ -283,7 +295,7 @@ title = "Never wait for ever"
 [[stage.test]]
 name = "R7: an idle connection is closed and the next one served"
 steps = [
-  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "1"] },
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}", "--timeout", "1s"] },
   { do = "connect", conn = "idle" },
   { do = "expect_eof", conn = "idle" },
   { do = "connect", conn = "b" },
@@ -363,6 +375,14 @@ steps = [
 name = "R10: a bad value in the environment is a usage error"
 steps = [
   { do = "run", args = ["serve"], env = { RECHO_PORT = "abc" }, check = { exit = 2 } },
+]
+
+[[stage.test]]
+name = "R10: RECHO_TIMEOUT takes a duration with a unit"
+steps = [
+  { do = "spawn", id = "srv", args = ["serve", "--port", "{port}"], env = { RECHO_TIMEOUT = "1s" } },
+  { do = "connect", conn = "idle" },
+  { do = "expect_eof", conn = "idle" },
 ]
 
 [[stage]]

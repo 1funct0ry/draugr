@@ -18,7 +18,7 @@ identical
 
 - How TCP connections work from the program's side: listen, accept, connect, half-close
 - Reading and writing with the `Read` and `Write` traits, and why one read is not one message
-- A command line with subcommands, using `clap`
+- A command line with subcommands, using `clap`, with readable durations such as `90s` or `2m`
 - Errors that help: `thiserror`, `anyhow` with context, and meaningful exit codes
 - Timeouts, so that no peer can make your program wait for ever
 - Stopping cleanly on Ctrl-C
