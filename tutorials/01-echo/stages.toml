@@ -58,6 +58,19 @@ steps = [
   { do = "run", args = ["serve", "--timeout", "soon"], check = { exit = 2 } },
 ]
 
+# `--help` after the value: clap still validates the value, and nothing starts.
+[[stage.test]]
+name = "R1: a timeout given as a bare number is accepted"
+steps = [
+  { do = "run", args = ["serve", "--timeout", "90", "--help"], check = { exit = 0 } },
+]
+
+[[stage.test]]
+name = "R1: --help shows that MESSAGE is optional"
+steps = [
+  { do = "run", args = ["send", "--help"], check = { stdout_contains = ["[MESSAGE]"] } },
+]
+
 [[stage]]
 id = "echo"
 title = "Echo one connection"

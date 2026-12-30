@@ -72,7 +72,20 @@ cargo run -p draugr-harness -- 1 --bin /path/to/recho/target/debug/recho --stage
 5. Write unit tests for it: each accepted form, and each rejected one.
 6. Ask for `--version` support.
 7. In `main`, parse and then `match` on the subcommand. A placeholder that returns an error saying "not implemented" is enough. Do not use `todo!()`, which panics.
-8. Give `main` a shape that lets every later failure exit with 1 and print its whole chain of causes. Look at [`ExitCode`](https://doc.rust-lang.org/std/process/struct.ExitCode.html) and at what `{:#}` does with an [`anyhow::Error`](https://docs.rs/anyhow/latest/anyhow/struct.Error.html#display-representations).
+8. Make every failure from now on end the same way: the reason on standard error, then exit status 1. Arrange this once, so that later stages get it for free.
+
+   - Move the `match` from step 7 into a second function that returns `anyhow::Result<()>`. Inside it, `?` can pass any error up to the caller.
+   - Have `main` call that function and return an [`ExitCode`](https://doc.rust-lang.org/std/process/struct.ExitCode.html): success if it worked. If it failed, print the error and return failure.
+   - Print the error with `{:#}`. Later you will add context to errors, which wraps one message around another and builds a chain of causes. `{}` shows only the outermost message. For example, if a dinner planner cannot read a recipe file, the two formats print:
+
+     ```text
+     {}     cannot plan dinner
+     {:#}   cannot plan dinner: cannot open the recipe: No such file or directory (os error 2)
+     ```
+
+     See [display representations](https://docs.rs/anyhow/latest/anyhow/struct.Error.html#display-representations).
+
+   To try it, run `cargo run -q -- serve; echo "exit $?"`. You should see your "not implemented" message, then `exit 1`.
 
 ### Check
 
