@@ -135,6 +135,25 @@ The simplest way is to declare the flags separately in each variant. A few repea
 
 Run `cargo run -- send --help` and improve any line that would not help a stranger.
 
+**Say which build this is.** Make `recho --version` also show the git tag, the commit hash and the build time, while `recho -V` stays short:
+
+```text
+recho v0.1.0
+commit: 6a5f4cd1bbef0fb523c65082fb7b2d5807c91243
+built: 2026-12-31T06:27:40.612782000Z
+```
+
+- A [build script](https://doc.rust-lang.org/cargo/reference/build-scripts.html), `build.rs`, runs before your crate is compiled. It can hand values to your code, which reads them with [`env!`](https://doc.rust-lang.org/std/macro.env.html).
+- [`vergen-gitcl`](https://docs.rs/vergen-gitcl/latest/vergen_gitcl/) collects those values for you. Add it with `cargo add --build vergen-gitcl --features build`. In `build.rs`, look up `Emitter`, `Build` and `Gitcl`. Version 10.2 needs Rust 1.96 or newer, so you may have to run `rustup update stable`.
+- The variables you want are `VERGEN_GIT_DESCRIBE`, `VERGEN_GIT_SHA` and `VERGEN_BUILD_TIMESTAMP`.
+- clap's [`long_version`](https://docs.rs/clap/latest/clap/struct.Command.html#method.long_version) is what `--version` prints, and `version` is what `-V` prints. Both need text that is fixed at compile time, so join the parts with [`concat!`](https://doc.rust-lang.org/std/macro.concat.html), not `format!`.
+
+Watch for these:
+
+- Commit at least once first. Outside a git repository, or before the first commit, the git variables are not set and `env!` stops the build. Decide what a build from a downloaded archive should do.
+- Until you create an annotated tag (`git tag -a v0.1.0 -m "first release"`), describe shows only a short hash. A lightweight tag is ignored unless you configure `Gitcl` to include it.
+- Cargo does not rerun the script on every build, so the time can be older than the binary.
+
 ## Stage 2: Echo one connection (`echo`)
 
 ### Goal
