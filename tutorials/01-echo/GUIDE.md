@@ -70,7 +70,7 @@ cargo run -p draugr-harness -- 1 --bin /path/to/recho/target/debug/recho --stage
    ```
 
 5. Write unit tests for it: each accepted form, and each rejected one.
-6. Ask for `--version` support.
+6. Make `recho --version` print the program's name and version, such as `recho 0.1.0`. clap provides `--help` on its own, but it adds `--version` only if you turn it on: put the `version` setting in the [`#[command(...)]` attribute](https://docs.rs/clap/latest/clap/_derive/index.html#command-attributes) of your top-level parser. clap then takes the number from your `Cargo.toml`, so you never type it twice. Check it with `cargo run -q -- --version`.
 7. In `main`, parse and then `match` on the subcommand. A placeholder that returns an error saying "not implemented" is enough. Do not use `todo!()`, which panics.
 8. Make every failure from now on end the same way: the reason on standard error, then exit status 1. Arrange this once, so that later stages get it for free.
 
