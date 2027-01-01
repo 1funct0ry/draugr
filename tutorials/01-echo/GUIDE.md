@@ -168,21 +168,39 @@ Watch for these:
 - **EOF**: `read` returning `Ok(0)` (into a non-empty buffer) means the peer will send nothing more.
 - `write` may accept only part of your buffer. `write_all` loops until it is all written.
 
+### How the server is organised
+
+The server is split into four functions in your library, each with one job. `main` only parses the arguments, sets up logging and starts the server.
+
+It starts by calling `bind`, which claims the address and returns a listener. `main` hands that listener to `serve`, whose job is to take clients from it. Both of these run once for each run of the program.
+
+When a client connects, `serve` passes its stream to `handle_connection`, which looks after that one client. `handle_connection` in turn calls `echo`, which moves the bytes. These two run once for each client.
+
+The split follows how long each thing lives. The listener lives as long as the server. A stream lives as long as one client. `echo` does not know that there is a network at all.
+
+All four live in `src/lib.rs`. Their names and what each must do:
+
+- **`bind`** (public). Takes the host, as text, and the port, as a 16-bit unsigned number. It claims that address and returns the [`TcpListener`](https://doc.rust-lang.org/std/net/struct.TcpListener.html), or the I/O error that stopped it.
+- **`serve`** (public). Takes the listener and owns it. It logs that the server is listening, waits for a client and has that client looked after. In this stage it returns after one client. It returns nothing on success, or an I/O error.
+- **`handle_connection`** (private). Takes one connected [`TcpStream`](https://doc.rust-lang.org/std/net/struct.TcpStream.html) and owns it. It echoes on that stream until the client has finished, then returns, which closes the connection. It returns nothing on success, or an I/O error.
+- **`echo`** (public). Takes a mutable reference to anything that implements `Read`, and one to anything that implements `Write`. It copies every byte from the first to the second until end of file. It returns the number of bytes copied, as a `u64`, or an I/O error.
+
+All four return [`std::io::Result`](https://doc.rust-lang.org/std/io/type.Result.html), not `anyhow::Result`. They are library code, and a library should tell its caller exactly what kind of error happened, so that the caller can act on it. `anyhow` wraps every error in one general type, which suits the binary: there the error only needs some context and printing. The `?` operator in your `main.rs` converts an `io::Error` into an `anyhow::Error` for you. In stage 3 the library gets its own error type, built with `thiserror`.
+
+The listener and the stream are different sockets. The listener never carries data: its only use is to hand you streams, one for each client.
+
 ### Steps
 
-1. In the library, write a function that serves **one connection**. Do not tie it to `TcpStream`: make it generic over something readable and something writable. You can then test it with a byte slice and a `Vec<u8>`.
+Work from the inside out, so that you can test the first piece before any networking exists.
 
-   ```rust,ignore
-   pub fn echo(reader: &mut impl Read, writer: &mut impl Write) -> std::io::Result<u64> {
-       todo!() // returns the number of bytes echoed
-   }
-   ```
+1. **`echo`: move the bytes.** It is a loop with a fixed buffer: read into it, write what you read, repeat. Decide what each possible result of `read` means: some bytes, zero bytes, `ErrorKind::Interrupted`, another error. It is generic over [`Read`](https://doc.rust-lang.org/std/io/trait.Read.html) and [`Write`](https://doc.rust-lang.org/std/io/trait.Write.html), not tied to `TcpStream`.
+2. **Test it.** A byte slice is a reader and a `Vec<u8>` is a writer. Give it input that contains a zero byte and invalid UTF-8, and check that the output is identical.
+3. **`handle_connection`: one client.** It receives a connected stream and calls `echo` with that stream as both the reader and the writer. You do not need two sockets or a clone: a shared reference, `&TcpStream`, implements `Read` and `Write` itself. When the function returns, the stream is dropped, and dropping it closes the connection.
+4. **`bind`: claim the address.** Call [`TcpListener::bind`](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.bind) and return what it gives you.
+5. **`serve`: wait for a client.** First log the line in R9, using [`local_addr`](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.local_addr) so that the port is the real one even if you asked for 0. Then call [`accept`](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.accept) once. It blocks until a client connects and returns the stream and the client's address. Pass the stream to `handle_connection`. There is no loop here yet: stage 3 adds it.
+6. **`main`: connect the parts.** Initialise [`env_logger`](https://docs.rs/env_logger) before anything can log, with `info` as the default level when `RUST_LOG` is unset. In the `Serve` arm of your `match`, call `bind`, then `serve`, passing errors up with `?`.
 
-   You can get both halves of a connection from `&TcpStream`, which implements `Read` and `Write` itself.
-2. The body is a loop with a fixed buffer. Decide what each possible result of `read` means: some bytes, zero bytes, `ErrorKind::Interrupted`, another error.
-3. Write another function that binds, logs the address with [`local_addr`](https://doc.rust-lang.org/std/net/struct.TcpListener.html#method.local_addr), accepts once and calls the first.
-4. Initialise `env_logger` in `main`, with `info` as the default level when `RUST_LOG` is unset. Log the line in R9.
-5. Add a unit test for your echo function: give it input that contains a zero byte and invalid UTF-8.
+`bind` and `serve` are separate so that a test can bind port 0, ask the listener which port it got, and then hand it to `serve`. You will use this in stage 4.
 
 ### Check
 
@@ -213,6 +231,13 @@ printf '\000\377\376\r\n\200' | nc -w 1 127.0.0.1 7007 | xxd
 Your server may stop after one connection at this stage, so restart it between these two checks. Then run the harness with `--stage echo`.
 
 ### Hints
+
+<details>
+<summary>Hint: one stream as both reader and writer</summary>
+
+`echo` asks for `&mut impl Read`, and the type that implements `Read` here is `&TcpStream`. So each argument is a mutable reference to a reference to the stream. Both arguments can point at the same stream, because neither needs the stream itself to be mutable.
+
+</details>
 
 <details>
 <summary>Hint 1: which bytes to send back</summary>
@@ -261,9 +286,16 @@ The server handles one connection after another. A badly behaved client affects 
 
 ### Steps
 
-1. Define your library's error enum, starting with "cannot listen on this address", keeping the `io::Error` as its source.
-2. Accept in a loop. Handle each connection's `Result` inside the loop: log it and continue.
-3. Handle a failed `accept` the same way. Some causes, such as running out of file descriptors, persist, so pause briefly before retrying to avoid a busy loop.
+1. Define your library's error enum, starting with "cannot listen on this address", keeping the `io::Error` as its source. `bind` now returns this type instead of `io::Error`.
+2. Put the loop in `serve`, around `accept` and the call to `handle_connection`. `bind`, `handle_connection` and `echo` keep their shape. Handle each connection's `Result` inside the loop: log it and continue.
+
+   | What fails | Where you handle it | What happens next |
+   |------------|---------------------|-------------------|
+   | `bind` | Return it to `main` | The program exits 1 |
+   | `accept` | Inside the loop in `serve` | Log, pause, accept again |
+   | `handle_connection` | Inside the loop in `serve` | Log, accept the next client |
+
+3. Treat a failed `accept` with care. Some causes, such as running out of file descriptors, persist, so pause briefly before retrying to avoid a busy loop.
 4. In `main`, add context with [`Context`](https://docs.rs/anyhow/latest/anyhow/trait.Context.html) where it helps.
 
 ### Check
@@ -325,7 +357,7 @@ Start two `nc` clients and type in the second. Nothing returns until you close t
 3. Send, read back the same number of bytes, and compare.
 4. Write what came back to standard output and flush.
 5. Add error variants for: cannot connect (with the address), the server closed early, and the echo differs.
-6. Write an integration test in `tests/`: start your server function on port 0 in a thread, then run your client function against it. To learn the port, have the server side be split so that the test can bind the listener itself and pass it in.
+6. Write an integration test in `tests/`: start your server function on port 0 in a thread, then run your client function against it. The test calls `bind` with port 0, reads the port with `local_addr`, and passes the listener to `serve`.
 
 ### Check
 
